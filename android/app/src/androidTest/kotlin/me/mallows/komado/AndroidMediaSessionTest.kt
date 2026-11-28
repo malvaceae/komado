@@ -3,10 +3,8 @@ package me.mallows.komado
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import android.app.AlertDialog
 import android.graphics.Color
 import android.os.SystemClock
-import android.widget.TextView
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.KeyboardText
@@ -494,7 +492,7 @@ class AndroidMediaSessionTest {
                     ActivityScenario.launch(VideoActivity::class.java).use { scenario ->
                         val activeField = VideoActivity::class.java.getDeclaredField("active").apply { isAccessible = true }
                         val mediaField = VideoActivity::class.java.getDeclaredField("media").apply { isAccessible = true }
-                        val dialogField = VideoActivity::class.java.getDeclaredField("statisticsDialog").apply { isAccessible = true }
+                        val stateField = VideoActivity::class.java.getDeclaredField("remote").apply { isAccessible = true }
                         try {
                             scenario.onActivity { activity ->
                                 activeField.setBoolean(activity, true)
@@ -504,8 +502,7 @@ class AndroidMediaSessionTest {
                             var rendered = false
                             for (i in 0 until 50) {
                                 scenario.onActivity { activity ->
-                                    val dialog = dialogField.get(activity) as? AlertDialog
-                                    val message = dialog?.findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()
+                                    val message = (stateField.get(activity) as RemoteScreenState).statisticsMessage.orEmpty()
                                     rendered = message.lineSequence().any { it.startsWith("映像受信ビットレート:") && it.contains("Mbps") }
                                 }
                                 if (rendered) break
@@ -514,7 +511,7 @@ class AndroidMediaSessionTest {
                             assertTrue("Statistics dialog should update the bitrate", rendered)
                         } finally {
                             scenario.onActivity { activity ->
-                                (dialogField.get(activity) as? AlertDialog)?.dismiss()
+                                VideoActivity::class.java.getDeclaredMethod("dismissVideoStatistics").apply { isAccessible = true }.invoke(activity)
                                 mediaField.set(activity, null)
                                 activeField.setBoolean(activity, false)
                             }

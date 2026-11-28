@@ -2,7 +2,6 @@ package me.mallows.komado
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -50,7 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.mallows.komado.protocol.ApplicationInfo
-import me.mallows.komado.protocol.WindowInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,16 +78,12 @@ internal fun ApplicationSelectionScreen(
     loading: Boolean,
     launchable: Boolean,
     canLaunch: Boolean,
-    windowApplication: ApplicationInfo?,
-    windows: List<WindowInfo>,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onLaunch: () -> Unit,
     onDesktop: () -> Unit,
     onApplication: (ApplicationInfo) -> Unit,
     onIcon: (ApplicationInfo) -> Unit,
-    onWindow: (WindowInfo) -> Unit,
-    onDismissWindows: () -> Unit,
 ) {
     var query by remember(launchable) { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -141,8 +134,6 @@ internal fun ApplicationSelectionScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(if (launchable) R.string.launch_picker_title else R.string.applications),
                         style = MaterialTheme.typography.titleMedium)
-                    if (!launchable) Text(stringResource(R.string.tap_to_open),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -171,31 +162,6 @@ internal fun ApplicationSelectionScreen(
                             Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
                             Text(stringResource(R.string.open_desktop))
                         }
-                    }
-                }
-            }
-        }
-    }
-    if (windowApplication != null) {
-        ModalBottomSheet(onDismissRequest = onDismissWindows) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                Text(stringResource(R.string.application_windows, windowApplication.name), style = MaterialTheme.typography.headlineSmall)
-                Text(stringResource(R.string.choose_window_hint), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                    items(windows.size, key = { windows[it].id }) { index ->
-                        val window = windows[index]
-                        Surface(modifier = Modifier.fillMaxWidth().clickable { onWindow(window) },
-                            shape = MaterialTheme.shapes.medium) {
-                            Column(Modifier.padding(vertical = 16.dp, horizontal = 12.dp)) {
-                                Text(window.title, style = MaterialTheme.typography.titleMedium)
-                                if (!window.onScreen) Text(stringResource(R.string.window_offscreen),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    if (windows.isEmpty()) item {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp)) { Text(stringResource(R.string.window_search_empty)) }
                     }
                 }
             }

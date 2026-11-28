@@ -1,0 +1,283 @@
+package me.mallows.komado
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import me.mallows.komado.protocol.SpecialKey
+import me.mallows.komado.protocol.DisplayInfo
+
+internal class RemoteScreenState {
+    var hostName by mutableStateOf("")
+    var title by mutableStateOf("")
+    var subtitle by mutableStateOf("")
+    var status by mutableIntStateOf(R.string.screen_authenticating)
+    var controlMode by mutableStateOf(false)
+    var available by mutableStateOf(false)
+    var videoReady by mutableStateOf(false)
+    var zoomAvailable by mutableStateOf(false)
+    var trackpadAvailable by mutableStateOf(false)
+    var trackpadEnabled by mutableStateOf(false)
+    var clipboardAvailable by mutableStateOf(false)
+    var automaticClipboard by mutableStateOf(false)
+    var windowSelected by mutableStateOf(false)
+    var resizeWindow by mutableStateOf(false)
+    var fullscreen by mutableStateOf(false)
+    var statisticsMessage by mutableStateOf<String?>(null)
+    var trackpadSettings by mutableStateOf<TrackpadSettings.Values?>(null)
+    var choosingTarget by mutableStateOf(false)
+    var displays by mutableStateOf<List<DisplayInfo>?>(null)
+}
+
+internal class RemoteScreenActions(
+    val back: () -> Unit,
+    val close: () -> Unit,
+    val applications: () -> Unit,
+    val keyboard: () -> Unit,
+    val trackpad: () -> Unit,
+    val target: () -> Unit,
+    val chooseTarget: (Int) -> Unit,
+    val dismissTarget: () -> Unit,
+    val chooseDisplay: (DisplayInfo) -> Unit,
+    val dismissDisplays: () -> Unit,
+    val sendClipboard: () -> Unit,
+    val receiveClipboard: () -> Unit,
+    val automaticClipboard: (Boolean) -> Unit,
+    val resizeWindow: (Boolean) -> Unit,
+    val zoom: (Int) -> Unit,
+    val fullscreen: (Boolean) -> Unit,
+    val statistics: () -> Unit,
+    val dismissStatistics: () -> Unit,
+    val editTrackpadSettings: () -> Unit,
+    val saveTrackpadSettings: (TrackpadSettings.Values) -> Unit,
+    val dismissTrackpadSettings: () -> Unit,
+    val key: (SpecialKey, Int) -> Boolean,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RemoteScreen(state: RemoteScreenState, viewport: ZoomableVideoView?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
+    var more by remember { mutableStateOf(false) }
+    Scaffold(topBar = {
+        if (!state.fullscreen) TopAppBar(title = {
+            Column {
+                Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (state.subtitle.isNotEmpty()) Text(state.subtitle, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }, navigationIcon = {
+            IconButton(onClick = actions.back) {
+                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+            }
+        })
+    }, bottomBar = {
+        if (!state.fullscreen) Column {
+            if (state.controlMode) {
+                Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                RemoteKeyBar(state.available, actions.key)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.weight(1f))
+                if (state.controlMode) {
+                    RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
+                    RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
+                }
+                RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.weight(1f))
+            }
+        }
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (viewport != null) AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
+            if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
+            if (!state.videoReady && !state.fullscreen) Text(stringResource(state.status),
+                modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyMedium)
+            if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
+                Text(stringResource(R.string.exit_fullscreen))
+            }
+        }
+    }
+    if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
+            item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
+            item { MoreAction(R.string.change_target, state.available) { more = false; actions.target() } }
+            item { MoreAction(R.string.zoom_in, state.zoomAvailable) { actions.zoom(1) } }
+            item { MoreAction(R.string.zoom_out, state.zoomAvailable) { actions.zoom(-1) } }
+            item { MoreAction(R.string.zoom_reset, state.zoomAvailable) { actions.zoom(0) } }
+            if (state.controlMode) {
+                item { MoreAction(R.string.trackpad_sensitivity, state.trackpadEnabled && state.trackpadAvailable) { more = false; actions.editTrackpadSettings() } }
+                item { MoreAction(R.string.clipboard_send, state.clipboardAvailable) { more = false; actions.sendClipboard() } }
+                item { MoreAction(R.string.clipboard_receive, state.clipboardAvailable) { more = false; actions.receiveClipboard() } }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.clipboard_automatic), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = state.automaticClipboard, onCheckedChange = actions.automaticClipboard, enabled = state.available)
+                    }
+                }
+                if (state.windowSelected) item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.resize_window_automatically), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = state.resizeWindow, onCheckedChange = actions.resizeWindow, enabled = state.available)
+                    }
+                }
+            }
+            item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
+            item { MoreAction(R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
+            item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
+        }
+    }
+    if (state.choosingTarget) AlertDialog(onDismissRequest = actions.dismissTarget,
+        title = { Text(stringResource(R.string.change_target)) },
+        text = {
+            Column {
+                listOf(if (state.controlMode) R.string.control_screen else R.string.view_screen,
+                    R.string.select_screen, R.string.select_whole_application).forEachIndexed { index, label ->
+                    MoreAction(label, true) { actions.chooseTarget(index) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } })
+    state.displays?.let { displays ->
+        AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(displays.size) { index ->
+                        val display = displays[index]
+                        TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height),
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } })
+    }
+    state.statisticsMessage?.let { message ->
+        AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },
+            text = { Text(message) }, confirmButton = { TextButton(onClick = actions.dismissStatistics) { Text(stringResource(R.string.close_screen)) } })
+    }
+    state.trackpadSettings?.let { settings ->
+        val cursor = remember(settings) { SliderState(value = settings.cursor.toFloat(), trackRange = 50f..200f) }
+        val scroll = remember(settings) { SliderState(value = settings.scroll.toFloat(), trackRange = 50f..200f) }
+        AlertDialog(onDismissRequest = actions.dismissTrackpadSettings, title = { Text(stringResource(R.string.trackpad_sensitivity)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.trackpad_cursor_speed, cursor.value.toInt()))
+                    Slider(state = cursor, onValueChange = { cursor.value = it })
+                    Text(stringResource(R.string.trackpad_scroll_speed, scroll.value.toInt()))
+                    Slider(state = scroll, onValueChange = { scroll.value = it })
+                }
+            },
+            confirmButton = { TextButton(onClick = { actions.saveTrackpadSettings(TrackpadSettings.Values(cursor.value.toInt(), scroll.value.toInt())) }) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } })
+    }
+}
+
+@Composable
+private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(painterResource(icon), contentDescription = null)
+            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun MoreAction(label: Int, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(label), modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun RemoteKeyBar(available: Boolean, onKey: (SpecialKey, Int) -> Boolean) {
+    var modifiers by remember { mutableIntStateOf(0) }
+    var shortcuts by remember { mutableStateOf(false) }
+    LaunchedEffect(available) { if (!available) { modifiers = 0; shortcuts = false } }
+    val modifierKeys = listOf(Triple("⌘", R.string.modifier_command, 1), Triple("⌥", R.string.modifier_option, 2),
+        Triple("Ctrl", R.string.modifier_control, 4), Triple("Shift", R.string.modifier_shift, 8))
+    val keys = listOf("Enter" to SpecialKey.ENTER, "Backspace" to SpecialKey.BACKSPACE, "Delete" to SpecialKey.DELETE) +
+        (1..12).map { "F$it" to SpecialKey.valueOf("F$it") } +
+        listOf("Home" to SpecialKey.HOME, "End" to SpecialKey.END, "PgUp" to SpecialKey.PAGEUP, "PgDn" to SpecialKey.PAGEDOWN)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("Esc" to SpecialKey.ESCAPE, "Tab" to SpecialKey.TAB).forEach { (label, key) ->
+            AssistChip(onClick = { onKey(key, modifiers) }, label = { Text(label) }, enabled = available)
+        }
+        modifierKeys.forEach { (label, description, mask) ->
+            val accessibleName = stringResource(description)
+            FilterChip(selected = modifiers and mask != 0, onClick = { modifiers = modifiers xor mask }, enabled = available,
+                label = { Text(label) }, modifier = Modifier.padding(horizontal = 1.dp).semantics { contentDescription = accessibleName })
+        }
+        listOf("↑" to SpecialKey.UP, "←" to SpecialKey.LEFT, "↓" to SpecialKey.DOWN, "→" to SpecialKey.RIGHT).forEach { (label, key) ->
+            AssistChip(onClick = { onKey(key, modifiers) }, label = { Text(label) }, enabled = available)
+        }
+        AssistChip(onClick = { shortcuts = true }, label = { Text(stringResource(R.string.shortcut_key)) }, enabled = available)
+        keys.forEach { (label, key) ->
+            AssistChip(onClick = { onKey(key, modifiers) }, label = { Text(label) }, enabled = available)
+        }
+    }
+    if (shortcuts) {
+        val keys = ('A'..'Z').map { it.toString() to SpecialKey.valueOf(it.toString()) } +
+            ('0'..'9').map { it.toString() to SpecialKey.valueOf("DIGIT$it") } +
+            listOf("," to SpecialKey.COMMA, "." to SpecialKey.PERIOD, "/" to SpecialKey.SLASH,
+                "Space" to SpecialKey.SPACE, "-" to SpecialKey.MINUS, "=" to SpecialKey.EQUAL,
+                "[" to SpecialKey.LEFTBRACKET, "]" to SpecialKey.RIGHTBRACKET, "\\" to SpecialKey.BACKSLASH,
+                ";" to SpecialKey.SEMICOLON, "'" to SpecialKey.APOSTROPHE, "`" to SpecialKey.GRAVE)
+        AlertDialog(onDismissRequest = { shortcuts = false }, title = { Text(stringResource(R.string.shortcut_key)) },
+            text = {
+                LazyVerticalGrid(columns = GridCells.Adaptive(56.dp), modifier = Modifier.heightIn(max = 400.dp)) {
+                    items(keys) { (label, key) -> TextButton(onClick = { shortcuts = false; onKey(key, modifiers) }) { Text(label) } }
+                }
+            }, dismissButton = { TextButton(onClick = { shortcuts = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {})
+    }
+}

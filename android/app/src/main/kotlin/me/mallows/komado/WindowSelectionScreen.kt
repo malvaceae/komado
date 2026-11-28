@@ -1,0 +1,136 @@
+package me.mallows.komado
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import me.mallows.komado.protocol.WindowAction
+import me.mallows.komado.protocol.WindowInfo
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WindowSelectionScreen(
+    hostName: String,
+    windows: List<WindowInfo>,
+    icons: Map<Long, Bitmap>,
+    loading: Boolean,
+    canControl: Boolean,
+    onBack: () -> Unit,
+    onLaunch: () -> Unit,
+    onDesktop: () -> Unit,
+    onWindow: (WindowInfo) -> Unit,
+    onWindowAction: (WindowInfo, WindowAction) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    val visible = windows.filter {
+        it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
+    }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(hostName) }, navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+            }
+        }, actions = {
+            if (canControl) Box {
+                IconButton(onClick = { menu = true }, enabled = !loading) {
+                    Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.connection_menu))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.launch_application)) }, onClick = {
+                        menu = false
+                        onLaunch()
+                    })
+                }
+            }
+        })
+    }, bottomBar = {
+        TextButton(onClick = onDesktop, enabled = !loading,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
+                Text(stringResource(R.string.open_desktop))
+            }
+        }
+    }) { padding ->
+        LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
+                        Text(stringResource(R.string.host_connected), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                        singleLine = true, label = { Text(stringResource(R.string.application_search)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+                        shape = MaterialTheme.shapes.large,
+                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
+                    Text(stringResource(R.string.applications), modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.titleMedium)
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            if (visible.isEmpty() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(R.string.application_search_empty), modifier = Modifier.padding(vertical = 16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(visible, key = { it.id }) { window ->
+                Box(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = 138.dp).clickable(enabled = !loading) { onWindow(window) }
+                        .padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val icon = icons[window.applicationId]
+                        if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(50.dp))
+                        else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(50.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                        Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (!window.onScreen) Text(stringResource(R.string.window_offscreen), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (canControl) {
+                        var expanded by remember(window.id) { mutableStateOf(false) }
+                        Box(Modifier.align(Alignment.TopEnd)) {
+                            IconButton(onClick = { expanded = true }, enabled = !loading, modifier = Modifier.size(32.dp)) {
+                                Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title))
+                            }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                listOf(R.string.window_minimize to WindowAction.MINIMIZE, R.string.window_restore to WindowAction.RESTORE,
+                                    R.string.window_close to WindowAction.CLOSE).forEach { (label, action) ->
+                                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                        expanded = false
+                                        onWindowAction(window, action)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
