@@ -184,6 +184,7 @@ internal class VideoViewportState(context: Context) {
     private var previousFocus = Offset.Zero
     private var initialSpan = 0f
     private var previousSpan = 0f
+    private var scrollRemainder = Offset.Zero
     private var mouseButton: PointerClick.Button? = null
 
     fun handle(event: PointerEvent) {
@@ -210,6 +211,7 @@ internal class VideoViewportState(context: Context) {
             moved = true
             previousTapTime = 0
             if (pressed.size == 2) {
+                scrollRemainder = Offset.Zero
                 initialFocus = (pressed[0].position + pressed[1].position) / 2f
                 previousFocus = initialFocus
                 initialSpan = (pressed[0].position - pressed[1].position).getDistance()
@@ -233,7 +235,13 @@ internal class VideoViewportState(context: Context) {
                 val target = if (trackpadMode) cursor else focus
                 if (target != null) {
                     val factor = if (trackpadMode) scrollFactor else 1f
-                    onVideoScroll?.invoke(target.x, target.y, (focus.x - previousFocus.x) * factor, (focus.y - previousFocus.y) * factor)
+                    val delta = (focus - previousFocus) * (factor / density) + scrollRemainder
+                    val horizontal = delta.x.toInt()
+                    val vertical = delta.y.toInt()
+                    scrollRemainder = delta - Offset(horizontal.toFloat(), vertical.toFloat())
+                    if (horizontal != 0 || vertical != 0) {
+                        onVideoScroll?.invoke(target.x, target.y, horizontal * density, vertical * density)
+                    }
                 }
             }
             previousSpan = span
@@ -273,6 +281,7 @@ internal class VideoViewportState(context: Context) {
         }
         if (event.changes.any { !it.pressed && it.previousPressed } && pressed.size == 1 && twoFingerMode != TwoFingerMode.NONE) {
             twoFingerMode = TwoFingerMode.NONE
+            scrollRemainder = Offset.Zero
             if (!trackpadMode) { primary = pressed[0].id; last = pressed[0].position }
             moved = true
         }
@@ -402,6 +411,7 @@ internal class VideoViewportState(context: Context) {
         primary = null
         mouseButton = null
         twoFingerMode = TwoFingerMode.NONE
+        scrollRemainder = Offset.Zero
         previousTapTime = 0
         cancelHover()
     }

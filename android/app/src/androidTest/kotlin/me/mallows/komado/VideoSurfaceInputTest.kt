@@ -31,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class VideoSurfaceInputTest {
@@ -194,6 +195,49 @@ class VideoSurfaceInputTest {
             assertEquals(-25f, scrolls.single().y, 2f)
             assertEquals(1, clicks.size)
         }
+    }
+
+    @Test fun smallScrollMovementsArePreserved() = withSurface { viewport ->
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        var delivered = 0
+        compose.runOnIdle {
+            viewport.onVideoScroll = { _, _, _, dy -> delivered += (dy / density).roundToInt() }
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-100f, 0f))
+            down(1, center + Offset(100f, 0f))
+            updatePointerBy(0, Offset(0f, 50f))
+            updatePointerBy(1, Offset(0f, 50f))
+            move()
+            repeat(20) {
+                updatePointerBy(0, Offset(0f, 1f))
+                updatePointerBy(1, Offset(0f, 1f))
+                move()
+            }
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(70f / density, delivered.toFloat(), 1f) }
+        compose.runOnIdle {
+            delivered = 0
+            viewport.setTrackpadSensitivity(100, 50)
+            viewport.setTrackpadMode(true)
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-100f, 0f))
+            down(1, center + Offset(100f, 0f))
+            updatePointerBy(0, Offset(0f, -50f))
+            updatePointerBy(1, Offset(0f, -50f))
+            move()
+            repeat(20) {
+                updatePointerBy(0, Offset(0f, -1f))
+                updatePointerBy(1, Offset(0f, -1f))
+                move()
+            }
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(-35f / density, delivered.toFloat(), 1f) }
     }
 
     @Test fun pinchZoomAndMappingUseDisplayedFrame() = withSurface { viewport ->
