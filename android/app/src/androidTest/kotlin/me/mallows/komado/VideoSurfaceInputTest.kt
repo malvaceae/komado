@@ -1,5 +1,8 @@
 package me.mallows.komado
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.size
@@ -8,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
@@ -16,6 +20,7 @@ import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerDrag
@@ -78,6 +83,67 @@ class VideoSurfaceInputTest {
             assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END,
                 PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), phases)
             assertEquals(3, calls.size)
+        }
+    }
+
+    @Test fun cancelledTouchDoesNotClick() = withSurface { viewport ->
+        val calls = mutableListOf<String>()
+        compose.runOnIdle {
+            viewport.onVideoTap = { _, _ -> calls.add("single") }
+            viewport.onVideoLongPress = { _, _ -> calls.add("long") }
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput { down(center); cancel() }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            cancel()
+        }
+        compose.runOnIdle { assertTrue("Cancelled touches must not produce clicks", calls.isEmpty()) }
+        compose.onNodeWithContentDescription(label).performTouchInput { down(center); up() }
+        compose.runOnIdle { assertEquals(listOf("single"), calls) }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 33) fun cancelledPointerDoesNotContinuePanning() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var viewport: VideoViewportState
+            scenario.onActivity { activity ->
+                viewport = VideoViewportState(activity).apply { contentDescription = label }
+                activity.setContent { VideoSurface(null, viewport, Modifier.size(300.dp)) }
+            }
+            compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
+            val bounds = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            scenario.onActivity { activity ->
+                viewport.setFrameSize(800, 400, 0)
+                viewport.zoomBy(2.0)
+                val density = activity.resources.displayMetrics.density
+                val origin = IntArray(2)
+                activity.findViewById<android.view.View>(android.R.id.content).getLocationInWindow(origin)
+                val x = origin[0] + bounds.left.value * density + viewport.width / 2f
+                val y = origin[1] + bounds.top.value * density + viewport.height / 2f
+                val properties = Array(2) { index -> MotionEvent.PointerProperties().apply {
+                    id = index
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                } }
+                val coordinates = Array(2) { index -> MotionEvent.PointerCoords().apply {
+                    this.x = x + index * 60f
+                    this.y = y
+                    pressure = 1f
+                    size = 1f
+                } }
+                val downTime = SystemClock.uptimeMillis()
+                fun dispatch(action: Int, count: Int, flags: Int = 0) {
+                    val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, count, properties,
+                        coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags)
+                    try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                dispatch(MotionEvent.ACTION_DOWN, 1)
+                dispatch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2)
+                dispatch(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, MotionEvent.FLAG_CANCELED)
+                coordinates[0].x += 80f
+                dispatch(MotionEvent.ACTION_MOVE, 1)
+                dispatch(MotionEvent.ACTION_UP, 1)
+                assertEquals(0f, viewport.videoPanX, 0.01f)
+            }
         }
     }
 

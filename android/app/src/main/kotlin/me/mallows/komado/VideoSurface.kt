@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -28,6 +30,7 @@ import io.getstream.webrtc.android.compose.VideoRenderer
 import io.getstream.webrtc.android.compose.VideoScalingType
 
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewportState, modifier: Modifier = Modifier) {
     Box(modifier.clipToBounds().background(Color.Black)
         .onSizeChanged { viewport.setSize(it.width, it.height) }
@@ -39,7 +42,11 @@ internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewpor
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        viewport.handle(event)
+                        val motion = event.motionEvent
+                        if (event.changes.any { it.isConsumed } ||
+                            (motion?.actionMasked == MotionEvent.ACTION_POINTER_UP && motion.flags and MotionEvent.FLAG_CANCELED != 0)) {
+                            viewport.cancelGesture()
+                        } else viewport.handle(event)
                         event.changes.forEach { it.consume() }
                     }
                 }
