@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +22,15 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -64,6 +74,17 @@ class VideoActivity : ComponentActivity() {
     private var media: AndroidMediaSession? = null
     private var renderer: RemoteVideoRenderer? = null
     private var targetDialog: AlertDialog? = null
+    private class ApplicationPickerState(val applications: List<ApplicationInfo>, val launchable: Boolean) {
+        val icons = mutableStateMapOf<Long, Bitmap>()
+        val requestedIcons = mutableSetOf<Long>()
+        val cancelled = AtomicBoolean(false)
+        var loading by mutableStateOf(false)
+        var windowApplication by mutableStateOf<ApplicationInfo?>(null)
+        var windows by mutableStateOf(emptyList<WindowInfo>())
+    }
+    private var applicationPicker: ApplicationPickerState? = null
+    private var showingApplicationPicker = false
+    private lateinit var remoteRoot: View
     private var windowWatch: AuthenticatedHostConnection.WindowWatch? = null
     private var windowActionDialog: AlertDialog? = null
     private var settingsDialog: AlertDialog? = null
@@ -364,7 +385,13 @@ class VideoActivity : ComponentActivity() {
         controls.addView(Button(this).apply { setText(R.string.close_screen); setOnClickListener { finish() } })
         controlsScroll = VideoControlsScrollView(this).apply { addView(controls) }
         root.addView(controlsScroll)
-        setContentView(root)
+        remoteRoot = root
+        if (intent.getBooleanExtra(CHOOSE_APPLICATION, false)) {
+            showingApplicationPicker = true
+            setContent {
+                SelectionTheme { ConnectingScreen(host?.name.orEmpty(), onBack = { finish() }) }
+            }
+        } else setContentView(root)
         if (host == null || pairing == null || !active) {
             stopSession(failed = true)
             return
@@ -392,7 +419,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun prepareTarget(established: AuthenticatedHostConnection, target: Target,
                               reload: Long? = null, size: WindowSize? = null, expectedApplication: String? = null,
-                              expectedApplicationId: Long? = null) {
+                              expectedApplicationId: Long? = null, wholeApplication: Boolean = false) {
         when (target) {
             Target.MAIN -> {
                 selected = Selection.Main
@@ -415,7 +442,7 @@ class VideoActivity : ComponentActivity() {
                 runOnUiThread {
                     if (active) {
                         status.setText(R.string.application_choosing)
-                        chooseApplication(established, applications)
+                        chooseApplication(established, applications, wholeApplication = wholeApplication)
                     }
                 }
             }
@@ -447,7 +474,7 @@ class VideoActivity : ComponentActivity() {
     private fun showTargetChoices() {
         if (!active || switching) return
         val targets = arrayOf(getString(if (controlMode) R.string.control_screen else R.string.view_screen),
-            getString(R.string.select_screen), getString(R.string.application_picker_title), getString(R.string.select_window))
+            getString(R.string.select_screen), getString(R.string.select_whole_application), getString(R.string.select_window))
         val dialog = AlertDialog.Builder(this).setTitle(R.string.change_target).setItems(targets) { _, index ->
             beginTargetSwitch(Target.entries[index])
         }.setNegativeButton(R.string.cancel, null).create()
@@ -511,7 +538,8 @@ class VideoActivity : ComponentActivity() {
         if (automaticWanted && hasWindowFocus()) beginAutomaticClipboard()
         val size = if (reload != null) desiredWindowSize() else null
         val window = if (reload != null) (selected as? Selection.Window)?.info else null
-        executor.execute { prepareTarget(established, target, reload, size, window?.application, window?.applicationId) }
+        executor.execute { prepareTarget(established, target, reload, size, window?.application, window?.applicationId,
+            wholeApplication = target == Target.APPLICATION) }
     }
 
     private fun chooseDisplay(established: AuthenticatedHostConnection, displays: List<DisplayInfo>) {
@@ -526,20 +554,16 @@ class VideoActivity : ComponentActivity() {
             .setOnCancelListener { finish() }.show()
     }
 
-    private fun chooseWindow(established: AuthenticatedHostConnection, windows: List<WindowInfo>, application: ApplicationInfo? = null) {
-        fun visible(values: List<WindowInfo>) = if (application == null) values else values.filter { it.applicationId == application.id }
+    private fun chooseWindow(established: AuthenticatedHostConnection, windows: List<WindowInfo>) {
         lateinit var picker: WindowPickerDialog
-        picker = WindowPickerDialog.show(this, visible(windows), onChoose = { window ->
+        picker = WindowPickerDialog.show(this, windows, onChoose = { window ->
             stopWindowWatch()
             targetDialog = null
             openWindow(established, window)
-        }, onCancel = {
-            stopWindowWatch()
-            if (application == null) finish() else if (active) executor.execute { prepareTarget(established, Target.APPLICATION) }
-        }, onActions = if (!controlMode) null else { window ->
+        }, onCancel = { finish() }, onActions = if (!controlMode) null else { window ->
             windowActionDialog = AlertDialog.Builder(this).setTitle(R.string.window_action_title)
                 .setItems(arrayOf(getString(R.string.window_minimize), getString(R.string.window_restore), getString(R.string.window_close))) { _, index ->
-                    performWindowAction(established, window, WindowAction.entries[index], application)
+                    performWindowAction(established, window, WindowAction.entries[index])
                 }.setNegativeButton(R.string.cancel, null).create().also { dialog ->
                     dialog.setOnDismissListener { if (windowActionDialog === dialog) windowActionDialog = null }
                     dialog.show()
@@ -553,8 +577,8 @@ class VideoActivity : ComponentActivity() {
                     if (active && targetDialog === picker.dialog) {
                         picker.setLoading(false)
                         result.onSuccess {
-                            picker.update(visible(it))
-                            watchWindowChanges(established, picker, application)
+                            picker.update(it)
+                            watchWindowChanges(established, picker)
                         }.onFailure {
                             stopSession(failed = true)
                             status.setText(R.string.window_selection_failed)
@@ -564,7 +588,7 @@ class VideoActivity : ComponentActivity() {
             }
         })
         targetDialog = picker.dialog
-        watchWindowChanges(established, picker, application)
+        watchWindowChanges(established, picker)
     }
 
     private fun openWindow(established: AuthenticatedHostConnection, window: WindowInfo) {
@@ -579,13 +603,11 @@ class VideoActivity : ComponentActivity() {
         if (active) executor.execute { prepareTarget(established, Target.WINDOW, window.id, size, window.application, window.applicationId) }
     }
 
-    private fun watchWindowChanges(established: AuthenticatedHostConnection, picker: WindowPickerDialog, application: ApplicationInfo? = null) {
+    private fun watchWindowChanges(established: AuthenticatedHostConnection, picker: WindowPickerDialog) {
         lateinit var watch: AuthenticatedHostConnection.WindowWatch
         watch = established.watchWindows(onWindows = { windows ->
             runOnUiThread {
-                if (active && targetDialog === picker.dialog && windowWatch === watch) {
-                    picker.update(if (application == null) windows else windows.filter { it.applicationId == application.id })
-                }
+                if (active && targetDialog === picker.dialog && windowWatch === watch) picker.update(windows)
             }
         }, onFailure = {
             runOnUiThread {
@@ -604,8 +626,7 @@ class VideoActivity : ComponentActivity() {
         watch.stop()
     }
 
-    private fun performWindowAction(established: AuthenticatedHostConnection, window: WindowInfo, action: WindowAction,
-                                    application: ApplicationInfo? = null) {
+    private fun performWindowAction(established: AuthenticatedHostConnection, window: WindowInfo, action: WindowAction) {
         stopWindowWatch()
         val dialog = targetDialog
         dialog?.listView?.isEnabled = false
@@ -625,92 +646,160 @@ class VideoActivity : ComponentActivity() {
                         Toast.makeText(this, if (result.getOrDefault(false)) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
                         targetDialog = null
                         dialog?.dismiss()
-                        executor.execute {
-                            if (application == null) prepareTarget(established, Target.WINDOW)
-                            else {
-                                val windows = try { established.listWindows() } catch (_: Exception) { showFailure(); return@execute }
-                                runOnUiThread { if (active) chooseWindow(established, windows, application) }
-                            }
-                        }
+                        executor.execute { prepareTarget(established, Target.WINDOW) }
                     }
                 }
             }
         }
     }
 
-    private fun prepareLaunchableApplications(established: AuthenticatedHostConnection) {
+    private fun prepareLaunchableApplications(established: AuthenticatedHostConnection, wholeApplication: Boolean = false) {
         showProgress(R.string.launch_list_waiting)
         val applications = try { established.listLaunchableApplications() } catch (_: Exception) {
             runOnUiThread { if (active) { stopSession(failed = true); status.setText(R.string.application_selection_failed) } }
             return
         }
-        runOnUiThread { if (active) chooseApplication(established, applications, launchable = true) }
+        runOnUiThread { if (active) chooseApplication(established, applications, launchable = true, wholeApplication = wholeApplication) }
     }
 
-    private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>, launchable: Boolean = false) {
-        val cancelled = AtomicBoolean(false)
-        lateinit var picker: ApplicationPickerDialog
-        picker = ApplicationPickerDialog(this, applications, onChoose = { application ->
-            cancelled.set(true)
-            targetDialog = null
-            if (active && launchable) executor.execute {
-                val success = try { established.launchApplication(application.id) } catch (_: Exception) { showFailure(); return@execute }
-                runOnUiThread { if (active) Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show() }
-                if (success) prepareTarget(established, Target.APPLICATION) else prepareLaunchableApplications(established)
-            } else if (active) {
-                executor.execute {
-                    val windows = try { established.listWindows() } catch (_: Exception) { showFailure(); return@execute }
-                    val matching = windows.filter { it.applicationId == application.id }
-                    runOnUiThread {
-                        if (active) when (matching.size) {
-                            0 -> {
-                                selected = Selection.Application(application)
-                                executor.execute { startMedia(established, null, applicationId = application.id) }
-                            }
-                            1 -> openWindow(established, matching.single())
-                            else -> chooseWindow(established, windows, application)
-                        }
-                    }
-                }
+    private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>,
+                                  launchable: Boolean = false, wholeApplication: Boolean = false) {
+        applicationPicker?.cancelled?.set(true)
+        stopWindowWatch()
+        val picker = ApplicationPickerState(applications, launchable)
+        applicationPicker = picker
+        showingApplicationPicker = true
+        fun reload(launch: Boolean) {
+            picker.loading = true
+            picker.cancelled.set(true)
+            stopWindowWatch()
+            executor.execute {
+                if (launch) prepareLaunchableApplications(established, wholeApplication) else prepareTarget(established, Target.APPLICATION, wholeApplication = wholeApplication)
             }
-        }, onCancel = {
-            cancelled.set(true)
-            if (launchable && active) executor.execute { prepareTarget(established, Target.APPLICATION) } else finish()
-        }, onIconRequested = { application ->
-            if (active && !cancelled.get()) executor.execute {
-                if (active && !cancelled.get()) {
-                    val bytes = try {
-                        if (launchable) established.launchableApplicationIcon(application.id) else established.applicationIcon(application.id)
-                    } catch (_: Exception) {
-                        if (!cancelled.get()) showFailure()
-                        return@execute
-                    }
-                    if (bytes.isEmpty()) return@execute
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                    if (options.outWidth !in 1..64 || options.outHeight !in 1..64) return@execute
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
-                    runOnUiThread { if (active && !cancelled.get() && targetDialog === picker.dialog) picker.updateIcon(application.id, bitmap) }
-                }
-            }
-        }, onRefresh = {
-            cancelled.set(true)
-            targetDialog = null
-            if (active) executor.execute {
-                if (launchable) prepareLaunchableApplications(established) else prepareTarget(established, Target.APPLICATION)
-            }
-        }, title = if (launchable) R.string.launch_picker_title else R.string.application_picker_title,
-            onLaunch = if (controlMode && !launchable) ({
-                cancelled.set(true)
-                targetDialog = null
-                if (active) executor.execute { prepareLaunchableApplications(established) }
-            }) else null)
-        targetDialog = picker.dialog
-        picker.dialog.setOnDismissListener {
-            cancelled.set(true)
-            if (targetDialog === picker.dialog) targetDialog = null
         }
-        picker.show()
+        fun back() {
+            if (launchable) reload(false) else finish()
+        }
+        setContent {
+            SelectionTheme {
+                BackHandler(enabled = picker.windowApplication == null) { back() }
+                ApplicationSelectionScreen(
+                    hostName = sessionHost?.name.orEmpty(), applications = picker.applications,
+                    icons = picker.icons, loading = picker.loading, launchable = launchable, canLaunch = controlMode,
+                    windowApplication = picker.windowApplication, windows = picker.windows,
+                    onBack = { back() }, onRefresh = { reload(launchable) }, onLaunch = { reload(true) },
+                    onDesktop = {
+                        showRemoteView()
+                        showingWindowNote = false
+                        showingApplicationNote = false
+                        windowNote?.visibility = View.GONE
+                        applicationNote?.visibility = View.GONE
+                        windowResizeSwitch?.visibility = View.GONE
+                        selected = Selection.Main
+                        executor.execute { startMedia(established, null) }
+                    },
+                    onApplication = { application ->
+                        picker.loading = true
+                        executor.execute {
+                            if (launchable) {
+                                val success = try { established.launchApplication(application.id) } catch (_: Exception) { showFailure(); return@execute }
+                                runOnUiThread { if (active) Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show() }
+                                if (success) prepareTarget(established, Target.APPLICATION, wholeApplication = wholeApplication)
+                                else prepareLaunchableApplications(established, wholeApplication)
+                            } else if (wholeApplication) {
+                                runOnUiThread {
+                                    if (active && applicationPicker === picker) {
+                                        showRemoteView()
+                                        selected = Selection.Application(application)
+                                        executor.execute { startMedia(established, null, applicationId = application.id) }
+                                    }
+                                }
+                            } else {
+                                val windows = try { established.listWindows() } catch (_: Exception) { showFailure(); return@execute }
+                                val matching = windows.filter { it.applicationId == application.id }
+                                runOnUiThread {
+                                    if (active && applicationPicker === picker) {
+                                        picker.loading = false
+                                        when (matching.size) {
+                                            0 -> {
+                                                showRemoteView()
+                                                selected = Selection.Application(application)
+                                                executor.execute { startMedia(established, null, applicationId = application.id) }
+                                            }
+                                            1 -> { showRemoteView(); openWindow(established, matching.single()) }
+                                            else -> {
+                                                picker.windows = matching
+                                                picker.windowApplication = application
+                                                watchApplicationWindows(established, picker, application)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onIcon = { application -> requestApplicationIcon(established, picker, application) },
+                    onWindow = { window -> stopWindowWatch(); showRemoteView(); openWindow(established, window) },
+                    onDismissWindows = { stopWindowWatch(); picker.windowApplication = null },
+                )
+            }
+        }
+    }
+
+    private fun requestApplicationIcon(established: AuthenticatedHostConnection, picker: ApplicationPickerState, application: ApplicationInfo) {
+        if (!picker.requestedIcons.add(application.id)) return
+        executor.execute {
+            if (!active || picker.cancelled.get()) return@execute
+            val bytes = try {
+                if (picker.launchable) established.launchableApplicationIcon(application.id) else established.applicationIcon(application.id)
+            } catch (_: Exception) {
+                if (!picker.cancelled.get()) showFailure()
+                return@execute
+            }
+            if (bytes.isEmpty()) return@execute
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (options.outWidth !in 1..96 || options.outHeight !in 1..96) return@execute
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
+            runOnUiThread { if (active && !picker.cancelled.get() && applicationPicker === picker) picker.icons[application.id] = bitmap }
+        }
+    }
+
+    private fun watchApplicationWindows(established: AuthenticatedHostConnection, picker: ApplicationPickerState, application: ApplicationInfo) {
+        lateinit var watch: AuthenticatedHostConnection.WindowWatch
+        watch = established.watchWindows(onWindows = { windows ->
+            runOnUiThread {
+                if (active && applicationPicker === picker && windowWatch === watch && picker.windowApplication == application) {
+                    picker.windows = windows.filter { it.applicationId == application.id }
+                }
+            }
+        }, onFailure = {
+            runOnUiThread {
+                if (active && applicationPicker === picker && windowWatch === watch) {
+                    stopSession(failed = true)
+                    status.setText(R.string.window_selection_failed)
+                }
+            }
+        })
+        windowWatch = watch
+    }
+
+    private fun showRemoteView() {
+        applicationPicker?.cancelled?.set(true)
+        applicationPicker = null
+        stopWindowWatch()
+        if (showingApplicationPicker && ::remoteRoot.isInitialized) {
+            showingApplicationPicker = false
+            setContentView(remoteRoot)
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        }
+    }
+
+    @Composable
+    private fun SelectionTheme(content: @Composable () -> Unit) {
+        val dark = isSystemInDarkTheme()
+        SideEffect { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark }
+        KomadoTheme(content)
     }
 
     private fun startMedia(established: AuthenticatedHostConnection, displayId: Long?, windowId: Long? = null,
@@ -1262,6 +1351,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopSession(failed: Boolean) {
         setFullscreen(false)
+        showRemoteView()
         reconnecting = false
         mainHandler.removeCallbacks(retryConnection)
         textDeliveryUnconfirmed = textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true

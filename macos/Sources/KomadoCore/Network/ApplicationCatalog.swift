@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 @preconcurrency import ScreenCaptureKit
@@ -15,9 +16,18 @@ enum ApplicationCatalog {
     static func all() async throws -> [ApplicationSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let canInspectWindows = AXIsProcessTrusted()
         var ids = Set<UInt32>()
         let values = try content.applications.compactMap { application -> ApplicationSelection? in
-            guard application.processID > 0 else { return nil }
+            guard application.processID > 0,
+                  let running = NSRunningApplication(processIdentifier: application.processID),
+                  running.activationPolicy != .prohibited else { return nil }
+            if running.activationPolicy == .accessory && canInspectWindows {
+                let element = AXUIElementCreateApplication(application.processID)
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                   let windows = value as? [AXUIElement], windows.isEmpty { return nil }
+            }
             let id = UInt32(application.processID)
             guard ids.insert(id).inserted else { throw CatalogError.unavailable }
             return ApplicationSelection(info: ApplicationInfo(id: id, name: catalogLabel(application.applicationName, fallback: "アプリ")),
@@ -46,16 +56,18 @@ enum ApplicationCatalog {
 
 @MainActor
 func catalogIcon(_ image: NSImage?) -> Data {
-    guard let icon = image,
-          let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
-                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-          let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return Data() }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    context.imageInterpolation = .high
-    icon.draw(in: CGRect(x: 0, y: 0, width: 32, height: 32))
-    NSGraphicsContext.restoreGraphicsState()
-    guard let data = bitmap.representation(using: .png, properties: [:]), data.count <= 8192 else { return Data() }
-    return data
+    guard let icon = image else { return Data() }
+    for size in [96, 64, 32] {
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { continue }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        icon.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+        NSGraphicsContext.restoreGraphicsState()
+        if let data = bitmap.representation(using: .png, properties: [:]), data.count <= 8192 { return data }
+    }
+    return Data()
 }

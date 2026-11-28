@@ -1,7 +1,15 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.Manifest
+import android.os.Build
 import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
@@ -11,6 +19,7 @@ import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -20,6 +29,60 @@ import javax.net.ssl.SSLSocket
 
 @RunWith(AndroidJUnit4::class)
 class ApplicationWindowSelectionTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun opensAppsFromTheMacAndStartsTheDesktop() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+        val hostId = UUID.randomUUID().toString()
+        val deviceId = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val server = TestTlsServer()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            key.getOrCreatePublicKeyDER()
+            val task = executor.submit {
+                (server.listener.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 20_000
+                    socket.startHandshake()
+                    assertEquals(SignalMessage.Authenticate(deviceId), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
+                    receiveSignal(socket) as SignalMessage.Proof
+                    sendSignal(socket, SignalMessage.Accepted(deviceId))
+                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"), ApplicationInfo(456, "Browser"))))
+                    while (true) {
+                        when (val request = receiveSignal(socket)) {
+                            is SignalMessage.ApplicationIcon -> sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
+                            SignalMessage.StartControl -> break
+                            else -> error("Unexpected request: $request")
+                        }
+                    }
+                }
+            }
+            val fingerprint = server.fingerprint.joinToString("") { "%02X".format(it) }
+            val hostName = "Test Mac ${hostId.take(8)}"
+            assertTrue(HostStore(context).add(Host(hostId, hostName, "127.0.0.1", server.listener.localPort,
+                Pairing(deviceId.toString(), fingerprint, alias))))
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithText(hostName).assertIsDisplayed().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Editor").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("アプリを検索").performTextInput("Editor")
+                compose.onNodeWithText("Browser").assertDoesNotExist()
+                compose.onNodeWithText("デスクトップ全体を開く").assertIsDisplayed().performClick()
+                task.get(15, TimeUnit.SECONDS)
+            }
+        } finally {
+            server.close()
+            executor.shutdownNow()
+            executor.awaitTermination(10, TimeUnit.SECONDS)
+            HostStore(context).load().firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
+            key.delete()
+        }
+    }
     @Test fun opensSingleWindowAndFallsBackToAnApplicationWithoutWindows() {
         checkDirectSelection(listOf(WindowInfo(7, 300, 200, "Editor", "Only", true, 123)), SignalMessage.StartWindow(7))
         checkDirectSelection(emptyList(), SignalMessage.StartApplication(123))
@@ -68,18 +131,8 @@ class ApplicationWindowSelectionTest {
                 .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
             ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                 assertTrue(ready.await(10, TimeUnit.SECONDS))
-                var selected = false
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (!selected && System.nanoTime() < deadline) {
-                    scenario.onActivity { activity ->
-                        val list = dialog(activity)?.listView
-                        if (list != null && list.count == 1) {
-                            selected = list.performItemClick(list.adapter.getView(0, null, list), 0, list.adapter.getItemId(0))
-                        }
-                    }
-                    if (!selected) Thread.sleep(50)
-                }
-                assertTrue(selected)
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Editor").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("Editor").assertIsDisplayed().performClick()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {
@@ -101,11 +154,13 @@ class ApplicationWindowSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val applicationsReady = CountDownLatch(1)
         val windowsReady = CountDownLatch(1)
+        val allowUpdate = CountDownLatch(1)
         val windows = listOf(
             WindowInfo(1, 300, 200, "Editor", "First", true, 123),
             WindowInfo(2, 300, 200, "Editor", "Second", true, 123),
             WindowInfo(3, 300, 200, "Editor", "Other process", true, 456),
         )
+        val updatedWindows = windows + WindowInfo(4, 300, 200, "Editor", "Third", true, 123)
         try {
             key.getOrCreatePublicKeyDER()
             val task = executor.submit {
@@ -129,10 +184,14 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     windowsReady.countDown()
+                    assertTrue(allowUpdate.await(10, TimeUnit.SECONDS))
+                    sendSignal(socket, SignalMessage.WindowsChanged)
+                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Windows(0, updatedWindows))
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, windows))
+                    sendSignal(socket, SignalMessage.Windows(0, updatedWindows))
                     assertEquals(SignalMessage.StartWindow(2), receiveSignal(socket))
                 }
             }
@@ -144,30 +203,19 @@ class ApplicationWindowSelectionTest {
                 .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
             ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                 assertTrue(applicationsReady.await(10, TimeUnit.SECONDS))
-                var selected = false
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (!selected && System.nanoTime() < deadline) {
-                    scenario.onActivity { activity ->
-                        val dialog = dialog(activity)
-                        if (dialog?.isShowing == true && dialog.listView?.count == 1) {
-                            val list = dialog.listView
-                            selected = list.performItemClick(list.adapter.getView(0, null, list), 0, list.adapter.getItemId(0))
-                        }
-                    }
-                    if (!selected) Thread.sleep(50)
-                }
-                assertTrue(selected)
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Editor").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("Editor").assertIsDisplayed().performClick()
                 assertTrue(windowsReady.await(10, TimeUnit.SECONDS))
-                scenario.onActivity { activity ->
-                    val list = requireNotNull(dialog(activity)).listView
-                    assertEquals(2, list.count)
-                    assertTrue(list.adapter.getItem(0).toString().contains("First"))
-                    assertTrue(list.adapter.getItem(1).toString().contains("Second"))
-                    assertTrue(list.performItemClick(list.adapter.getView(1, null, list), 1, list.adapter.getItemId(1)))
-                }
+                compose.onNodeWithText("First").assertIsDisplayed()
+                compose.onNodeWithText("Other process").assertDoesNotExist()
+                allowUpdate.countDown()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Third").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("Third").assertIsDisplayed()
+                compose.onNodeWithText("Second").assertIsDisplayed().performClick()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {
+            allowUpdate.countDown()
             server.close()
             executor.shutdownNow()
             executor.awaitTermination(10, TimeUnit.SECONDS)
@@ -176,6 +224,4 @@ class ApplicationWindowSelectionTest {
         }
     }
 
-    private fun dialog(activity: VideoActivity): android.app.AlertDialog? =
-        VideoActivity::class.java.getDeclaredField("targetDialog").apply { isAccessible = true }.get(activity) as? android.app.AlertDialog
 }

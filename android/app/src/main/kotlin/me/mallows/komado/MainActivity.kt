@@ -30,12 +30,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -47,20 +47,16 @@ import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 import java.util.UUID
-import java.util.Date
-import java.text.DateFormat
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
-    private data class ConnectionCheck(val address: String, val port: Int, val pairing: Pairing, val succeeded: Boolean, val checkedAt: Long)
     private sealed interface HomeDialog {
-        data class Actions(val host: Host) : HomeDialog
+        data object Manage : HomeDialog
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
     private val executor = Executors.newSingleThreadExecutor()
     private var hosts by mutableStateOf(emptyList<Host>())
-    private val connectionChecks = mutableStateMapOf<String, ConnectionCheck>()
     private var readable by mutableStateOf(true)
     private var busy by mutableStateOf(false)
     private var dialog by mutableStateOf<HomeDialog?>(null)
@@ -107,15 +103,19 @@ class MainActivity : ComponentActivity() {
             hosts = emptyList()
             readable = false
         }
-        connectionChecks.keys.retainAll(hosts.map { it.id }.toSet())
     }
 
     @Composable
     private fun HostHome() {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)) {
-                Text(stringResource(R.string.hosts), style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.padding(top = 24.dp, bottom = 24.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.hosts), style = MaterialTheme.typography.headlineMedium)
+                    IconButton(onClick = { dialog = HomeDialog.Manage }, enabled = readable && !busy) {
+                        Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.host_settings))
+                    }
+                }
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.registered_hosts), style = MaterialTheme.typography.titleSmall)
@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     items(hosts, key = { it.id }) { host ->
-                        Card(onClick = { hostActions(host) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Card(onClick = { openHost(host) }, enabled = !busy && host.pairing != null, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
@@ -169,28 +169,19 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun HomeDialogs() {
         when (val current = dialog) {
-            is HomeDialog.Actions -> AlertDialog(
+            HomeDialog.Manage -> AlertDialog(
                 onDismissRequest = { dialog = null },
-                title = { Text(current.host.name) },
+                title = { Text(stringResource(R.string.host_settings)) },
                 text = {
                     Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                        val host = current.host
-                        val destination = if (host.address.contains(':')) "[${host.address}]:${host.port}" else "${host.address}:${host.port}"
-                        Text(destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val last = host.lastConnectedAt?.let {
-                            getString(R.string.last_connected, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)))
-                        } ?: getString(R.string.never_connected)
-                        Text(last, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        connectionChecks[host.id]?.takeIf {
-                            it.address == host.address && it.port == host.port && it.pairing == host.pairing
-                        }?.let {
-                            val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.checkedAt))
-                            Text(getString(R.string.checked_connection, time, getString(if (it.succeeded) R.string.check_succeeded else R.string.check_failed)),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        hostActionLabels(current.host).forEachIndexed { index, label ->
-                            TextButton(onClick = { performHostAction(current.host, index) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(label, modifier = Modifier.fillMaxWidth())
+                        if (hosts.isEmpty()) Text(stringResource(R.string.empty_hosts))
+                        hosts.forEach { host ->
+                            TextButton(onClick = { deleteHost(host) }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(host.name)
+                                    Text(stringResource(R.string.delete), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -209,41 +200,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun hostActions(host: Host) { dialog = HomeDialog.Actions(host) }
-
-    private fun hostActionLabels(host: Host): List<String> {
-        val actions = if (host.pairing == null) arrayOf(getString(R.string.delete))
-        else arrayOf(getString(R.string.view_screen), getString(R.string.control_screen), getString(R.string.select_screen),
-            getString(R.string.control_display), getString(R.string.select_application), getString(R.string.control_application),
-            getString(R.string.select_window), getString(R.string.control_window), getString(R.string.check_connection), getString(R.string.delete))
-        return actions.toList()
-    }
-
-    private fun performHostAction(host: Host, index: Int) {
-        dialog = null
-        if (host.pairing == null) when (index) {
-                0 -> deleteHost(host)
-        } else when (index) {
-                0 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)) }
-                1 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)) }
-                2 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_DISPLAY, true)) }
-                3 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_DISPLAY, true)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)) }
-                4 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_APPLICATION, true)) }
-                5 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)) }
-                6 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_WINDOW, true)) }
-                7 -> withLocalNetworkPermission { startActivity(Intent(this, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CHOOSE_WINDOW, true)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)) }
-                8 -> withLocalNetworkPermission { checkConnection(host) }
-                9 -> deleteHost(host)
+    private fun openHost(host: Host) {
+        withLocalNetworkPermission {
+            startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
         }
     }
 
@@ -304,27 +264,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun checkConnection(host: Host) {
-        val pairing = host.pairing ?: return
-        if (busy) return
-        busy = true
-        refresh()
-        executor.execute {
-            val success = runCatching {
-                AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
-                    UUID.fromString(pairing.deviceID), DeviceSigningKey(pairing.keyAlias)).use { }
-                runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
-            }.isSuccess
-            finishOperation(if (success) R.string.connection_success else R.string.connection_failed, host, success)
-        }
-    }
-
-    private fun finishOperation(message: Int, checkedHost: Host? = null, succeeded: Boolean = false) {
+    private fun finishOperation(message: Int) {
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
-                checkedHost?.pairing?.let {
-                    connectionChecks[checkedHost.id] = ConnectionCheck(checkedHost.address, checkedHost.port, it, succeeded, System.currentTimeMillis())
-                }
                 busy = false
                 refresh()
                 toast(message)

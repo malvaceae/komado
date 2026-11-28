@@ -7,6 +7,10 @@ import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.ViewCompat
@@ -81,8 +85,8 @@ class MainActivityComposeTest {
         assertTrue(HostStore(activity).add(Host(id, name, "mac.local", pairing = pairing)))
         createdHosts.add(id)
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText(name).assertIsDisplayed().performClick()
-        compose.onNodeWithText(activity.getString(R.string.delete)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
+        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         compose.waitUntil(5_000) {
             runCatching { compose.onNodeWithText(activity.getString(R.string.delete_host_title)).assertIsDisplayed() }.isSuccess
         }
