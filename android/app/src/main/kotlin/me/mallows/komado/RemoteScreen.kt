@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -103,7 +105,7 @@ internal class RemoteScreenActions(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RemoteScreen(state: RemoteScreenState, viewport: ZoomableVideoView?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
+internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
     Scaffold(topBar = {
         if (!state.fullscreen) TopAppBar(title = {
@@ -135,11 +137,11 @@ internal fun RemoteScreen(state: RemoteScreenState, viewport: ZoomableVideoView?
             }
         }
     }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            if (viewport != null) AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().padding(padding).background(Color.Black)) {
+            if (viewport != null) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
             if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
             if (!state.videoReady && !state.fullscreen) Text(stringResource(state.status),
-                modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyMedium)
+                modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
             if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
                 .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
                 Text(stringResource(R.string.exit_fullscreen))

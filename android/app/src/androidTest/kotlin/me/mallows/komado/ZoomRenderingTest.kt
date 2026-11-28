@@ -1,13 +1,22 @@
 package me.mallows.komado
 
 import android.graphics.Color
-import android.widget.FrameLayout
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.webrtc.JavaI420Buffer
 import org.webrtc.RendererCommon
@@ -17,6 +26,7 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ZoomRenderingTest {
+    @get:Rule val compose = createEmptyComposeRule()
     @Test fun fitsWideVideoAndMapsTouchesToVisibleEdges() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val factory = MediaFactory.create(instrumentation.targetContext)
@@ -24,31 +34,38 @@ class ZoomRenderingTest {
         val track = factory.createVideoTrack("aspect-test", source)
         val firstFrame = CountDownLatch(1)
         var renderer: RemoteVideoRenderer? = null
-        var viewport: ZoomableVideoView? = null
+        var viewport: VideoViewportState? = null
         var started = false
         val origin = IntArray(2)
         var side = 0
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    renderer = RemoteVideoRenderer(activity, object : RendererCommon.RendererEvents {
+                    renderer = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                         override fun onFirstFrameRendered() { firstFrame.countDown() }
                         override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = Unit
                     })
-                    viewport = ZoomableVideoView(activity, renderer!!.view)
-                    val root = FrameLayout(activity).apply { setBackgroundColor(Color.RED) }
+                    viewport = VideoViewportState(activity)
                     val metrics = activity.resources.displayMetrics
                     side = minOf(600, metrics.widthPixels - 80, metrics.heightPixels - 80)
-                    root.addView(viewport, FrameLayout.LayoutParams(side, side).apply { leftMargin = 40; topMargin = 40 })
-                    activity.setContentView(root)
+                    activity.setContent {
+                        val density = LocalDensity.current
+                        val size = with(density) { side.toDp() }
+                        val margin = with(density) { 40.toDp() }
+                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Red)) {
+                            VideoSurface(renderer, viewport!!, Modifier.offset(margin, margin).size(size))
+                        }
+                    }
                     renderer!!.show(track)
                 }
-                instrumentation.waitForIdleSync()
+                compose.waitUntil(10_000) { (viewport?.width ?: 0) > 0 && (viewport?.height ?: 0) > 0 }
                 scenario.onActivity {
                     val view = requireNotNull(viewport)
                     assertTrue(view.setFrameSize(320, 180, 0))
-                    view.getLocationOnScreen(origin)
+                    it.findViewById<android.view.View>(android.R.id.content).getLocationOnScreen(origin)
+                    origin[0] += 40; origin[1] += 40
                 }
+                compose.waitForIdle()
                 source.capturerObserver.onCapturerStarted(true)
                 started = true
                 var correct = false
@@ -97,32 +114,39 @@ class ZoomRenderingTest {
         val track = factory.createVideoTrack("synthetic", source)
         val firstFrame = CountDownLatch(1)
         var renderer: RemoteVideoRenderer? = null
-        var viewport: ZoomableVideoView? = null
+        var viewport: VideoViewportState? = null
         var capturerStarted = false
         val origin = IntArray(2)
         var side = 0
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    renderer = RemoteVideoRenderer(activity, object : RendererCommon.RendererEvents {
+                    renderer = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                         override fun onFirstFrameRendered() { firstFrame.countDown() }
                         override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = Unit
                     })
-                    viewport = ZoomableVideoView(activity, renderer!!.view)
-                    val root = FrameLayout(activity).apply { setBackgroundColor(Color.RED) }
+                    viewport = VideoViewportState(activity)
                     val metrics = activity.resources.displayMetrics
                     side = minOf(600, metrics.widthPixels - 80, metrics.heightPixels - 80)
                     assertTrue("Screen too small for rendering test", side >= 80)
-                    root.addView(viewport, FrameLayout.LayoutParams(side, side).apply { leftMargin = 40; topMargin = 40 })
-                    activity.setContentView(root)
+                    activity.setContent {
+                        val density = LocalDensity.current
+                        val size = with(density) { side.toDp() }
+                        val margin = with(density) { 40.toDp() }
+                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Red)) {
+                            VideoSurface(renderer, viewport!!, Modifier.offset(margin, margin).size(size))
+                        }
+                    }
                     renderer!!.show(track)
                 }
-                instrumentation.waitForIdleSync()
+                compose.waitUntil(10_000) { (viewport?.width ?: 0) > 0 && (viewport?.height ?: 0) > 0 }
                 scenario.onActivity {
                     val view = requireNotNull(viewport)
                     assertTrue(view.setFrameSize(320, 320, 0))
-                    view.getLocationOnScreen(origin)
+                    it.findViewById<android.view.View>(android.R.id.content).getLocationOnScreen(origin)
+                    origin[0] += 40; origin[1] += 40
                 }
+                compose.waitForIdle()
                 source.capturerObserver.onCapturerStarted(true)
                 capturerStarted = true
                 for (i in 0 until 30) {

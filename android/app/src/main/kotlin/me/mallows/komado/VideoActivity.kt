@@ -84,7 +84,7 @@ class VideoActivity : ComponentActivity() {
     private var statisticsGeneration = 0
     private var statisticsTimeout: Runnable? = null
     private var statisticsRefresh: Runnable? = null
-    private var viewport: ZoomableVideoView? = null
+    private var viewport: VideoViewportState? = null
     private var captureRevision: Long? = null
     private val controlSequence = ControlSequence()
     private val tapMapper = TapClickMapper(controlSequence)
@@ -154,7 +154,7 @@ class VideoActivity : ComponentActivity() {
         remote.hostName = host?.name.orEmpty()
         remote.controlMode = controlMode
         try {
-            val video = RemoteVideoRenderer(this, object : RendererCommon.RendererEvents {
+            val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() {
                     if (switching) return
                     val generation = rendererGeneration
@@ -188,7 +188,7 @@ class VideoActivity : ComponentActivity() {
                 }
             })
             renderer = video
-            viewport = ZoomableVideoView(this, video.view)
+            viewport = VideoViewportState(this)
             val sensitivity = trackpadSettings.load()
             viewport?.setTrackpadSensitivity(sensitivity.cursor, sensitivity.scroll)
             if (controlMode) viewport?.contentDescription = getString(R.string.video_control_initial_description)
@@ -655,7 +655,7 @@ class VideoActivity : ComponentActivity() {
             dismissTrackpadSettings = { remote.trackpadSettings = null },
             key = ::sendRemoteKey,
         )
-        setContent { SelectionTheme { RemoteScreen(remote, viewport, keyboard, actions) } }
+        setContent { SelectionTheme { RemoteScreen(remote, renderer, viewport, keyboard, actions) } }
     }
 
     @Composable

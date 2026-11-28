@@ -1,0 +1,230 @@
+package me.mallows.komado
+
+import android.view.ViewConfiguration
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.ScrollWheel
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.PointerClick
+import me.mallows.komado.protocol.PointerDrag
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class VideoSurfaceInputTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val label = "映像操作テスト"
+
+    private fun withSurface(block: (VideoViewportState) -> Unit) {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var viewport: VideoViewportState
+            scenario.onActivity { activity ->
+                viewport = VideoViewportState(activity).apply { contentDescription = label }
+                activity.setContent { VideoSurface(null, viewport, Modifier.size(300.dp)) }
+            }
+            compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
+            compose.runOnIdle { assertTrue(viewport.setFrameSize(800, 400, 0)) }
+            block(viewport)
+        }
+    }
+
+    @Test fun tapsLongPressDragAndCancellation() = withSurface { viewport ->
+        val calls = mutableListOf<String>()
+        val phases = mutableListOf<PointerDrag.Phase>()
+        compose.runOnIdle {
+            viewport.onVideoTap = { _, _ -> calls.add("single") }
+            viewport.onVideoDoubleTap = { _, _ -> calls.add("double") }
+            viewport.onVideoLongPress = { _, _ -> calls.add("long") }
+            viewport.onVideoDrag = { phase, _, _ -> phases.add(phase); true }
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput { doubleClick(center) }
+        compose.runOnIdle { assertEquals(listOf("single", "double"), calls) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            up()
+        }
+        compose.runOnIdle { assertEquals(listOf("single", "double", "long"), calls) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(80f, 0f))
+            up()
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(80f, 0f))
+            cancel()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END,
+                PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), phases)
+            assertEquals(3, calls.size)
+        }
+    }
+
+    @Test fun trackpadMovesCursorAndTwoFingerScrolls() = withSurface { viewport ->
+        val positions = mutableListOf<Offset>()
+        val clicks = mutableListOf<Offset>()
+        val scrolls = mutableListOf<Offset>()
+        val drag = mutableListOf<PointerDrag.Phase>()
+        compose.runOnIdle {
+            viewport.onVideoHover = { x, y -> positions.add(Offset(x, y)) }
+            viewport.onVideoTap = { x, y -> clicks.add(Offset(x, y)) }
+            viewport.onVideoScroll = { _, _, dx, dy -> scrolls.add(Offset(dx, dy)) }
+            viewport.onVideoDrag = { phase, _, _ -> drag.add(phase); true }
+            viewport.setTrackpadSensitivity(150, 50)
+            viewport.setTrackpadMode(true)
+        }
+        compose.waitUntil(5_000) { positions.isNotEmpty() }
+        val initial = positions.last()
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            moveTo(center + Offset(80f, 40f))
+            up()
+        }
+        compose.waitUntil(5_000) { positions.last() != initial }
+        val moved = positions.last()
+        assertEquals(initial.x + 120f, moved.x, 2f)
+        assertEquals(initial.y + 60f, moved.y, 2f)
+        compose.onNodeWithContentDescription(label).performTouchInput { down(center); up() }
+        compose.runOnIdle { assertEquals(moved, clicks.single()) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(40f, 20f))
+            up()
+        }
+        compose.runOnIdle { assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), drag) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-100f, 0f))
+            down(1, center + Offset(100f, 0f))
+            updatePointerBy(0, Offset(0f, -50f))
+            updatePointerBy(1, Offset(0f, -50f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            assertEquals(1, scrolls.size)
+            assertEquals(-25f, scrolls.single().y, 2f)
+            assertEquals(1, clicks.size)
+        }
+    }
+
+    @Test fun pinchZoomAndMappingUseDisplayedFrame() = withSurface { viewport ->
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-80f, 0f))
+            down(1, center + Offset(80f, 0f))
+            updatePointerBy(0, Offset(-50f, 0f))
+            updatePointerBy(1, Offset(50f, 0f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            assertTrue(viewport.videoScale > 1f)
+            val click = viewport.mapTap(viewport.width / 2f, viewport.height / 2f, 1, TapClickMapper())
+            assertNotNull(click)
+            assertEquals(500_000, click!!.x)
+            assertEquals(500_000, click.y)
+            viewport.resetZoom()
+            assertEquals(1f, viewport.videoScale)
+        }
+    }
+
+    @Test fun mouseButtonsDragHoverAndWheel() = withSurface { viewport ->
+        val clicks = mutableListOf<PointerClick.Button>()
+        val phases = mutableListOf<PointerDrag.Phase>()
+        val hovers = mutableListOf<Offset>()
+        val scrolls = mutableListOf<Offset>()
+        compose.runOnIdle {
+            viewport.onVideoTap = { _, _ -> clicks.add(PointerClick.Button.LEFT) }
+            viewport.onMouseClick = { _, _, button -> clicks.add(button) }
+            viewport.onVideoLongPress = { _, _ -> throw AssertionError("Mouse became a long press") }
+            viewport.onVideoDrag = { phase, _, _ -> phases.add(phase); true }
+            viewport.onVideoHover = { x, y -> hovers.add(Offset(x, y)) }
+            viewport.onVideoScroll = { _, _, dx, dy -> scrolls.add(Offset(dx, dy)) }
+        }
+        compose.onNodeWithContentDescription(label).performMouseInput {
+            enter(center)
+            moveTo(center + Offset(20f, 20f))
+        }
+        compose.waitUntil(5_000) { hovers.isNotEmpty() }
+        compose.onNodeWithContentDescription(label).performMouseInput {
+            rightClick()
+            press(MouseButton.Tertiary)
+            release(MouseButton.Tertiary)
+            press(MouseButton.Primary)
+            release(MouseButton.Primary)
+            press(MouseButton.Primary)
+            moveTo(center + Offset(120f, 20f))
+            release(MouseButton.Primary)
+            press(MouseButton.Primary)
+            press(MouseButton.Secondary)
+            release(MouseButton.Secondary)
+            release(MouseButton.Primary)
+            scroll(1f, ScrollWheel.Vertical)
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(PointerClick.Button.RIGHT, PointerClick.Button.MIDDLE, PointerClick.Button.LEFT), clicks)
+            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), phases)
+            val config = ViewConfiguration.get(InstrumentationRegistry.getInstrumentation().targetContext)
+            assertEquals(-config.scaledVerticalScrollFactor, scrolls.single().y, 1f)
+        }
+    }
+
+    @Test fun touchReachesViewportWhenVideoIsAttached() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val factory = MediaFactory.create(context)
+        val source = factory.createVideoSource(true)
+        val track = factory.createVideoTrack("input-video", source)
+        var renderer: RemoteVideoRenderer? = null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val clicks = mutableListOf<Offset>()
+                scenario.onActivity { activity ->
+                    renderer = RemoteVideoRenderer()
+                    val viewport = VideoViewportState(activity).apply {
+                        contentDescription = label
+                        onVideoTap = { x, y -> clicks.add(Offset(x, y)) }
+                    }
+                    activity.setContent { VideoSurface(renderer, viewport, Modifier.size(300.dp)) }
+                    renderer!!.show(track)
+                }
+                compose.waitUntil(TimeUnit.SECONDS.toMillis(10)) {
+                    var attached = false
+                    scenario.onActivity {
+                        val field = RemoteVideoRenderer::class.java.getDeclaredField("view").apply { isAccessible = true }
+                        attached = field.get(renderer) != null
+                    }
+                    attached
+                }
+                compose.onNodeWithContentDescription(label).performTouchInput { down(center); up() }
+                compose.runOnIdle { assertEquals(1, clicks.size) }
+                scenario.onActivity { renderer!!.close(); renderer = null }
+            }
+        } finally {
+            renderer?.let { InstrumentationRegistry.getInstrumentation().runOnMainSync { it.close() } }
+            track.dispose(); source.dispose(); factory.dispose()
+        }
+    }
+}

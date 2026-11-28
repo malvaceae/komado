@@ -5,6 +5,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Color
 import android.os.SystemClock
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.Modifier
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.KeyboardText
@@ -62,11 +67,14 @@ class AndroidMediaSessionTest {
         val channel = sender.createDataChannel("control", DataChannel.Init())!!
         var receiver: AndroidMediaSession? = null
         var renderer: RemoteVideoRenderer? = null
+        val videoHeight = mutableFloatStateOf(1f)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    renderer = RemoteVideoRenderer(activity)
-                    activity.setContentView(requireNotNull(renderer).view)
+                    renderer = RemoteVideoRenderer()
+                    val viewport = VideoViewportState(activity)
+                    viewport.setFrameSize(320, 240, 0)
+                    activity.setContent { VideoSurface(renderer, viewport, Modifier.fillMaxWidth().fillMaxHeight(videoHeight.floatValue)) }
                 }
                 check(sender.addTrack(track, listOf("test")) != null)
                 val created = CompletableFuture<SessionDescription>()
@@ -118,13 +126,11 @@ class AndroidMediaSessionTest {
                 }
                 assertTrue("Decoded video was not displayed", visible)
                 scenario.onActivity {
-                    val view = requireNotNull(renderer).view
-                    view.layoutParams = view.layoutParams.apply { height = view.height / 2 }
+                    videoHeight.floatValue = 0.5f
                 }
                 Thread.sleep(500)
                 scenario.onActivity {
-                    val view = requireNotNull(renderer).view
-                    view.layoutParams = view.layoutParams.apply { height = android.view.ViewGroup.LayoutParams.MATCH_PARENT }
+                    videoHeight.floatValue = 1f
                 }
                 Thread.sleep(1000)
                 val resized = requireNotNull(instrumentation.uiAutomation.takeScreenshot())

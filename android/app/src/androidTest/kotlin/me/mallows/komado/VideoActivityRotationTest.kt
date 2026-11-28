@@ -6,8 +6,6 @@ import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -30,11 +28,7 @@ class VideoActivityRotationTest {
     @Test fun controlScreenKeepsVideoAreaInLandscape() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
-        fun findVideo(view: View): ZoomableVideoView? {
-            if (view is ZoomableVideoView) return view
-            if (view is ViewGroup) for (i in 0 until view.childCount) findVideo(view.getChildAt(i))?.let { return it }
-            return null
-        }
+        val viewportField = VideoActivity::class.java.getDeclaredField("viewport").apply { isAccessible = true }
         ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
             try {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
@@ -43,9 +37,9 @@ class VideoActivityRotationTest {
                 var minimumHeight = 0
                 while (height < 0 && System.nanoTime() < deadline) {
                     scenario.onActivity { activity ->
-                        val video = findVideo(activity.window.decorView)
+                        val video = viewportField.get(activity) as? VideoViewportState
                         if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                            video != null && video.isLaidOut && !video.isLayoutRequested) {
+                            video != null && video.height > 0) {
                             height = video.height
                             minimumHeight = (48 * activity.resources.displayMetrics.density).toInt()
                         }

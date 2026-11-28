@@ -1,0 +1,75 @@
+package me.mallows.komado
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.getstream.webrtc.android.compose.VideoRenderer
+import io.getstream.webrtc.android.compose.VideoScalingType
+
+@Composable
+internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewportState, modifier: Modifier = Modifier) {
+    Box(modifier.clipToBounds().background(Color.Black)
+        .onSizeChanged { viewport.setSize(it.width, it.height) }
+        .semantics { contentDescription = viewport.contentDescription }
+        .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && viewport.panKey(event.nativeKeyEvent.keyCode) }
+        .focusable()
+        .pointerInput(viewport) {
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        viewport.handle(event)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } finally { viewport.cancelGesture() }
+        }) {
+        val video = renderer?.track
+        if (renderer != null && video != null) {
+            val generation = renderer.generation
+            val callbacks = remember(renderer, generation) { renderer.eventsFor(generation) }
+            val density = LocalDensity.current
+            val size = if (viewport.videoWidth > 0 && viewport.videoHeight > 0) {
+                with(density) { Modifier.size(viewport.videoWidth.toDp(), viewport.videoHeight.toDp()) }
+            } else Modifier.fillMaxSize()
+            key(generation) {
+                VideoRenderer(videoTrack = video, eglBaseContext = renderer.eglContext,
+                    videoScalingType = VideoScalingType.SCALE_ASPECT_FIT, rendererEvents = callbacks,
+                    onTextureViewCreated = { renderer.onViewCreated(it, video, generation) },
+                    modifier = size.align(Alignment.Center).graphicsLayer {
+                        scaleX = viewport.videoScale
+                        scaleY = viewport.videoScale
+                        translationX = viewport.videoPanX
+                        translationY = viewport.videoPanY
+                    })
+            }
+        }
+        viewport.cursor?.let { position ->
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Color.Black, radius = 7.dp.toPx(), center = position, style = Stroke(4.dp.toPx()))
+                drawCircle(Color.White, radius = 7.dp.toPx(), center = position, style = Stroke(2.dp.toPx()))
+            }
+        }
+    }
+}

@@ -4,16 +4,14 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -44,31 +42,43 @@ class VideoActivityFullscreenTest {
         var started = false
         try {
             ActivityScenario.launch(VideoActivity::class.java).use { scenario ->
-                waitFor { var ready = false; scenario.onActivity { ready = find(it.window.decorView, ZoomableVideoView::class.java) != null }; ready }
+                waitFor { var ready = false; scenario.onActivity { ready = (field(it, "viewport").get(it) as? VideoViewportState)?.height ?: 0 > 0 }; ready }
                 scenario.onActivity { activity ->
-                    val viewport = requireNotNull(find(activity.window.decorView, ZoomableVideoView::class.java))
-                    val renderer = RemoteVideoRenderer(activity)
-                    viewport.removeAllViews()
-                    viewport.addView(renderer.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                    val viewport = field(activity, "viewport").get(activity) as VideoViewportState
+                    val renderer = RemoteVideoRenderer(object : org.webrtc.RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() { rendered.countDown() }
+                        override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = Unit
+                    })
                     field(activity, "renderer").set(activity, renderer)
+                    activity.javaClass.getDeclaredMethod("renderRemoteScreen").apply { isAccessible = true }.invoke(activity)
                     field(activity, "active").setBoolean(activity, true)
                     field(activity, "firstFrameShown").setBoolean(activity, true)
                     activity.javaClass.getDeclaredMethod("updateControlAvailability").apply { isAccessible = true }.invoke(activity)
                     viewport.setFrameSize(320, 240, 0)
-                    renderer.view.addFrameListener({ rendered.countDown() }, 0f)
                     renderer.show(track)
+                }
+                compose.waitUntil(10_000) {
+                    var created = false
+                    scenario.onActivity {
+                        val holder = field(it, "renderer").get(it) as RemoteVideoRenderer
+                        created = field(holder, "view").get(holder) != null
+                    }
+                    created
                 }
                 source.capturerObserver.onCapturerStarted(true)
                 started = true
                 fun visible(): Boolean {
                     val origin = IntArray(2)
-                    var x = 0; var y = 0
+                    var description = ""
                     scenario.onActivity { activity ->
-                        val view = requireNotNull(find(activity.window.decorView, ZoomableVideoView::class.java))
-                        view.getLocationOnScreen(origin)
-                        x = origin[0] + view.width / 2; y = origin[1] + view.height / 2
+                        val viewport = field(activity, "viewport").get(activity) as VideoViewportState
+                        description = viewport.contentDescription
+                        activity.findViewById<android.view.View>(android.R.id.content).getLocationOnScreen(origin)
                     }
+                    val bounds = compose.onNodeWithContentDescription(description).getUnclippedBoundsInRoot()
+                    val density = instrumentation.targetContext.resources.displayMetrics.density
+                    val x = origin[0] + ((bounds.left.value + bounds.right.value) * density / 2f).toInt()
+                    val y = origin[1] + ((bounds.top.value + bounds.bottom.value) * density / 2f).toInt()
                     val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: return false
                     return try {
                         if (x !in 0 until screenshot.width || y !in 0 until screenshot.height) false else {
@@ -90,13 +100,13 @@ class VideoActivityFullscreenTest {
                 }
                 assertTrue("The test frame was not displayed", firstFrameVisible)
                 var originalHeight = 0
-                scenario.onActivity { originalHeight = requireNotNull(find(it.window.decorView, ZoomableVideoView::class.java)).height }
+                scenario.onActivity { originalHeight = (field(it, "viewport").get(it) as VideoViewportState).height }
                 enterFullscreen()
-                waitFor { var expanded = false; scenario.onActivity { expanded = requireNotNull(find(it.window.decorView, ZoomableVideoView::class.java)).height > originalHeight }; expanded }
+                waitFor { var expanded = false; scenario.onActivity { expanded = (field(it, "viewport").get(it) as VideoViewportState).height > originalHeight }; expanded }
                 waitFor { visible() }
                 compose.onNodeWithText("全画面を終了").assertIsDisplayed().performClick()
                 compose.waitForIdle()
-                waitFor { var restored = false; scenario.onActivity { restored = requireNotNull(find(it.window.decorView, ZoomableVideoView::class.java)).height == originalHeight }; restored }
+                waitFor { var restored = false; scenario.onActivity { restored = (field(it, "viewport").get(it) as VideoViewportState).height == originalHeight }; restored }
                 waitFor { visible() }
                 scenario.onActivity { (field(it, "renderer").get(it) as RemoteVideoRenderer).show(null) }
             }
@@ -118,13 +128,13 @@ class VideoActivityFullscreenTest {
                     activity.javaClass.getDeclaredMethod("updateControlAvailability").apply { isAccessible = true }.invoke(activity)
                 }
                 var height = 0
-                waitFor { var ready = false; scenario.onActivity { height = find(it.window.decorView, ZoomableVideoView::class.java)?.height ?: 0; ready = height > 0 }; ready }
+                waitFor { var ready = false; scenario.onActivity { height = (field(it, "viewport").get(it) as? VideoViewportState)?.height ?: 0; ready = height > 0 }; ready }
                 enterFullscreen()
                 waitFor {
                     var expanded = false
                     scenario.onActivity { activity ->
                         val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-                        expanded = (find(activity.window.decorView, ZoomableVideoView::class.java)?.height ?: 0) > height &&
+                        expanded = ((field(activity, "viewport").get(activity) as? VideoViewportState)?.height ?: 0) > height &&
                             insets != null && !insets.isVisible(WindowInsetsCompat.Type.statusBars()) && !insets.isVisible(WindowInsetsCompat.Type.navigationBars())
                     }
                     expanded
@@ -170,9 +180,4 @@ class VideoActivityFullscreenTest {
         assertTrue("Expected layout did not appear", condition())
     }
     private fun field(target: Any, name: String) = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
-    private fun <T : View> find(view: View, type: Class<T>): T? {
-        if (type.isInstance(view)) return type.cast(view)
-        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), type)?.let { return it }
-        return null
-    }
 }
