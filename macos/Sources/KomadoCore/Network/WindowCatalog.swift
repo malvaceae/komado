@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 @preconcurrency import ScreenCaptureKit
@@ -15,15 +17,35 @@ public enum WindowCatalog {
     static func all() async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let canInspectWindows = AXIsProcessTrusted()
+        var applications: [Int32: (selectable: Bool, bounds: [CGRect]?, accessory: Bool)] = [:]
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
         for window in content.windows {
             guard let selection = selection(window) else { continue }
+            let processID = selection.processID
+            let application: (selectable: Bool, bounds: [CGRect]?, accessory: Bool)
+            if let cached = applications[processID] {
+                application = cached
+            } else {
+                application = NSRunningApplication(processIdentifier: processID).map {
+                    let selectable = $0.activationPolicy != .prohibited
+                    return (selectable, selectable ? windowBounds(for: $0, canInspectWindows: canInspectWindows) : nil,
+                            $0.activationPolicy == .accessory)
+                } ?? (false, nil, false)
+                applications[processID] = application
+            }
+            guard application.selectable else { continue }
+            if let bounds = application.bounds {
+                if application.accessory && bounds.isEmpty { continue }
+                if !window.isOnScreen && !bounds.contains(window.frame) { continue }
+            }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)
             guard result.count <= Int(UInt16.max) else { throw CatalogError.unavailable }
         }
         return result.sorted {
+            if $0.info.onScreen != $1.info.onScreen { return $0.info.onScreen }
             if $0.info.application != $1.info.application { return $0.info.application < $1.info.application }
             if $0.info.title != $1.info.title { return $0.info.title < $1.info.title }
             return $0.info.id < $1.info.id
@@ -34,6 +56,16 @@ public enum WindowCatalog {
         guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
+    }
+
+    private static func windowBounds(for application: NSRunningApplication, canInspectWindows: Bool) -> [CGRect]? {
+        guard canInspectWindows else { return nil }
+        let element = AXUIElementCreateApplication(application.processIdentifier)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        let bounds = windows.compactMap { accessibleWindowBounds(of: $0) }
+        return bounds.count == windows.count ? bounds : nil
     }
 
     public static func matches(window: SCWindow, info: WindowInfo, processID: Int32) -> Bool {

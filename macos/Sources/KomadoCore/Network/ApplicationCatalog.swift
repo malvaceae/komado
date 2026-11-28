@@ -22,12 +22,7 @@ enum ApplicationCatalog {
             guard application.processID > 0,
                   let running = NSRunningApplication(processIdentifier: application.processID),
                   running.activationPolicy != .prohibited else { return nil }
-            if running.activationPolicy == .accessory && canInspectWindows {
-                let element = AXUIElementCreateApplication(application.processID)
-                var value: CFTypeRef?
-                if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-                   let windows = value as? [AXUIElement], windows.isEmpty { return nil }
-            }
+            if isWindowlessAccessory(running, canInspectWindows: canInspectWindows) { return nil }
             let id = UInt32(application.processID)
             guard ids.insert(id).inserted else { throw CatalogError.unavailable }
             return ApplicationSelection(info: ApplicationInfo(id: id, name: catalogLabel(application.applicationName, fallback: "アプリ")),
@@ -52,6 +47,21 @@ enum ApplicationCatalog {
               (application.bundleIdentifier ?? "") == expected.bundleIdentifier else { return Data() }
         return catalogIcon(application.icon)
     }
+}
+
+@MainActor
+func isWindowlessAccessory(_ application: NSRunningApplication, canInspectWindows: Bool) -> Bool {
+    application.activationPolicy == .accessory && hasNoAccessibleWindows(application, canInspectWindows: canInspectWindows)
+}
+
+@MainActor
+func hasNoAccessibleWindows(_ application: NSRunningApplication, canInspectWindows: Bool) -> Bool {
+    guard canInspectWindows else { return false }
+    let element = AXUIElementCreateApplication(application.processIdentifier)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+          let windows = value as? [AXUIElement] else { return false }
+    return windows.isEmpty
 }
 
 @MainActor
