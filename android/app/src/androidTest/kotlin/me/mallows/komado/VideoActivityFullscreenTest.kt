@@ -163,7 +163,7 @@ class VideoActivityFullscreenTest {
                 activity.javaClass.getDeclaredMethod("stopSession", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, true)
             }
             compose.onNodeWithText("全画面を終了").assertDoesNotExist()
-            compose.onNodeWithText("画面への接続が終了しました。再接続するには接続先から画面を開いてください。").assertIsDisplayed()
+            compose.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.screen_disconnected)).assertIsDisplayed()
         }
     }
 
