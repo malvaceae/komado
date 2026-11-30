@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreMedia
 import CoreVideo
@@ -43,7 +44,7 @@ final class DisplayCapture {
 
     static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, resolution: resolution)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
         return try await start(filter: SCContentFilter(display: display, excludingWindows: []),
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
@@ -53,7 +54,8 @@ final class DisplayCapture {
         let width = window.frame.width, height = window.frame.height
         guard width.isFinite, height.isFinite, width >= 2, height >= 2,
               width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
-        let size = try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)), resolution: resolution)
+        let size = try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)),
+                                  scale: displayScale(for: window.frame), resolution: resolution)
         return try await start(filter: SCContentFilter(desktopIndependentWindow: window),
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
@@ -61,7 +63,7 @@ final class DisplayCapture {
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
                       route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, resolution: resolution)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
         let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
         return try await start(filter: filter, size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
@@ -115,8 +117,11 @@ final class DisplayCapture {
     }
 
     /// Preserve aspect ratio within the H.264 frame-size limit without upscaling.
-    static func dimensions(width: Int, height: Int, resolution: CaptureResolution = .standard) throws -> (width: Int, height: Int) {
-        guard width >= 2, height >= 2 else { throw CaptureError.invalidDimensions }
+    static func dimensions(width: Int, height: Int, scale: Double = 1, resolution: CaptureResolution = .standard) throws -> (width: Int, height: Int) {
+        guard width >= 2, height >= 2, scale.isFinite, scale > 0,
+              Double(width) * scale <= Double(Int32.max), Double(height) * scale <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
+        let width = Int((Double(width) * scale).rounded(.up))
+        let height = Int((Double(height) * scale).rounded(.up))
         let maximum = resolution.maximumMacroblocks
         // H.264 counts 16×16 blocks, including padding, and limits each dimension.
         let maxSide = Int(Double(CaptureResolution.standard.maximumMacroblocks * 8).squareRoot())
@@ -137,6 +142,16 @@ final class DisplayCapture {
             if fits(size(middle)) { low = middle } else { high = middle }
         }
         return size(low)
+    }
+
+    private static func displayScale(for frame: CGRect) -> Double {
+        let screens = NSScreen.screens.compactMap { screen -> (area: CGFloat, scale: Double)? in
+            guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return nil }
+            let intersection = frame.intersection(CGDisplayBounds(id))
+            guard !intersection.isNull, !intersection.isEmpty else { return nil }
+            return (intersection.width * intersection.height, Double(screen.backingScaleFactor))
+        }
+        return screens.max(by: { $0.area < $1.area })?.scale ?? 1
     }
 }
 

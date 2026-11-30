@@ -51,6 +51,10 @@ final class DisplayCaptureTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertGreaterThan(counter.value, 0, "A static window must be shown after the peer connects")
+        let scale = Double(window.screen?.backingScaleFactor ?? 1)
+        let expected = try DisplayCapture.dimensions(width: Int(capturedWindow.frame.width.rounded(.up)),
+                                                     height: Int(capturedWindow.frame.height.rounded(.up)), scale: scale)
+        XCTAssertEqual(counter.frameSize, CGSize(width: expected.width, height: expected.height))
         try await capture.setAudioEnabled(true)
         try await capture.setAudioEnabled(false)
     }
