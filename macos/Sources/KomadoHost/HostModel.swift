@@ -42,15 +42,6 @@ final class HostModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var screenPermission = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityPermission: Bool
-    @Published var allowRemoteControl = false {
-        didSet {
-            if !allowRemoteControl { allowClipboardSharing = false }
-            if !allowRemoteControl, mediaTarget?.isControl == true {
-                let session = mediaID
-                Task { if mediaID == session { await disconnectDevice() } }
-            }
-        }
-    }
     @Published var allowClipboardSharing = false {
         didSet {
             if !allowClipboardSharing { allowClipboardAutomatic = false; clipboardTransfer.reset() }
@@ -98,7 +89,6 @@ final class HostModel: ObservableObject {
     private var mediaConnection: UUID?
     private var mediaTarget: MediaTarget?
     private var windowResize: WindowResize?
-    private var switchingControl = false
     private var mediaSession: HostMediaSession?
     private var mediaGate: MediaSessionGate?
     private var screenMonitor: ScreenEnvironmentMonitor?
@@ -190,6 +180,8 @@ final class HostModel: ObservableObject {
     func refreshPermissions() {
         screenPermission = CGPreflightScreenCaptureAccess()
         accessibilityPermission = accessibilityStatus()
+        if screenPermission && error == "画面収録が許可されていません。システム設定で許可してください。" { error = nil }
+        if accessibilityPermission && error == "アクセシビリティの許可が必要です。" { error = nil }
     }
 
     func requestAccessibilityPermission() {
@@ -259,8 +251,7 @@ final class HostModel: ObservableObject {
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let cleanup = stopMedia()
-        switchingControl = false
-        allowRemoteControl = false
+        allowClipboardSharing = false
         let current = server
         await current?.setResumeDeviceID(nil)
         generation = UUID()
@@ -287,8 +278,7 @@ final class HostModel: ObservableObject {
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let cleanup = stopMedia()
-        switchingControl = false
-        allowRemoteControl = false
+        allowClipboardSharing = false
         await current.setResumeDeviceID(nil)
         await current.disconnect(sessionID: connection)
         _ = await cleanup?.value
@@ -418,9 +408,8 @@ final class HostModel: ObservableObject {
         case let .disconnected(id):
             if mediaConnection == id { stopMedia() }
             if connectedSession == id {
-                if switchingControl { allowRemoteControl = false; allowClipboardSharing = false }
+                allowClipboardSharing = false
                 allowAudioSharing = false
-                switchingControl = false
                 connectedSession = nil
                 connectedDevice = nil
             }
@@ -434,12 +423,11 @@ final class HostModel: ObservableObject {
     private func performWindowAction(connection: UUID, window: WindowInfo, processID: Int32, action: WindowAction) async {
         guard let server, await server.isActive(sessionID: connection), self.server === server,
               connectedSession == connection, running else { return }
-        if allowRemoteControl { switchingControl = true }
         var success = false
-        if allowRemoteControl && accessibilityStatus() && consoleStatus() && NSApplication.shared.isProtectedDataAvailable,
+        if accessibilityStatus() && consoleStatus() && NSApplication.shared.isProtectedDataAvailable,
            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
            await server.isActive(sessionID: connection), self.server === server,
-           connectedSession == connection, running, allowRemoteControl, accessibilityStatus(), consoleStatus(),
+           connectedSession == connection, running, accessibilityStatus(), consoleStatus(),
            NSApplication.shared.isProtectedDataAvailable,
            let target = content.windows.first(where: { WindowCatalog.matches(window: $0, info: window, processID: processID) }) {
             success = WindowActions.perform(action, window: target, windows: content.windows)
@@ -451,12 +439,11 @@ final class HostModel: ObservableObject {
     private func launchApplication(connection: UUID, applicationID: UInt32, url: URL) async {
         guard let server, await server.isActive(sessionID: connection), self.server === server,
               connectedSession == connection, running else { return }
-        if allowRemoteControl { switchingControl = true }
         var success = false
-        if allowRemoteControl, consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+        if consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
            url.isFileURL, FileManager.default.fileExists(atPath: url.path),
            await server.isActive(sessionID: connection), self.server === server,
-           connectedSession == connection, running, allowRemoteControl, consoleStatus(), NSApplication.shared.isProtectedDataAvailable {
+           connectedSession == connection, running, consoleStatus(), NSApplication.shared.isProtectedDataAvailable {
             success = (try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())) != nil
         }
         do { try await server.sendLaunchApplicationResult(id: applicationID, success: success, sessionID: connection) }
@@ -481,19 +468,15 @@ final class HostModel: ObservableObject {
             await server.disconnect(sessionID: connection)
             return
         }
-        if switchingControl && !target.isControl {
-            allowRemoteControl = false
-            allowClipboardSharing = false
-            switchingControl = false
-        }
+        if !target.isControl { allowClipboardSharing = false }
         screenPermission = CGPreflightScreenCaptureAccess()
         guard screenPermission else {
             error = "画面収録の許可が必要です。許可してから接続し直してください。"
             Task { await server.disconnect(sessionID: connection) }
             return
         }
-        if target.isControl && (!allowRemoteControl || !AXIsProcessTrusted()) {
-            error = "操作の許可とアクセシビリティの許可が必要です。"
+        if target.isControl && !accessibilityStatus() {
+            error = "アクセシビリティの許可が必要です。"
             Task { await server.disconnect(sessionID: connection) }
             return
         }
@@ -506,7 +489,6 @@ final class HostModel: ObservableObject {
         mediaID = id
         mediaConnection = connection
         mediaTarget = target
-        switchingControl = false
         let failed: @Sendable () -> Void = { [weak self] in
             Task { @MainActor [weak self] in self?.mediaFailed(id: id) }
         }
@@ -705,7 +687,7 @@ final class HostModel: ObservableObject {
     private func receiveControl(_ input: ControlInput, id: UUID) {
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
-        guard mediaID == id, mediaTarget?.isControl == true, allowRemoteControl,
+        guard mediaID == id, mediaTarget?.isControl == true,
               sharingScreen, NSApplication.shared.isProtectedDataAvailable,
               consoleStatus(),
               let mapping = capture?.frameMapping, let route = mediaGate,
@@ -868,10 +850,7 @@ final class HostModel: ObservableObject {
         mediaID = UUID()
         mediaConnection = nil
         mediaTarget = nil
-        if wasControl {
-            if preserveControl { switchingControl = true }
-            else { allowRemoteControl = false; allowClipboardSharing = false; switchingControl = false }
-        }
+        if wasControl && !preserveControl { allowClipboardSharing = false }
         pointerDispatcher?.close()
         textDispatcher?.close()
         keyDispatcher?.close()

@@ -12,7 +12,7 @@ struct KomadoHostApp: App {
                      systemImage: model.sharingScreen ? "rectangle.on.rectangle" : "macwindow") {
             Text(model.running ? (model.connectedDevice != nil ? "接続中" : (model.ready ? "接続待機中" : "準備中")) : (model.restoreListening ? "待ち受け再開待ち" : "停止中"))
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
-            if model.controllingScreen { Text("端末からの操作を許可中") }
+            if model.controllingScreen { Text("端末から操作中") }
             if let device = model.connectedDevice { Text("接続中: \(device)") }
             Divider()
             Button("komadoを開く") {
@@ -151,17 +151,15 @@ private struct HostView: View {
                     }
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
-                            switchRow("端末からMacの操作を許可", isOn: $model.allowRemoteControl)
                             switchRow("音声を共有", isOn: $model.allowAudioSharing)
                             switchRow("クリップボードを共有", isOn: $model.allowClipboardSharing)
-                                .disabled(!model.allowRemoteControl)
                             switchRow("クリップボードを自動同期", isOn: $model.allowClipboardAutomatic)
                                 .disabled(!model.allowClipboardSharing)
                         }
                         .toggleStyle(.switch)
                         .padding(8)
                     }
-                    Text("操作にはアクセシビリティの許可が必要です。自動同期では機密情報が転送される場合があります。")
+                    Text("クリップボードの自動同期では機密情報が転送される場合があります。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

@@ -93,7 +93,7 @@
     <string name="launch_picker_title">起動するアプリを選択</string>
     <string name="launch_list_waiting">起動できるアプリを検索中…</string>
     <string name="launch_succeeded">アプリを起動しました。</string>
-    <string name="launch_failed">アプリを起動できませんでした。Mac側の操作許可を確認してください。</string>
+    <string name="launch_failed">アプリを起動できませんでした。Macの状態を確認してください。</string>
     <string name="application_selection_failed">アプリ一覧を取得できませんでした。</string>
     <string name="application_capture_note">選択したアプリのみ表示します。メニューバーは「表示対象を変更」から画面を選んでください。他の画面のウインドウは含まれません。</string>
     <string name="window_control_note">Mac上で見えている部分を操作できます。文字入力にはウインドウのフォーカスが必要です。</string>
@@ -106,7 +106,7 @@
     <string name="window_restore">復元</string>
     <string name="window_close">閉じる</string>
     <string name="window_action_sent">Macに操作を要求しました。</string>
-    <string name="window_action_failed">操作できませんでした。Macの操作許可とウインドウの状態を確認してください。</string>
+    <string name="window_action_failed">操作できませんでした。Macのアクセシビリティ権限とウインドウの状態を確認してください。</string>
     <string name="window_selection_failed">ウインドウ一覧を取得できませんでした。Macの画面収録の許可とアプリのバージョンを確認してください。</string>
     <string name="screen_authenticating">Macを認証中…</string>
     <string name="screen_list_waiting">画面一覧を取得中…</string>
@@ -114,10 +114,10 @@
     <string name="screen_choosing">画面を選択してください。</string>
     <string name="screen_waiting">画面を接続中…</string>
     <string name="screen_connected">画面を表示中</string>
-    <string name="screen_failed">画面に接続できませんでした。Macの待ち受けと画面収録の許可を確認してください。</string>
-    <string name="screen_disconnected">画面への接続が終了しました。再接続するには接続先から画面を開いてください。</string>
+    <string name="screen_failed">画面に接続できませんでした。</string>
+    <string name="retry_application_selection">アプリを選び直す</string>
+    <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
-    <string name="screen_reconnecting_control">接続が切れました。再接続にはMacで操作を許可してください。</string>
     <string name="reconnect_target_unavailable">共有していた対象が見つかりません。表示対象を選び直してください。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>
     <string name="text_delivery_unconfirmed">文字入力を確認できず接続を終了しました。一部だけ反映された可能性があります。接続先から再接続してください。</string>

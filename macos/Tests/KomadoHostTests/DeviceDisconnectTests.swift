@@ -50,7 +50,7 @@ final class DeviceDisconnectTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(model.connectedDevice, device.name)
-        model.allowRemoteControl = true
+        model.allowClipboardSharing = true
         await model.disconnectDevice()
         for _ in 0..<100 {
             if model.connectedDevice == nil { break }
@@ -59,7 +59,7 @@ final class DeviceDisconnectTests: XCTestCase {
         XCTAssertNil(model.connectedDevice)
         XCTAssertTrue(model.running)
         XCTAssertTrue(model.ready)
-        XCTAssertFalse(model.allowRemoteControl)
+        XCTAssertFalse(model.allowClipboardSharing)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
         XCTAssertNotNil(try registry.find(id: device.id))
         let second = DisconnectTestPeer(host: endpoint.address, port: endpoint.port, fingerprint: fingerprint)

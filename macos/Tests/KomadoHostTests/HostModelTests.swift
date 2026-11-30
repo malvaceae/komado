@@ -107,7 +107,6 @@ final class HostModelTests: XCTestCase {
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let model = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: pairing, authentication: auth, settings: settings)
-        XCTAssertFalse(model.allowRemoteControl)
         XCTAssertFalse(model.allowAudioSharing)
         XCTAssertFalse(model.keepAwakeWhileListening)
         XCTAssertEqual(model.captureResolution, .standard)
@@ -144,12 +143,12 @@ final class HostModelTests: XCTestCase {
         XCTAssertTrue(try waitingAssertionExists())
         await model.issueInvitation()
         XCTAssertEqual(model.invitation?.count, 64)
-        model.allowRemoteControl = true
+        model.allowClipboardSharing = true
         model.allowAudioSharing = true
         await model.stop()
         XCTAssertFalse(model.running)
         XCTAssertFalse(settings.bool(forKey: "restoreListening"))
-        XCTAssertFalse(model.allowRemoteControl)
+        XCTAssertFalse(model.allowClipboardSharing)
         XCTAssertFalse(model.allowAudioSharing)
         XCTAssertNil(model.invitation)
         XCTAssertFalse(try waitingAssertionExists())

@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
@@ -601,6 +602,13 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = { if (remote.available) beginTargetSwitch(Target.APPLICATION) else finish() },
             close = { finish() },
+            retry = {
+                sessionHost?.let { host ->
+                    startActivity(Intent(this, VideoActivity::class.java).putExtra(HOST_ID, host.id)
+                        .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, controlMode))
+                    finish()
+                }
+            },
             applications = { beginTargetSwitch(Target.APPLICATION) },
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
@@ -771,7 +779,7 @@ class VideoActivity : ComponentActivity() {
             try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return@runOnUiThread }
             firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
             updateControlAvailability()
-            remote.status = if (controlMode) R.string.screen_reconnecting_control else R.string.screen_reconnecting
+            remote.status = R.string.screen_reconnecting
             mainHandler.removeCallbacks(retryConnection)
             mainHandler.postDelayed(retryConnection, retryDelay)
         }
@@ -820,7 +828,7 @@ class VideoActivity : ComponentActivity() {
                     if (active && reconnecting) {
                         if (error is SSLHandshakeException || error is SecurityException) stopSession(failed = true)
                         else {
-                            remote.status = if (controlMode) R.string.screen_reconnecting_control else R.string.screen_reconnecting
+                            remote.status = R.string.screen_reconnecting
                             mainHandler.postDelayed(retryConnection, 8_000)
                         }
                     }
@@ -1215,6 +1223,7 @@ class VideoActivity : ComponentActivity() {
         keyboard?.close()
         keyboard = null
         remote.zoomAvailable = false
+        remote.retryAvailable = failed && sessionHost != null
         runCatching { renderer?.close() }
         renderer = null
         remote.status = if (textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed

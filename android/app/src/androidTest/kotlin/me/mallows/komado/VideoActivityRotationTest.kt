@@ -33,20 +33,21 @@ class VideoActivityRotationTest {
             try {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                var height = -1
+                var height = 0
                 var minimumHeight = 0
-                while (height < 0 && System.nanoTime() < deadline) {
+                while ((minimumHeight == 0 || height < minimumHeight) && System.nanoTime() < deadline) {
                     scenario.onActivity { activity ->
                         val video = viewportField.get(activity) as? VideoViewportState
                         if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
                             video != null && video.height > 0) {
                             height = video.height
-                            minimumHeight = (48 * activity.resources.displayMetrics.density).toInt()
+                            minimumHeight = (activity.resources.displayMetrics.heightPixels * 0.65).toInt()
                         }
                     }
-                    if (height < 0) Thread.sleep(50)
+                    if (minimumHeight == 0 || height < minimumHeight) Thread.sleep(50)
                 }
                 assertTrue("Landscape video area must remain usable, height=$height", height >= minimumHeight && height > 0)
+                compose.onNodeWithText("キーボード").assertIsDisplayed()
                 compose.onNodeWithText("その他").assertIsDisplayed().performClick()
                 compose.onNodeWithText("表示対象を変更").assertIsDisplayed()
             } finally {

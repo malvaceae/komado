@@ -4,13 +4,18 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
@@ -21,8 +26,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -64,6 +71,7 @@ internal class RemoteScreenState {
     var controlMode by mutableStateOf(false)
     var available by mutableStateOf(false)
     var videoReady by mutableStateOf(false)
+    var retryAvailable by mutableStateOf(false)
     var zoomAvailable by mutableStateOf(false)
     var trackpadAvailable by mutableStateOf(false)
     var trackpadEnabled by mutableStateOf(false)
@@ -81,6 +89,7 @@ internal class RemoteScreenState {
 internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
+    val retry: () -> Unit,
     val applications: () -> Unit,
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
@@ -107,44 +116,64 @@ internal class RemoteScreenActions(
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
-    Scaffold(topBar = {
-        if (!state.fullscreen) TopAppBar(title = {
-            Column {
-                Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.subtitle.isNotEmpty()) Text(state.subtitle, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }, navigationIcon = {
-            IconButton(onClick = actions.back) {
-                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
-            }
-        })
-    }, bottomBar = {
-        if (!state.fullscreen) Column {
-            if (state.controlMode) {
-                Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                RemoteKeyBar(state.available, actions.key)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.weight(1f))
-                if (state.controlMode) {
-                    RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
-                    RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val landscape = maxWidth > maxHeight
+        Scaffold(topBar = {
+            if (!state.fullscreen && !landscape) TopAppBar(title = {
+                Column {
+                    Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (state.subtitle.isNotEmpty()) Text(state.subtitle, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.weight(1f))
+            }, navigationIcon = {
+                IconButton(onClick = actions.back) {
+                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+                }
+            })
+        }, bottomBar = {
+            if (!state.fullscreen) Column(Modifier.navigationBarsPadding()) {
+                if (state.controlMode) {
+                    if (!landscape) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RemoteKeyBar(state.available, actions.key)
+                }
+                if (!landscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.weight(1f))
+                    if (state.controlMode) {
+                        RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
+                        RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
+                    }
+                    RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.weight(1f))
+                }
             }
-        }
-    }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(Color.Black)) {
-            if (viewport != null) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
-            if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
-            if (!state.videoReady && !state.fullscreen) Text(stringResource(state.status),
-                modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
-            if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
-                Text(stringResource(R.string.exit_fullscreen))
+        }) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+              Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black)) {
+                if (viewport != null) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
+                if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
+                if (!state.videoReady && !state.fullscreen) Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    if (state.retryAvailable) Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
+                        Text(stringResource(R.string.retry_application_selection))
+                    }
+                }
+                if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
+                    Text(stringResource(R.string.exit_fullscreen))
+                }
+              }
+              if (landscape && !state.fullscreen) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                  horizontalAlignment = Alignment.CenterHorizontally) {
+                  RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
+                  RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.fillMaxWidth())
+                  if (state.controlMode) {
+                      RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
+                      RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
+                  }
+                  RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.fillMaxWidth())
+              }
             }
         }
     }
@@ -224,7 +253,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
 
 @Composable
 private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(icon), contentDescription = null)
             Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1)
