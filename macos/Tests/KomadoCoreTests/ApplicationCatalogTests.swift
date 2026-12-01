@@ -44,7 +44,7 @@ final class ApplicationCatalogTests: XCTestCase {
         }) else { throw XCTSkip("No available application icon") }
         let isCurrent = try await ApplicationCatalog.matches(application)
         XCTAssertTrue(isCurrent)
-        let data = ApplicationCatalog.icon(application)
+        let data = ApplicationCatalog.icon(processID: Int32(application.info.id), bundleIdentifier: application.bundleIdentifier)
         XCTAssertFalse(data.isEmpty)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
         XCTAssertTrue([32, 64, 96].contains(bitmap.pixelsWide))

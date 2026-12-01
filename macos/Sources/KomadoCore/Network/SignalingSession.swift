@@ -40,6 +40,8 @@ actor SignalingSession {
     private var windowChangePending = false
     private var windowWatchReady = false
     private var windowChangeDeferred = false
+    private var windowIconDelivery: Task<Void, Never>?
+    private var sentWindowIcons: [Int32: String] = [:]
     private var windowMonitor: WindowChangeMonitor?
     private var windowReconciliation: Task<Void, Never>?
     private var windowEventCheck: Task<Void, Never>?
@@ -91,6 +93,7 @@ actor SignalingSession {
         let monitor = windowMonitor
         windowMonitor = nil
         await monitor?.stop()
+        windowIconDelivery?.cancel()
         connection.cancel()
         await handshake.disconnect()
         await onClosed()
@@ -283,7 +286,7 @@ actor SignalingSession {
                     if case let .applicationIcon(id) = message, mediaState == .idle {
                         guard let snapshot = applicationSnapshot,
                               let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
-                        let icon = await ApplicationCatalog.icon(selected)
+                        let icon = await ApplicationCatalog.icon(processID: Int32(id), bundleIdentifier: selected.bundleIdentifier)
                         guard !closed, mediaState == .idle else { return }
                         let response = try SignalFrame.encode(SignalMessage.applicationIconResult(id, icon).encode())
                         connection.send(content: response, completion: .contentProcessed { [weak self] error in
@@ -343,7 +346,7 @@ actor SignalingSession {
                         return
                     }
                     if message == .watchWindows, mediaState == .idle, !watchingWindows,
-                       windowSnapshot != nil, nextWindowOffset == nil {
+                       let windows = windowSnapshot, nextWindowOffset == nil {
                         watchingWindows = true
                         windowWatchID = UUID()
                         windowChangePending = false
@@ -363,6 +366,7 @@ actor SignalingSession {
                             Task { await self?.sentCatalog(error: error) }
                         })
                         windowWatchReady = true
+                        sendWindowIcons(for: windows)
                         if windowChangeDeferred { await windowDidChange() }
                         windowReconciliation = Task { [weak self] in
                             while !Task.isCancelled {
@@ -374,6 +378,9 @@ actor SignalingSession {
                     }
                     if message == .stopWatchingWindows, mediaState == .idle, watchingWindows {
                         watchingWindows = false
+                        windowIconDelivery?.cancel()
+                        windowIconDelivery = nil
+                        sentWindowIcons.removeAll()
                         windowWatchID = nil
                         windowChangePending = false
                         windowWatchReady = false
@@ -418,6 +425,7 @@ actor SignalingSession {
                         connection.send(content: response, completion: .contentProcessed { [weak self] error in
                             Task { await self?.sentCatalog(error: error) }
                         })
+                        if watchingWindows && next == 0 { sendWindowIcons(for: snapshot) }
                         return
                     }
                     if case let .windowAction(id, action) = message, mediaState == .idle {
@@ -516,6 +524,28 @@ actor SignalingSession {
         guard !closed else { return }
         guard error == nil else { await close(); return }
         receive()
+    }
+
+    private func sendWindowIcons(for windows: [WindowSelection]) {
+        windowIconDelivery?.cancel()
+        let visible = Set(windows.map(\.processID))
+        sentWindowIcons = sentWindowIcons.filter { visible.contains($0.key) }
+        windowIconDelivery = Task {
+            for window in windows {
+                guard !Task.isCancelled, !closed else { return }
+                let pid = window.processID
+                guard sentWindowIcons[pid] != window.bundleIdentifier else { continue }
+                let icon = await ApplicationCatalog.icon(processID: pid, bundleIdentifier: window.bundleIdentifier)
+                guard !Task.isCancelled, !closed else { return }
+                sentWindowIcons[pid] = window.bundleIdentifier
+                let message = SignalMessage.applicationIconResult(window.info.applicationID, icon)
+                guard let frame = try? SignalFrame.encode(message.encode()) else { continue }
+                let error: NWError? = await withCheckedContinuation { continuation in
+                    connection.send(content: frame, completion: .contentProcessed { continuation.resume(returning: $0) })
+                }
+                if error != nil { await close(); return }
+            }
+        }
     }
 
     private func scheduleWindowCheck() {

@@ -74,13 +74,10 @@ class VideoActivity : ComponentActivity() {
         var loading by mutableStateOf(false)
     }
     private var applicationPicker: ApplicationPickerState? = null
-    private class WindowPickerState(initial: List<WindowInfo>, val applications: MutableList<ApplicationInfo>) {
+    private class WindowPickerState(initial: List<WindowInfo>) {
         val icons = mutableStateMapOf<Long, Bitmap>()
-        val requestedIcons = mutableSetOf<Long>()
-        val cancelled = AtomicBoolean(false)
         var windows by mutableStateOf(initial)
         var loading by mutableStateOf(false)
-        var fetchingIcons = false
     }
     private var windowPicker: WindowPickerState? = null
     private var showingApplicationPicker = false
@@ -288,9 +285,8 @@ class VideoActivity : ComponentActivity() {
                 }
                 Picker.WINDOWS -> {
                     showProgress(R.string.application_list_waiting)
-                    val applications = established.listApplications()
                     val windows = established.listWindows()
-                    runOnUiThread { if (isCurrent(established)) chooseWindows(established, applications, windows) }
+                    runOnUiThread { if (isCurrent(established)) chooseWindows(established, windows) }
                 }
             }
         } catch (error: Exception) {
@@ -317,7 +313,7 @@ class VideoActivity : ComponentActivity() {
             selected = null
             remote.windowSelected = false
             Toast.makeText(this, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
-            chooseWindows(established, emptyList(), windows)
+            chooseWindows(established, windows)
         }
     }
 
@@ -416,12 +412,11 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread { if (active) chooseApplication(established, applications, launchable = true, wholeApplication = wholeApplication) }
     }
 
-    private fun chooseWindows(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>, windows: List<WindowInfo>) {
+    private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>) {
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
-        windowPicker?.cancelled?.set(true)
         stopWindowWatch()
-        val picker = WindowPickerState(windows, applications.toMutableList())
+        val picker = WindowPickerState(windows)
         windowPicker = picker
         showingApplicationPicker = true
         setContent {
@@ -430,7 +425,7 @@ class VideoActivity : ComponentActivity() {
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
                     loading = picker.loading, canControl = controlMode, onBack = { finish() },
                     onLaunch = {
-                        picker.cancelled.set(true)
+                        windowPicker = null
                         stopWindowWatch()
                         executor.execute { prepareLaunchableApplications(established) }
                     },
@@ -451,12 +446,12 @@ class VideoActivity : ComponentActivity() {
                                 success to established.listWindows()
                             }
                             runOnUiThread {
-                                if (active && windowPicker === picker && !picker.cancelled.get()) {
+                                if (active && windowPicker === picker) {
                                     picker.loading = false
                                     result.onSuccess { (success, updated) ->
                                         picker.windows = updated
                                         Toast.makeText(this, if (success) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
-                                        refreshWindowIcons(established, picker)
+                                        watchWindows(established, picker)
                                     }.onFailure { stopSession(failed = true); remote.status = failureStatus(it, R.string.window_selection_failed) }
                                 }
                             }
@@ -464,50 +459,7 @@ class VideoActivity : ComponentActivity() {
                     })
             }
         }
-        refreshWindowIcons(established, picker)
-    }
-
-    private fun refreshWindowIcons(established: AuthenticatedHostConnection, picker: WindowPickerState) {
-        if (picker.fetchingIcons || picker.loading || picker.cancelled.get()) return
-        val missing = picker.windows.map { it.applicationId }.distinct().filter { it !in picker.requestedIcons }
-        if (missing.isEmpty()) {
-            if (windowWatch == null) watchWindows(established, picker)
-            return
-        }
-        picker.requestedIcons.addAll(missing)
-        picker.fetchingIcons = true
-        stopWindowWatch()
-        executor.execute {
-            val result = runCatching {
-                if (missing.any { id -> picker.applications.none { it.id == id } }) {
-                    picker.applications.clear()
-                    picker.applications.addAll(established.listApplications())
-                }
-                val icons = mutableMapOf<Long, Bitmap>()
-                for (id in missing) {
-                    if (picker.cancelled.get()) break
-                    if (picker.applications.none { it.id == id }) continue
-                    val bytes = established.applicationIcon(id)
-                    if (bytes.isEmpty()) continue
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    if (bounds.outWidth in 1..96 && bounds.outHeight in 1..96) {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { icons[id] = it }
-                    }
-                }
-                icons to if (picker.cancelled.get()) emptyList() else established.listWindows()
-            }
-            runOnUiThread {
-                if (active && windowPicker === picker && !picker.cancelled.get()) {
-                    picker.fetchingIcons = false
-                    result.onSuccess { (icons, updated) ->
-                        picker.icons.putAll(icons)
-                        picker.windows = updated
-                        refreshWindowIcons(established, picker)
-                    }.onFailure { stopSession(failed = true); remote.status = failureStatus(it, R.string.window_selection_failed) }
-                }
-            }
-        }
+        watchWindows(established, picker)
     }
 
     private fun watchWindows(established: AuthenticatedHostConnection, picker: WindowPickerState) {
@@ -516,7 +468,14 @@ class VideoActivity : ComponentActivity() {
             runOnUiThread {
                 if (active && windowPicker === picker && windowWatch === watch) {
                     picker.windows = windows
-                    refreshWindowIcons(established, picker)
+                    picker.icons.keys.retainAll(windows.mapTo(mutableSetOf()) { it.applicationId })
+                }
+            }
+        }, onIcon = { id, bytes ->
+            val bitmap = decodeIcon(bytes)
+            runOnUiThread {
+                if (active && windowPicker === picker && windowWatch === watch && picker.windows.any { it.applicationId == id }) {
+                    if (bitmap != null) picker.icons[id] = bitmap else picker.icons.remove(id)
                 }
             }
         }, onFailure = { error ->
@@ -532,7 +491,6 @@ class VideoActivity : ComponentActivity() {
 
     private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>,
                                   launchable: Boolean = false, wholeApplication: Boolean = false) {
-        windowPicker?.cancelled?.set(true)
         windowPicker = null
         applicationPicker?.cancelled?.set(true)
         stopWindowWatch()
@@ -598,19 +556,22 @@ class VideoActivity : ComponentActivity() {
                 if (!picker.cancelled.get()) showFailure()
                 return@execute
             }
-            if (bytes.isEmpty()) return@execute
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth !in 1..96 || options.outHeight !in 1..96) return@execute
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
+            val bitmap = decodeIcon(bytes) ?: return@execute
             runOnUiThread { if (active && !picker.cancelled.get() && applicationPicker === picker) picker.icons[application.id] = bitmap }
         }
+    }
+
+    private fun decodeIcon(bytes: ByteArray): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth !in 1..96 || options.outHeight !in 1..96) return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
     private fun showRemoteView() {
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
-        windowPicker?.cancelled?.set(true)
         windowPicker = null
         stopWindowWatch()
         if (showingApplicationPicker) {

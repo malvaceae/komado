@@ -216,14 +216,15 @@ class AuthenticatedHostConnection private constructor(
     }
 
     // 監視とほかの要求は同じ接続を使うため、次の要求を送る前に監視を止める。
-    fun watchWindows(onWindows: (List<WindowInfo>) -> Unit, onFailure: (Exception) -> Unit): WindowWatch {
-        val watch = WindowWatch(onWindows, onFailure)
+    fun watchWindows(onWindows: (List<WindowInfo>) -> Unit, onIcon: (Long, ByteArray) -> Unit, onFailure: (Exception) -> Unit): WindowWatch {
+        val watch = WindowWatch(onWindows, onIcon, onFailure)
         Thread({ watch.run() }, "komado-window-watch").apply { isDaemon = true; start() }
         return watch
     }
 
     inner class WindowWatch internal constructor(
         private val onWindows: (List<WindowInfo>) -> Unit,
+        private val onIcon: (Long, ByteArray) -> Unit,
         private val onFailure: (Exception) -> Unit,
     ) {
         private val lock = Any()
@@ -250,6 +251,14 @@ class AuthenticatedHostConnection private constructor(
             }, "komado-window-watch-stop").apply { isDaemon = true; start() }
         }
 
+        private fun receiveWatchMessage(): SignalMessage {
+            while (true) {
+                val message = receive(socket)
+                if (message !is SignalMessage.ApplicationIconResult) return message
+                if (!synchronized(lock) { stopped }) onIcon(message.id, message.data)
+            }
+        }
+
         internal fun run() {
             try {
                 synchronized(mediaLock) {
@@ -271,7 +280,7 @@ class AuthenticatedHostConnection private constructor(
                         synchronized(lock) { busy = false; if (stopped) sendStop() }
                         var dirty = false
                         while (true) {
-                            val message = if (dirty) SignalMessage.WindowsChanged else receive(socket)
+                            val message = if (dirty) SignalMessage.WindowsChanged else receiveWatchMessage()
                             dirty = false
                             when (message) {
                                 SignalMessage.WindowsChanged -> {
@@ -280,10 +289,10 @@ class AuthenticatedHostConnection private constructor(
                                     }
                                     if (!refresh) continue
                                     val windows = readWindows {
-                                        var response = receive(socket)
+                                        var response = receiveWatchMessage()
                                         while (response == SignalMessage.WindowsChanged) {
                                             dirty = true
-                                            response = receive(socket)
+                                            response = receiveWatchMessage()
                                         }
                                         response
                                     }

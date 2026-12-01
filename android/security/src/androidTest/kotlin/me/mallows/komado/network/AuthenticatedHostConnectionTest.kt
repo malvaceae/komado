@@ -146,6 +146,7 @@ class AuthenticatedHostConnectionTest {
             val first = listOf(WindowInfo(1, 300, 200, "App", "First", true, 123))
             val updated = listOf(WindowInfo(1, 640, 480, "App", "Updated", true, 123))
             val allowChange = CountDownLatch(1)
+            val icons = java.util.concurrent.CopyOnWriteArrayList<Long>()
             val secondRequest = CountDownLatch(1)
             val allowSecondResponse = CountDownLatch(1)
             val update = CountDownLatch(1)
@@ -167,6 +168,7 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.WindowsChanged)
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     send(socket, SignalMessage.WindowsChanged)
+                    send(socket, SignalMessage.ApplicationIconResult(123, byteArrayOf(1)))
                     send(socket, SignalMessage.Windows(0, updated))
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     secondRequest.countDown()
@@ -174,6 +176,7 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.Windows(0, updated))
                     assertEquals(SignalMessage.StopWatchingWindows, receive(socket))
                     send(socket, SignalMessage.WindowsChanged)
+                    send(socket, SignalMessage.ApplicationIconResult(123, byteArrayOf(2)))
                     send(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     send(socket, SignalMessage.Windows(0, updated))
@@ -182,7 +185,7 @@ class AuthenticatedHostConnectionTest {
             try {
                 AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
                     assertEquals(first, connection.listWindows())
-                    val watch = connection.watchWindows({ received.set(it); update.countDown() }, { failure.set(true) })
+                    val watch = connection.watchWindows({ received.set(it); update.countDown() }, { id, _ -> icons.add(id) }, { failure.set(true) })
                     allowChange.countDown()
                     assertTrue(update.await(10, TimeUnit.SECONDS))
                     assertEquals(updated, received.get())
@@ -191,6 +194,7 @@ class AuthenticatedHostConnectionTest {
                     allowSecondResponse.countDown()
                     assertEquals(updated, connection.listWindows())
                     assertFalse(failure.get())
+                    assertEquals(listOf(123L), icons)
                 }
                 task.get(20, TimeUnit.SECONDS)
             } finally {
@@ -233,7 +237,7 @@ class AuthenticatedHostConnectionTest {
                     assertEquals(windows, connection.listWindows())
                     val list = clientExecutor.submit<List<WindowInfo>> { connection.listWindows() }
                     assertTrue(requestStarted.await(10, TimeUnit.SECONDS))
-                    val watch = connection.watchWindows({}, { watchFailed.set(true) })
+                    val watch = connection.watchWindows({}, { _, _ -> }, { watchFailed.set(true) })
                     watch.stop()
                     allowResponse.countDown()
                     assertEquals(windows, list.get(10, TimeUnit.SECONDS))

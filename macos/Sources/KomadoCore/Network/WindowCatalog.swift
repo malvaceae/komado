@@ -6,6 +6,7 @@ import Foundation
 
 struct WindowSelection: Equatable, Sendable {
     let info: WindowInfo
+    let bundleIdentifier: String
     var processID: Int32 { Int32(info.applicationID) }
 }
 
@@ -85,7 +86,7 @@ public enum WindowCatalog {
                               application: catalogLabel(owner.applicationName, fallback: "アプリ"),
                               title: catalogLabel(window.title ?? "", fallback: "タイトルなし"), onScreen: window.isOnScreen,
                               applicationID: UInt32(owner.processID))
-        return WindowSelection(info: info)
+        return WindowSelection(info: info, bundleIdentifier: owner.bundleIdentifier)
     }
 
 }

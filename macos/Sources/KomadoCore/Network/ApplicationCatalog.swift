@@ -42,9 +42,9 @@ enum ApplicationCatalog {
         application.processID > 0 && UInt32(application.processID) == id && application.bundleIdentifier == bundleIdentifier
     }
 
-    static func icon(_ expected: ApplicationSelection) -> Data {
-        guard let application = NSRunningApplication(processIdentifier: Int32(expected.info.id)), !application.isTerminated,
-              (application.bundleIdentifier ?? "") == expected.bundleIdentifier else { return Data() }
+    static func icon(processID: Int32, bundleIdentifier: String) -> Data {
+        guard let application = NSRunningApplication(processIdentifier: processID), !application.isTerminated,
+              (application.bundleIdentifier ?? "") == bundleIdentifier else { return Data() }
         return catalogIcon(application.icon)
     }
 }

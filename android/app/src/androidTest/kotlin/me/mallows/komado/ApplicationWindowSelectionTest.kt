@@ -1,6 +1,10 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -14,7 +18,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
-import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.protocol.WindowAction
@@ -24,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -59,12 +63,6 @@ class ApplicationWindowSelectionTest {
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING))
                         } else {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))
-                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Windows(0, listOf(WindowInfo(1, 300, 200, "Editor", "First", true, 123))))
-                            assertEquals(SignalMessage.ApplicationIcon(123), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.ApplicationIconResult(123, ByteArray(0)))
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, listOf(WindowInfo(1, 300, 200, "Editor", "First", true, 123))))
                             assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
@@ -108,7 +106,12 @@ class ApplicationWindowSelectionTest {
         val server = TestTlsServer()
         val executor = Executors.newSingleThreadExecutor()
         val watching = CountDownLatch(1)
-        val watchingAfterUpdate = CountDownLatch(1)
+        val icon = ByteArrayOutputStream().use { stream ->
+            val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.MAGENTA)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            stream.toByteArray()
+        }
         val watchingAfterSelection = CountDownLatch(1)
         val update = CountDownLatch(1)
         val first = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
@@ -124,44 +127,29 @@ class ApplicationWindowSelectionTest {
                     sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
                     receiveSignal(socket) as SignalMessage.Proof
                     sendSignal(socket, SignalMessage.Accepted(deviceId))
-                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"), ApplicationInfo(456, "Browser"), ApplicationInfo(789, "Resident"))))
+
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first, second)))
-                    assertEquals(SignalMessage.ApplicationIcon(123), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, ByteArray(0)))
-                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(first, second)))
+
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     watching.countDown()
                     assertTrue(update.await(10, TimeUnit.SECONDS))
+                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, byteArrayOf(1)))
                     sendSignal(socket, SignalMessage.WindowsChanged)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first, second, third)))
-                    assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                    assertEquals(SignalMessage.ApplicationIcon(456), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.ApplicationIconResult(456, ByteArray(0)))
-                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(first, second, third)))
-                    assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.WindowsWatching)
-                    watchingAfterUpdate.countDown()
+                    sendSignal(socket, SignalMessage.ApplicationIconResult(456, icon))
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
-                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))
-                    assertEquals(SignalMessage.ApplicationIcon(123), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, ByteArray(0)))
-                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
+
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     watchingAfterSelection.countDown()
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, icon))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
@@ -191,7 +179,12 @@ class ApplicationWindowSelectionTest {
                 compose.onNodeWithText(context.getString(R.string.application_search)).performTextClearance()
                 update.countDown()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Third").fetchSemanticsNodes().isNotEmpty() }
-                assertTrue(watchingAfterUpdate.await(10, TimeUnit.SECONDS))
+                compose.waitUntil(10_000) {
+                    val tile = compose.onNodeWithText("Third").captureToImage().asAndroidBitmap()
+                    val pixels = IntArray(tile.width * tile.height)
+                    tile.getPixels(pixels, 0, tile.width, 0, 0, tile.width, tile.height)
+                    pixels.any { it == Color.MAGENTA }
+                }
                 val thirdBounds = compose.onNodeWithText("Third").getUnclippedBoundsInRoot()
                 val secondAfterUpdate = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
                 assertTrue(thirdBounds.left > secondAfterUpdate.left && thirdBounds.top == secondAfterUpdate.top)
@@ -232,14 +225,10 @@ class ApplicationWindowSelectionTest {
                     sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
                     receiveSignal(socket) as SignalMessage.Proof
                     sendSignal(socket, SignalMessage.Accepted(deviceId))
-                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))
+
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
-                    assertEquals(SignalMessage.ApplicationIcon(123), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, ByteArray(0)))
-                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     watching.countDown()

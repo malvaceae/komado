@@ -117,8 +117,6 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, emptyList()))
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.Windows(0, emptyList()))
                         assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
@@ -191,11 +189,6 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, listOf(info)))
                         }
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
-                        sendWindow(window)
-                        assertEquals(SignalMessage.ApplicationIcon(app.id), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
                         sendWindow(window)
                         assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatching)

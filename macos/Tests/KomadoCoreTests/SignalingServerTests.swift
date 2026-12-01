@@ -114,15 +114,25 @@ private final class ServerTestPeer: @unchecked Sendable {
         return try SignalMessage.decode(try await read(Int(size)))
     }
 
+    private(set) var windowIconIDs: [UInt32] = []
+
+    func receiveWatchMessage() async throws -> SignalMessage {
+        while true {
+            let message = try await receive()
+            guard case let .applicationIconResult(id, _) = message else { return message }
+            windowIconIDs.append(id)
+        }
+    }
+
     func awaitWindowChange(matching: @Sendable ([WindowInfo]) -> Bool) async throws -> Bool {
         for _ in 0..<10 {
-            guard try await receive() == .windowsChanged else { return false }
+            guard try await receiveWatchMessage() == .windowsChanged else { return false }
             var offset: UInt16 = 0
             var windows: [WindowInfo] = []
             repeat {
                 try await send(.listWindows(offset))
-                var response = try await receive()
-                while response == .windowsChanged { response = try await receive() }
+                var response = try await receiveWatchMessage()
+                while response == .windowsChanged { response = try await receiveWatchMessage() }
                 guard case let .windows(next, values) = response else { return false }
                 windows.append(contentsOf: values)
                 offset = next
@@ -476,9 +486,10 @@ final class SignalingServerTests: XCTestCase {
         let removedWindow = try await first.awaitWindowChange { !$0.contains { $0.id == testWindowID } }
         XCTAssertTrue(removedWindow)
         try await first.send(.stopWatchingWindows)
-        var watchResponse = try await first.receive()
-        while watchResponse == .windowsChanged { watchResponse = try await first.receive() }
+        var watchResponse = try await first.receiveWatchMessage()
+        while watchResponse == .windowsChanged { watchResponse = try await first.receiveWatchMessage() }
         XCTAssertEqual(watchResponse, .windowsWatchStopped)
+        XCTAssertEqual(first.windowIconIDs.filter { $0 == UInt32(ProcessInfo.processInfo.processIdentifier) }.count, 1)
         try await first.send(.listWindows(0))
         guard case .windows = try await first.receive() else { return XCTFail("Expected a refreshed window list") }
         let localCandidate = "a=candidate:1 1 udp 1 \(address) 54321 typ host\r\n"
