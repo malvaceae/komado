@@ -291,6 +291,7 @@ final class SignalingServerTests: XCTestCase {
     }
 
     @MainActor func testLocalServerPairsAndAuthenticatesAgain() async throws {
+        guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { throw XCTSkip("Display selection requires an active display") }
         let box = ServerTestBox(), pathReady = expectation(description: "network path")
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in

@@ -11,7 +11,7 @@ final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testStaticWindowFrameIsDeliveredAfterConnection() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        let window = makeWindow()
+        let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
@@ -89,7 +89,7 @@ final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testOwnWindowFramesReachVideoTrackAndStop() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        let window = makeWindow()
+        let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
@@ -132,7 +132,7 @@ final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testWindowResizeNotifiesOfNewLayoutAndKeepsCapture() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        let window = makeWindow()
+        let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
@@ -170,7 +170,8 @@ final class DisplayCaptureTests: XCTestCase {
     }
 
     @MainActor
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() throws -> NSWindow {
+        guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { throw XCTSkip("Window capture requires an active display") }
         let app = NSApplication.shared
         let previousPolicy = app.activationPolicy()
         app.setActivationPolicy(.accessory)

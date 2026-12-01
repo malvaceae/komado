@@ -9,6 +9,7 @@ final class WindowResizeTests: XCTestCase {
     @MainActor
     func testResizesOtherProcessAndRestoresFrame() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { throw XCTSkip("Accessibility and screen capture permissions are required") }
+        guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { throw XCTSkip("Window resizing requires an active display") }
         let name = "Komado resize \(UUID().uuidString)"
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
