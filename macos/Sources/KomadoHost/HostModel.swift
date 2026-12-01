@@ -767,10 +767,7 @@ final class HostModel: ObservableObject {
                    let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
                                                                     y: Double(coordinate.y) / 1_000_000),
                    let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
-                    if let hit = FocusedWindow.window(at: point) {
-                        allowed = window.permits(point: point, hitProcessID: hit.processID,
-                                                 hitBounds: hit.bounds, windows: windows)
-                    } else { allowed = false }
+                    allowed = window.permits(point: point, hit: ControlWindowSnapshot.at(point), windows: windows)
                 } else { allowed = false }
             case .clipboard: allowed = false
             }
