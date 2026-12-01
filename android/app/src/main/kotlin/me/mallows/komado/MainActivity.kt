@@ -62,23 +62,23 @@ class MainActivity : ComponentActivity() {
     private var readable by mutableStateOf(true)
     private var busy by mutableStateOf(false)
     private var dialog by mutableStateOf<HomeDialog?>(null)
-    private var pendingNetworkAction: (() -> Unit)? = null
-    private val scanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val invitation = ScannedPairing.take()
-        if (result.resultCode == Activity.RESULT_OK) {
-            if (invitation == null) toast(R.string.scan_expired)
-            else withLocalNetworkPermission { confirmScannedPairing(invitation) }
-        }
+    private var pendingHostId: String? = null
+    private val connectPermission = networkPermission {
+        val hostId = pendingHostId
+        pendingHostId = null
+        if (hostId != null) connect(hostId)
     }
-    private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val action = pendingNetworkAction
-        pendingNetworkAction = null
-        if (!granted) toast(R.string.local_network_denied)
-        action?.invoke()
+    private val pairingPermission = networkPermission { pairScannedMac() }
+    private val scanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            if (needsNetworkPermission()) pairingPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            else pairScannedMac()
+        } else ScannedPairing.clear()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
         enableEdgeToEdge()
         refresh()
         setContent {
@@ -91,8 +91,12 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PENDING_HOST_ID, pendingHostId)
+    }
+
     override fun onDestroy() {
-        pendingNetworkAction = null
         executor.shutdown()
         super.onDestroy()
     }
@@ -212,20 +216,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openHost(host: Host) {
-        withLocalNetworkPermission {
-            startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
-        }
+        if (needsNetworkPermission()) {
+            pendingHostId = host.id
+            connectPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        } else connect(host.id)
     }
 
-    private fun withLocalNetworkPermission(action: () -> Unit) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
-            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) {
-            action()
-            return
+    private fun connect(hostId: String) {
+        startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
+            .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
+    }
+
+    private fun needsNetworkPermission() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+
+    private fun networkPermission(onResult: () -> Unit) =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) toast(R.string.local_network_denied)
+            onResult()
         }
-        pendingNetworkAction = action
-        localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+
+    private fun pairScannedMac() {
+        val invitation = ScannedPairing.take()
+        if (invitation == null) toast(R.string.scan_expired) else confirmScannedPairing(invitation)
     }
 
     private fun confirmScannedPairing(invitation: PairingInvitation) {
@@ -286,4 +299,7 @@ class MainActivity : ComponentActivity() {
     private fun hexBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
+    private companion object {
+        const val PENDING_HOST_ID = "pendingHostId"
+    }
 }
