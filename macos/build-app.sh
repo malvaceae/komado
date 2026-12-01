@@ -20,9 +20,9 @@ fi
 swift build "${args[@]}" --product KomadoHost
 binary_dir="$(swift build "${args[@]}" --show-bin-path)"
 if [[ "$configuration" == release ]]; then
-    app_dir="$project_dir/.build/komado-release.app"
+    app_dir="$project_dir/.build/Komado-release.app"
 else
-    app_dir="$project_dir/.build/komado.app"
+    app_dir="$project_dir/.build/Komado.app"
 fi
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Frameworks"
 cp "$project_dir/app/Info.plist" "$app_dir/Contents/Info.plist"

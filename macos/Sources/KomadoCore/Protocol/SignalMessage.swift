@@ -52,8 +52,6 @@ public enum WindowAction: String, Sendable {
     case minimize, restore, close
 }
 
-/// Version 1 signaling messages. A successfully decoded message is still
-/// untrusted until it has been accepted by the authenticated session state.
 public enum SignalMessage: Equatable, Sendable {
     case pair(name: String, invitation: Data, publicKeyDER: Data)
     case authenticate(deviceID: UUID)
@@ -370,7 +368,7 @@ public enum SignalMessage: Equatable, Sendable {
             !sdp.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value) }
     }
 
-    // Foundation accepts a trailing comma in an array even though JSON forbids it.
+    // FoundationはJSONで認められていない配列末尾のカンマも受理する。
     static func hasTrailingComma(_ data: Data) -> Bool {
         var inString = false, escaped = false
         var previous: UInt8?

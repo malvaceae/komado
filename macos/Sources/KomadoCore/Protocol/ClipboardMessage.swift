@@ -1,6 +1,5 @@
 import Foundation
 
-/// Clipboard transfers; content is never logged or persisted by komado.
 public struct ClipboardRequest: Equatable, Sendable {
     public enum Operation: Equatable, Sendable { case get, prepare, set(String), autoStart, autoPoll, autoPrepare, autoSet(String) }
     public let sequence: UInt64

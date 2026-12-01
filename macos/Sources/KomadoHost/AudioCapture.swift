@@ -3,7 +3,6 @@ import CoreMedia
 import Foundation
 @preconcurrency import LiveKitWebRTC
 
-/// Supplies ScreenCaptureKit audio to WebRTC's manually rendered audio engine.
 final class AudioCapture: NSObject, LKRTCAudioDeviceModuleDelegate, @unchecked Sendable {
     private let player = AVAudioPlayerNode()
     private let lock = NSLock()
@@ -32,7 +31,7 @@ final class AudioCapture: NSObject, LKRTCAudioDeviceModuleDelegate, @unchecked S
               let output = converter.convert(input, to: destinationFormat, generation: current) else { return }
         guard output.frameLength > 0 else { return }
         lock.withLock {
-            // Avoid retaining an ever-growing backlog when rendering falls behind capture.
+            // 再生が収録に追いつかないと、古い音声がたまって遅延が増え続ける。
             guard enabled, generation == current, format == destinationFormat, let engine = player.engine, engine.isRunning,
                   queuedFrames + output.frameLength <= AVAudioFrameCount(destinationFormat.sampleRate / 2) else { return }
             let frames = output.frameLength
@@ -78,7 +77,6 @@ final class AudioCapture: NSObject, LKRTCAudioDeviceModuleDelegate, @unchecked S
     func audioDeviceModule(_ module: LKRTCAudioDeviceModule, engine: AVAudioEngine, configureOutputFromSource source: AVAudioNode, toDestination destination: AVAudioNode?, format: AVAudioFormat, context: [AnyHashable: Any]) -> Int { 0 }
 }
 
-/// Retains conversion state across buffers and resets it when sharing is interrupted.
 final class AudioBufferConverter: @unchecked Sendable {
     private let lock = NSLock()
     private var converter: AVAudioConverter?

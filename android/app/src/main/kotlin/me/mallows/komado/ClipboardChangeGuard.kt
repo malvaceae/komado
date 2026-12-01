@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-/** Ignore classification updates while refusing changes we cannot distinguish. */
 internal class ClipboardChangeGuard(private val initialTimestamp: Long?) {
     var changed = false
         private set

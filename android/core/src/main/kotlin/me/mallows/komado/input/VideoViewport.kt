@@ -3,10 +3,8 @@ package me.mallows.komado.input
 import kotlin.math.min
 import kotlin.math.max
 
-/** Coordinates relative to the captured image, before conversion on the host. */
 data class NormalizedPoint(val x: Double, val y: Double, val captureRevision: Long)
 
-/** A video image fitted inside a view, with zoom and pan applied in view pixels. */
 class VideoViewport private constructor(
     private val viewWidth: Double,
     private val viewHeight: Double,
@@ -16,7 +14,6 @@ class VideoViewport private constructor(
     private val imageHeight: Double,
     private val captureRevision: Long,
 ) {
-    /** Returns null for invalid touches, letterboxing, or content outside the view. */
     fun normalize(x: Double, y: Double): NormalizedPoint? {
         if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= viewWidth || y >= viewHeight) return null
         val normalizedX = (x - left) / imageWidth
@@ -27,10 +24,9 @@ class VideoViewport private constructor(
         return NormalizedPoint(normalizedX, normalizedY, captureRevision)
     }
 
-    /** Clamp a view-space cursor inside the visible part of the image. */
     fun clampCursor(x: Double, y: Double): Pair<Double, Double>? {
         if (!x.isFinite() || !y.isFinite()) return null
-        // Select representable float coordinates inside the half-open visible image.
+        // 右端と下端は範囲に含まれないため、丸めた後も内側にある座標を選ぶ。
         fun lower(value: Double): Float {
             val rounded = value.toFloat()
             return if (rounded.toDouble() < value) java.lang.Math.nextUp(rounded) else rounded

@@ -6,7 +6,7 @@ import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-/** Confirms event posting, not delivery to or processing by the target app. */
+// ここで確認できるのはイベントの送出までで、対象アプリが文字を受け取ったかは分からない。
 object KeyboardTextPostedCodec {
     class MessageException : Exception("Invalid text posting confirmation")
 

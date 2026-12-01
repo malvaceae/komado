@@ -5,7 +5,6 @@ import android.content.ClipDescription
 import android.os.PersistableBundle
 import me.mallows.komado.protocol.ClipboardCodec
 
-/** Only explicit, plain text is transferred; never resolve URIs or intents. */
 internal object ClipboardContent {
     private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
     private const val REMOTE = "android.content.extra.IS_REMOTE_DEVICE"
@@ -20,7 +19,6 @@ internal object ClipboardContent {
         return value.takeIf(ClipboardCodec::validText)
     }
 
-    /** Metadata checks do not read the clipboard's text. */
     fun automaticAllowed(description: ClipDescription?): Boolean {
         description ?: return false
         val extras = description.extras
@@ -28,8 +26,7 @@ internal object ClipboardContent {
         return !publicFlag(description, "isExcludedFromRemoteClipboard") && !publicFlag(description, "isRemoteClipboard")
     }
 
-    // These public APIs were added after the current compile SDK; probe their
-    // availability rather than excluding older Android releases.
+    // Androidのバージョンによって共有除外フラグを取得できるかが異なる。
     private fun publicFlag(description: ClipDescription, name: String): Boolean {
         val method = try { ClipDescription::class.java.getMethod(name) }
         catch (_: NoSuchMethodException) { return false }

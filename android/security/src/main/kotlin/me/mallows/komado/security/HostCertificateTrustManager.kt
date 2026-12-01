@@ -6,12 +6,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.X509TrustManager
 
-/**
- * Authenticates a host by its certificate's SHA-256 fingerprint. The expected
- * fingerprint must already have been obtained and confirmed out of band; never
- * initialize it from a certificate received over the same connection.
- * A successful TLS handshake must still be followed by device authentication.
- */
+// 照合する証明書の指紋は接続前にMacのQRコードから取得する。
 class HostCertificateTrustManager(expectedFingerprintSha256: ByteArray) : X509TrustManager {
     private val fingerprint = expectedFingerprintSha256.copyOf()
 

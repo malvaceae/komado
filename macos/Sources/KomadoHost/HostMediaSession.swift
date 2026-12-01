@@ -2,8 +2,6 @@ import Foundation
 import KomadoCore
 @preconcurrency import LiveKitWebRTC
 
-/// Owns one WebRTC peer. The caller exchanges descriptions over authenticated
-/// signaling, starts capture only for that session, and closes on any failure.
 @MainActor
 final class HostMediaSession {
     enum SessionError: Error { case creationFailed, unexpectedState, gatheringFailed }

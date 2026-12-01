@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:signaling:v1",
-  "title": "komado signaling v1",
+  "title": "Komado signaling v1",
   "description": "Semantic byte lengths and canonical base64 are checked by implementations.",
   "oneOf": [
     {

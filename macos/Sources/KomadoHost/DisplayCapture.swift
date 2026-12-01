@@ -12,8 +12,8 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .standard: "標準（最大約92万画素）"
-        case .reduced: "低解像度（最大約41万画素）"
+        case .standard: "標準 (最大約92万画素)"
+        case .reduced: "低解像度 (最大約41万画素)"
         }
     }
     var maximumMacroblocks: Int {
@@ -24,8 +24,6 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
     }
 }
 
-/// Captures a display into a WebRTC video source. The caller must stop it when
-/// the session ends and handle an unexpected stop by closing that session.
 @MainActor
 final class DisplayCapture {
     enum CaptureError: Error { case permissionRequired, invalidDimensions }
@@ -70,8 +68,7 @@ final class DisplayCapture {
 
     private static func start(filter: SCContentFilter, size: (width: Int, height: Int), source: LKRTCVideoSource,
                               route: MediaSessionGate, audio: AudioCapture?, onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
-        // ScreenCaptureKit may emit no further frames for an unchanged window.
-        // Start only after the peer is ready so its first frame is not discarded.
+        // 静止したウインドウは次のフレームが届かないことがあるため、接続先が受信できる状態になってから送る。
         try await route.waitUntilConnected()
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.permissionRequired }
         let configuration = SCStreamConfiguration()
@@ -116,14 +113,13 @@ final class DisplayCapture {
         try await stream.updateConfiguration(configuration)
     }
 
-    /// Preserve aspect ratio within the H.264 frame-size limit without upscaling.
     static func dimensions(width: Int, height: Int, scale: Double = 1, resolution: CaptureResolution = .standard) throws -> (width: Int, height: Int) {
         guard width >= 2, height >= 2, scale.isFinite, scale > 0,
               Double(width) * scale <= Double(Int32.max), Double(height) * scale <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
         let width = Int((Double(width) * scale).rounded(.up))
         let height = Int((Double(height) * scale).rounded(.up))
         let maximum = resolution.maximumMacroblocks
-        // H.264 counts 16×16 blocks, including padding, and limits each dimension.
+        // H.264の上限は縦横それぞれを切り上げた16×16画素のブロック数で決まる。
         let maxSide = Int(Double(CaptureResolution.standard.maximumMacroblocks * 8).squareRoot())
         func size(_ scale: Double) -> (width: Int, height: Int) {
             (max(2, Int(Double(width) * scale) / 2 * 2), max(2, Int(Double(height) * scale) / 2 * 2))
@@ -135,7 +131,6 @@ final class DisplayCapture {
         let scale = min(1, (Double(maximum * 256) / Double(width) / Double(height)).squareRoot(),
                         Double(maxSide * 16) / Double(max(width, height)))
         if fits(size(scale)) { return size(scale) }
-        // Find the largest fitting size when block padding exceeds the pixel estimate.
         var low = 0.0, high = scale
         for _ in 0..<32 {
             let middle = (low + high) / 2
@@ -208,7 +203,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
             }
             return
         case .repeatIfIdle:
-            // A static window still needs a frame to answer the peer's keyframe requests.
+            // 静止中もキーフレームの要求に応えられるよう、直近のフレームを再送する。
             lock.withLock {
                 guard active, timestamp.isNumeric, let lastFrame,
                       timestamp - lastFrame.time >= CMTime(value: 1, timescale: 1) else { return }
@@ -229,7 +224,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
     }
 
-    /// Called under the bridge lock for both fresh and unchanged frames.
+    // 新しいフレームと再送するフレームには同じロックを使い、送信順を保つ。
     private func deliver(_ buffer: LKRTCCVPixelBuffer, at time: CMTime) {
         route.whileConnected {
             lastFrame = (buffer, time)

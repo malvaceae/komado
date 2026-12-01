@@ -11,7 +11,6 @@ import org.webrtc.EglBase
 import org.webrtc.RendererCommon
 import org.webrtc.VideoTrack
 
-/** Owns the shared EGL context and the track displayed by the Compose renderer. */
 internal class RemoteVideoRenderer(
     private val events: RendererCommon.RendererEvents? = null,
 ) : AutoCloseable {

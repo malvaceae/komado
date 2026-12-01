@@ -15,8 +15,8 @@ final class DisplayCaptureTests: XCTestCase {
         let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 320, height: 240),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "komado capture test"
-        window.contentView = NSTextField(labelWithString: "komado")
+        window.title = "Komado capture test"
+        window.contentView = NSTextField(labelWithString: "Komado")
         window.orderBack(nil)
         defer { window.orderOut(nil); window.close() }
         var target: SCWindow?
@@ -99,8 +99,8 @@ final class DisplayCaptureTests: XCTestCase {
         let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 320, height: 240),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "komado capture test"
-        window.contentView = NSTextField(labelWithString: "komado")
+        window.title = "Komado capture test"
+        window.contentView = NSTextField(labelWithString: "Komado")
         window.level = .floating
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.close() }
@@ -149,7 +149,7 @@ final class DisplayCaptureTests: XCTestCase {
         let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 360, height: 260),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "komado resize test"
+        window.title = "Komado resize test"
         window.level = .floating
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.close() }

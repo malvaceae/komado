@@ -2,7 +2,6 @@ import AppKit
 import ApplicationServices
 import KomadoCore
 
-/// Changes a uniquely identified visible window and restores its original frame.
 @MainActor
 final class WindowResize {
     private let target: ControlWindowSnapshot

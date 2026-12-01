@@ -6,7 +6,6 @@ import me.mallows.komado.protocol.PointerClickCodec
 import java.text.BreakIterator
 import java.util.Locale
 
-/** Shared by all ordered input types within one media session. */
 internal class ControlSequence(initial: Long = 0) {
     private var last = initial
     init { require(initial in 0..PointerClickCodec.MAX_SEQUENCE) }

@@ -2,12 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Tracks outstanding device-authentication challenges for local host sessions.
-/// Callers must supply a server-created session ID and a public key from the
-/// paired-device registry over a host-authenticated TLS session. Registry and
-/// TLS handling are outside this type. A pairing coordinator may instead use a
-/// candidate key after checking an invitation, solely to prove possession;
-/// the key must not become trusted until that proof succeeds.
 public actor DeviceChallengeStore {
     public enum IssueError: Error, Equatable {
         case invalidPublicKey
@@ -42,8 +36,6 @@ public actor DeviceChallengeStore {
         }
     }
 
-    // Injected only by tests; production always uses the monotonic clock and
-    // Security.framework's random number generator above.
     init(now: @escaping @Sendable () -> Duration, makeChallenge: @escaping @Sendable () throws -> Data) {
         self.now = now
         self.makeChallenge = makeChallenge
@@ -65,8 +57,6 @@ public actor DeviceChallengeStore {
         return challenge
     }
 
-    /// Consumes the challenge even when verification fails. Nil means the
-    /// session has no live challenge or the supplied signature is invalid.
     public func verifyAndConsume(sessionID: UUID, signatureDER: Data) -> UUID? {
         guard let entry = pending.removeValue(forKey: sessionID), entry.expiresAt > now(),
               DeviceSignatureVerifier.verify(publicKeyDER: entry.publicKeyDER,

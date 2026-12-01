@@ -168,7 +168,6 @@ class ZoomRenderingTest {
                     Thread.sleep(60)
                 }
                 assertTrue("No synthetic frame rendered", firstFrame.await(5, TimeUnit.SECONDS))
-                // Inspect only the generated test view; never save the screenshot.
                 fun sample(x: Int, y: Int): Int {
                     val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: throw AssertionError("Screenshot unavailable")
                     return try { bitmap.getPixel(x, y) } finally { bitmap.recycle() }
@@ -196,7 +195,7 @@ class ZoomRenderingTest {
                 assertTrue("Video escaped the viewport", Color.red(outside) > 180 && Color.green(outside) < 50)
                 val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
                 val contrast = try {
-                    // At 2× each source pixel covers one screen pixel. A half-size intermediate texture erases these lines.
+                    // 2倍に拡大すると元の1画素が画面の1画素になる。途中で縮小すると白黒の線が潰れる。
                     val start = origin[0] + side / 2 + 4
                     (start until start + 32).map { x ->
                         val y = origin[1] + side / 2

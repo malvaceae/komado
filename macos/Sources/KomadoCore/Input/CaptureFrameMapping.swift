@@ -1,7 +1,6 @@
 import CoreGraphics
 
-/// Maps normalized video-frame coordinates into the actual captured content.
-/// Both the frame size and content rectangle are expressed in output pixels.
+// フレームサイズと収録領域はどちらも出力映像の画素数で表す。
 public struct CaptureFrameMapping: Equatable, Sendable {
     private let frame: CGRect
     private let content: CGRect

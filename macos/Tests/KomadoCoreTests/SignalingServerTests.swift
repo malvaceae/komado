@@ -530,7 +530,6 @@ final class SignalingServerTests: XCTestCase {
         let nextOffer = try await first.receive()
         XCTAssertEqual(nextOffer, .offer(offer))
         first.connection.cancel()
-        // The server permits the next connection after it observes this close.
         await server.disconnect(sessionID: currentConnection)
         let second = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await second.start()

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Associates subsequent control messages with this session's capture.
 public struct CaptureReady: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let revision: UInt64

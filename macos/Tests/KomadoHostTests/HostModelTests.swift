@@ -226,7 +226,7 @@ final class HostModelTests: XCTestCase {
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw NSError(domain: "HostModelTests", code: Int(process.terminationStatus)) }
-        return output.split(separator: "\n").contains { $0.contains("pid \(getpid())(") && $0.contains("komado waiting for connections") }
+        return output.split(separator: "\n").contains { $0.contains("pid \(getpid())(") && $0.contains("Komado waiting for connections") }
     }
 
     @MainActor

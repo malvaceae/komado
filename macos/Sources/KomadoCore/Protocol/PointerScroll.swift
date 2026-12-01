@@ -1,6 +1,5 @@
 import Foundation
 
-/// A bounded pixel scroll at a capture-relative location.
 public struct PointerScroll: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let sequence: UInt64

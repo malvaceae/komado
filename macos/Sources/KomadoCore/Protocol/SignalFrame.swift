@@ -1,7 +1,5 @@
 import Foundation
 
-/// Length-prefixed signaling frames. Payload parsing and authentication are
-/// separate: a frame by itself must never be treated as an authorized message.
 public enum SignalFrame {
     public static let maximumPayload = 16_384
     public static let maximumChunk = maximumPayload + 4
@@ -22,7 +20,6 @@ public enum SignalFrame {
         return data
     }
 
-    /// One decoder per connection; any malformed frame permanently closes it.
     public struct Decoder {
         private var buffer = Data()
         private var closed = false

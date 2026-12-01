@@ -4,7 +4,7 @@ import XCTest
 
 final class IdleSleepActivityTests: XCTestCase {
     func testActivityIsReleasedExplicitlyAndOnDeallocation() throws {
-        let reason = "komado test \(UUID().uuidString)"
+        let reason = "Komado test \(UUID().uuidString)"
         var activity: IdleSleepActivity? = IdleSleepActivity(reason: reason)
         XCTAssertTrue(try assertionExists(reason))
         activity?.end()

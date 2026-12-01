@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:pointer-click:v1",
-  "title": "komado pointer click v1",
+  "title": "Komado pointer click v1",
   "description": "Sequence and revision are limited to 9007199254740991 by the implementations.",
   "type": "array",
   "prefixItems": [

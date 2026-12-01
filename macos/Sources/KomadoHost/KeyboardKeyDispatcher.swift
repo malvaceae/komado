@@ -3,8 +3,6 @@ import Carbon.HIToolbox
 import CoreGraphics
 import KomadoCore
 
-/// Builds a key-down/key-up pair after the caller verifies session, capture,
-/// focus and user authorization.
 @MainActor
 final class KeyboardKeyDispatcher {
     private let trusted: () -> Bool

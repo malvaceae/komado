@@ -22,7 +22,6 @@ import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerDrag
 import kotlin.math.abs
 
-/** State and input for the remotely controlled video, in viewport coordinates. */
 internal class VideoViewportState(context: Context) {
     private val zoom = VideoZoom()
     private val config = ViewConfiguration.get(context)

@@ -1,7 +1,6 @@
 import AppKit
 import KomadoCore
 
-/// Call only after the authenticated session and route have been checked.
 @MainActor
 final class ClipboardTransfer {
     private enum Preparation { case manual, automatic }

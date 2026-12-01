@@ -28,7 +28,6 @@ enum ControlInput: Equatable, Sendable {
     }
 }
 
-/// Accepts ordered input only after a capture is announced.
 final class ControlInputGate: @unchecked Sendable {
     private let lock = NSLock()
     private var revision: UInt64?

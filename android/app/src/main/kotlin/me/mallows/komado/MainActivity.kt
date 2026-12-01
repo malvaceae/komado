@@ -265,7 +265,6 @@ class MainActivity : ComponentActivity() {
                 saved = repository.add(host.copy(pairing = pairing))
                 if (saved) runCatching { repository.recordConnection(host.copy(pairing = pairing), System.currentTimeMillis()) }
             } catch (_: Exception) {
-                // Do not log addresses, invitation codes, or authentication details.
             } finally {
                 token.fill(0)
                 if (!saved) runCatching { key.delete() }

@@ -3,7 +3,6 @@ import CoreImage.CIFilterBuiltins
 import CoreGraphics
 import Foundation
 
-/// Produces an in-memory QR image, including a four-module white margin.
 @MainActor
 enum PairingQRCode {
     private static let context = CIContext()

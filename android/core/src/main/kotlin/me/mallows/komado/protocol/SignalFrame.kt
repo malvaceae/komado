@@ -1,6 +1,5 @@
 package me.mallows.komado.protocol
 
-/** Length-prefixed signaling frames. Payload parsing and authentication are separate. */
 object SignalFrame {
     const val MAXIMUM_PAYLOAD = 16_384
     const val MAXIMUM_CHUNK = MAXIMUM_PAYLOAD + 4
@@ -14,7 +13,6 @@ object SignalFrame {
             (size ushr 8).toByte(), size.toByte()) + payload
     }
 
-    /** One decoder per connection; any malformed frame permanently closes it. */
     class Decoder {
         private var buffer = ByteArray(0)
         private var closed = false

@@ -2,7 +2,6 @@ package me.mallows.komado
 
 import android.os.Handler
 
-/** Managed on the handler's thread; a displayed frame or session close cancels the deadline. */
 internal class FirstFrameDeadline(
     private val handler: Handler,
     private val delayMillis: Long = 20_000,

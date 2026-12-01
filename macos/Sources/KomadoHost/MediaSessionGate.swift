@@ -1,6 +1,5 @@
 import Foundation
 
-/// Allows media and input only while the authenticated WebRTC connection is active.
 final class MediaSessionGate: @unchecked Sendable {
     enum ConnectionError: Error { case unavailable }
     private enum State { case awaitingConnection, allowed, closed }

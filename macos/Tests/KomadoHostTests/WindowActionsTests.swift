@@ -22,7 +22,7 @@ final class WindowActionsTests: XCTestCase {
             let delegate = Delegate()
             let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 450, height: 300), styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.delegate = delegate
-            window.title = "komado refusal test"; window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
+            window.title = "Komado refusal test"; window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             app.run()
             """]
         helper.standardOutput = FileHandle.nullDevice; helper.standardError = FileHandle.nullDevice
@@ -53,7 +53,7 @@ final class WindowActionsTests: XCTestCase {
             app.setActivationPolicy(.regular)
             let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 450, height: 300), styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.title = "komado window action test"
+            window.title = "Komado window action test"
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             app.run()
             """]

@@ -1,6 +1,5 @@
 import Foundation
 
-/// A committed text fragment; composition updates remain local to Android.
 public struct KeyboardText: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let sequence: UInt64

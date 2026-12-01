@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:keyboard-key:v1",
-  "title": "komado special key press v1",
+  "title": "Komado special key press v1",
   "description": "Sequence and revision are limited to 9007199254740991. Modifiers are a bit mask: Command 1, Option 2, Control 4, Shift 8.",
   "type": "array",
   "prefixItems": [

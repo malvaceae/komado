@@ -1,8 +1,6 @@
 import AppKit
 import Foundation
 
-/// Stops a media session when the desktop session, displays, or their
-/// configuration changes. These notifications do not cover every lock state.
 final class ScreenEnvironmentMonitor: @unchecked Sendable {
     private var registrations: [(NotificationCenter, NSObjectProtocol)] = []
 

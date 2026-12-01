@@ -33,7 +33,7 @@ internal class TestTlsServer : Closeable {
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
         generator.initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
-            .setCertificateSubject(X500Principal("CN=komado test")).build())
+            .setCertificateSubject(X500Principal("CN=Komado test")).build())
         generator.generateKeyPair()
         val certificate = store.getCertificate(alias) as X509Certificate
         val privateKey = store.getKey(alias, null) as PrivateKey

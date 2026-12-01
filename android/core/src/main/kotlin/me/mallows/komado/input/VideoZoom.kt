@@ -3,7 +3,6 @@ package me.mallows.komado.input
 import kotlin.math.max
 import kotlin.math.min
 
-/** View-space transform for an aspect-fitted video. */
 class VideoZoom {
     var scale = 1.0
         private set

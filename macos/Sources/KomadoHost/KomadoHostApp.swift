@@ -8,14 +8,14 @@ struct KomadoHostApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        MenuBarExtra(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "komado",
+        MenuBarExtra(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "Komado",
                      systemImage: model.sharingScreen ? "rectangle.on.rectangle" : "macwindow") {
             Text(model.running ? (model.connectedDevice != nil ? "接続中" : (model.ready ? "接続待機中" : "準備中")) : (model.restoreListening ? "待ち受け再開待ち" : "停止中"))
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
             if let device = model.connectedDevice { Text("接続中: \(device.name)") }
             Divider()
-            Button("komadoを開く") {
+            Button("Komadoを開く") {
                 model.refresh()
                 openWindow(id: "host")
                 NSApp.activate(ignoringOtherApps: true)
@@ -30,7 +30,7 @@ struct KomadoHostApp: App {
             Button("終了") { Task { await model.stop(); NSApp.terminate(nil) } }
                 .keyboardShortcut("q")
         }
-        Window("komado", id: "host") {
+        Window("Komado", id: "host") {
             HostView(model: model)
                 .frame(minWidth: 520, minHeight: 480)
                 .onAppear { model.refresh() }
@@ -258,7 +258,7 @@ private struct HostView: View {
             Text("設定").font(.title2.bold())
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
-                    switchRow("ログイン時にkomadoを起動", isOn: Binding(
+                    switchRow("ログイン時にKomadoを起動", isOn: Binding(
                         get: { loginItem.registered }, set: { loginItem.setRegistered($0) }))
                         .disabled(loginItem.state == .unavailable)
                     if loginItem.state == .requiresApproval {
@@ -310,7 +310,7 @@ private struct HostView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("端末を追加").font(.title2.bold())
             if let invitation = model.invitation {
-                Text("接続する端末のkomadoでQRコードを読み取ってください。")
+                Text("接続する端末のKomadoでQRコードを読み取ってください。")
                 Picker("接続先", selection: Binding(
                     get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
                     set: { selectedEndpoint = $0 }

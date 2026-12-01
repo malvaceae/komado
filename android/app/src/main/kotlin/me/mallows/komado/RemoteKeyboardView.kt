@@ -10,7 +10,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import me.mallows.komado.protocol.SpecialKey
 
-/** A transient IME target; composed text stays local until committed. */
 internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
                                   private val sendText: (String) -> Boolean) : View(context) {
     private var current: CommittedTextConnection? = null

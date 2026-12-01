@@ -10,7 +10,6 @@ internal data class Pairing(val deviceID: String, val fingerprint: String, val k
 internal data class Host(val id: String, val name: String, val address: String, val port: Int = 48365,
                          val pairing: Pairing? = null, val lastConnectedAt: Long? = null)
 
-/** App-private address and public trust metadata; signing keys stay in Keystore. */
 internal class HostStore(context: Context, preferenceName: String = "hosts") {
     private val preferences = context.applicationContext.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
 
@@ -22,7 +21,6 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         write(current + host)
     }
 
-    /** Update only the same authenticated destination; never recreate a removed host. */
     fun recordConnection(expected: Host, at: Long): Boolean = synchronized(lock) {
         if (at !in 1..MAX_TIMESTAMP || expected.pairing == null) return false
         val current = read()
@@ -53,7 +51,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
                 val saved = item.getJSONObject("pairing")
                 val result = Pairing(saved.getString("deviceID"), saved.getString("fingerprint"), saved.getString("keyAlias"))
                 require(canonicalUUID(result.deviceID) && validHex(result.fingerprint) && validAlias(result.keyAlias) && aliases.add(result.keyAlias))
-                DeviceSigningKey(result.keyAlias) // validates the application namespace
+                DeviceSigningKey(result.keyAlias) // 保存済みの鍵がこのアプリの名前空間に属するかを初期化時に検査する。
                 result
             } else null
             val lastConnectedAt = if (item.has("lastConnectedAt")) {

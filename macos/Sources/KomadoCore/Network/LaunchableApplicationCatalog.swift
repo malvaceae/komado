@@ -7,7 +7,6 @@ struct LaunchableApplication: Sendable {
     let url: URL
 }
 
-/// Spotlight determines which installed applications are discoverable.
 @MainActor
 enum LaunchableApplicationCatalog {
     enum CatalogError: Error { case unavailable }

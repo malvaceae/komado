@@ -1,7 +1,6 @@
 import CoreGraphics
 
-/// The captured region in the global Core Graphics coordinate space, in points.
-/// A revision identifies the capture geometry used to produce a video frame.
+// 入力座標の単位はポイントで、画面の形状が変わると以前の座標は使えなくなる。
 public struct CaptureGeometry: Sendable {
     public let revision: UInt64
     public let bounds: CGRect
@@ -18,8 +17,6 @@ public struct CaptureGeometry: Sendable {
         self.bounds = bounds
     }
 
-    /// Maps a point in the captured image to global coordinates. The right and
-    /// bottom edges are kept inside the region. Rejects stale or invalid input.
     public func point(x: Double, y: Double, captureRevision: UInt64) -> CGPoint? {
         guard captureRevision == revision,
               x.isFinite, y.isFinite,

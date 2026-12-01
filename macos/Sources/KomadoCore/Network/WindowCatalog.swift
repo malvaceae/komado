@@ -9,7 +9,6 @@ struct WindowSelection: Equatable, Sendable {
     var processID: Int32 { Int32(info.applicationID) }
 }
 
-/// Window titles are sent only to an authenticated peer and are never logged.
 @MainActor
 public enum WindowCatalog {
     enum CatalogError: Error { case unavailable }

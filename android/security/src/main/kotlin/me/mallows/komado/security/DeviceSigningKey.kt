@@ -12,7 +12,6 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 
-/** Keystore-backed signing primitive. Pairing and replay prevention are separate. */
 class DeviceSigningKey(private val alias: String) {
     init {
         val prefix = "me.mallows.komado."
@@ -21,7 +20,6 @@ class DeviceSigningKey(private val alias: String) {
         ) { "Invalid key alias" }
     }
 
-    /** Creates a key if needed and returns its X.509 SubjectPublicKeyInfo DER. */
     fun getOrCreatePublicKeyDER(): ByteArray = synchronized(keyLock) {
         val store = keyStore()
         if (!store.containsAlias(alias)) {
@@ -45,7 +43,6 @@ class DeviceSigningKey(private val alias: String) {
         key.encoded ?: throw KeyStoreException("Device public key is not exportable")
     }
 
-    /** Signs the protocol domain and a 32-byte challenge with SHA-256 / P-256. */
     fun signChallenge(challenge: ByteArray): ByteArray = synchronized(keyLock) {
         require(challenge.size == 32) { "Challenge must contain 32 bytes" }
         val key = keyStore().getKey(alias, null) as? PrivateKey

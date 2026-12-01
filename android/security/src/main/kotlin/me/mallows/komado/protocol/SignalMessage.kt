@@ -16,7 +16,6 @@ data class WindowInfo(val id: Long, val width: Int, val height: Int, val applica
 data class WindowSize(val width: Int, val height: Int)
 enum class WindowAction { MINIMIZE, RESTORE, CLOSE }
 
-/** Decoding validates message structure, not the sender or session state. */
 enum class HostPermission(val wireName: String) {
     SCREEN_RECORDING("screenRecording"), ACCESSIBILITY("accessibility")
 }

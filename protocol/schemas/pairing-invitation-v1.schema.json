@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:pairing-invitation:v1",
-  "title": "komado QR pairing invitation v1",
+  "title": "Komado QR pairing invitation v1",
   "type": "array",
   "prefixItems": [
     { "const": "1" },

@@ -2,7 +2,6 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// Uses accessibility notifications as hints; the catalog remains the source of truth.
 @MainActor
 final class WindowChangeMonitor {
     private nonisolated static let registrationQueue: OperationQueue = {

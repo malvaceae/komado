@@ -31,7 +31,7 @@ final class FullscreenWindowTests: XCTestCase {
             let app = NSApplication.shared; app.setActivationPolicy(.regular)
             let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.title = "komado space test"
+            window.isReleasedWhenClosed = false; window.title = "Komado space test"
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/anchor", contents: Data())
             app.run()
@@ -51,7 +51,7 @@ final class FullscreenWindowTests: XCTestCase {
             let target = ProbeTarget()
             let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.title = "komado full screen test"
+            window.isReleasedWhenClosed = false; window.title = "Komado full screen test"
             window.collectionBehavior = [.fullScreenPrimary]
             window.contentView = NSButton(title: "Click", target: target, action: #selector(ProbeTarget.clicked(_:)))
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)

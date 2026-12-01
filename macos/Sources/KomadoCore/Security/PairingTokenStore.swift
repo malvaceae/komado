@@ -2,8 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Holds one explicit, short-lived pairing invitation. Transport authentication,
-/// device registration, and persistent storage are the caller's responsibility.
 public actor PairingTokenStore {
     public enum IssueError: Error, Equatable {
         case randomGenerationFailed
@@ -40,9 +38,6 @@ public actor PairingTokenStore {
         self.makeToken = makeToken
     }
 
-    /// Invalidates any previous invitation, including when issuing fails.
-    /// The returned token must be shared
-    /// only through the explicit pairing flow, never through logs.
     public func issue() throws -> Data {
         pending = nil
         let token = try makeToken()
@@ -53,8 +48,6 @@ public actor PairingTokenStore {
         return token
     }
 
-    /// Verifies and consumes an invitation atomically. A failed attempt counts
-    /// toward the limit, including a token with an invalid length.
     public func consume(_ candidate: Data) -> Bool {
         guard var invitation = pending else { return false }
         guard invitation.expiresAt > now() else { pending = nil; return false }

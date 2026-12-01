@@ -14,9 +14,6 @@ public struct PairedDevice: Codable, Equatable, Sendable {
     }
 }
 
-/// Stores paired device public keys in the user's Keychain. The caller must
-/// authenticate the pairing invitation before adding a device and must close
-/// existing sessions and invalidate pending challenges when removing one.
 public struct PairedDeviceRegistry: Sendable {
     public enum RegistryError: Error, Equatable {
         case invalidDevice
@@ -31,7 +28,6 @@ public struct PairedDeviceRegistry: Sendable {
         self.service = "me.mallows.komado.paired-devices"
     }
 
-    // Allows tests to isolate their own records from the application registry.
     init(service: String) {
         self.service = service
     }

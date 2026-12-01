@@ -1,7 +1,6 @@
 import Foundation
 import Network
 
-/// One authenticated TLS connection with an SDP exchange for each media session.
 actor SignalingSession {
     enum SessionError: Error { case notAuthenticated, unexpectedState }
     private enum MediaState { case idle, preparingOffer, awaitingAnswer, complete, stopping, windowAction, launching }
@@ -202,7 +201,7 @@ actor SignalingSession {
         if let data, !data.isEmpty {
             do {
                 let frames = try decoder.append(data)
-                // The peer must wait for each response; pipelining isn't supported.
+                // 各要求への応答を待ってから次の要求を送る前提で、状態を切り替える。
                 guard frames.count <= 1 else { await close(); return }
                 guard let frame = frames.first else {
                     if complete { await close() } else { receive() }

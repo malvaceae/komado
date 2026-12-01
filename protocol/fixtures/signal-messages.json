@@ -1,6 +1,6 @@
 {
   "valid": [
-    "[\"1\",\"pair\",\"Android 日本語\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
+    "[\"1\",\"pair\",\"Android Test端末\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
     "[\"1\",\"auth\",\"550e8400-e29b-41d4-a716-446655440000\"]",
     "[\"1\",\"challenge\",\"Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=\"]",
     "[\"1\",\"proof\",\"MAEB\"]",

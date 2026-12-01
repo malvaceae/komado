@@ -2,7 +2,6 @@ import ApplicationServices
 import KomadoCore
 import ScreenCaptureKit
 
-/// Match the selected ScreenCaptureKit window to one unambiguous AX window.
 @MainActor
 enum WindowActions {
     static func perform(_ action: WindowAction, window: SCWindow, windows: [SCWindow]) -> Bool {
@@ -27,7 +26,7 @@ enum WindowActions {
         guard sameFrame.contains(where: { $0.windowID == window.windowID }), !matches.isEmpty else { return nil }
         if sameFrame.count == 1, matches.count == 1 { return matches[0] }
 
-        // Same-sized windows in different Spaces may share a frame. Use the title only to break a tie.
+        // 別のデスクトップに同じ位置とサイズのウインドウがある場合だけ、タイトルも照合する。
         guard let title = window.title, !title.isEmpty, sameFrame.filter({ $0.title == title }).count == 1 else { return nil }
         let titled = matches.filter {
             var value: CFTypeRef?

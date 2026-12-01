@@ -1,6 +1,5 @@
 import CoreGraphics
 
-/// Rejects replayed and stale coordinates before they reach an input API.
 public struct PointerClickValidator {
     private var lastSequence: UInt64 = 0
     public init() {}

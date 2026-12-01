@@ -2,7 +2,6 @@ package me.mallows.komado
 
 import android.content.Context
 
-/** Percentages are bounded even if stored preferences are corrupted. */
 internal class TrackpadSettings(context: Context, name: String = "trackpad_settings") {
     data class Values(val cursor: Int, val scroll: Int)
     private val preferences = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)

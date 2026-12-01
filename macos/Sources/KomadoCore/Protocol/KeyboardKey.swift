@@ -1,6 +1,5 @@
 import Foundation
 
-/// One complete special-key press, with modifiers applied only to that press.
 public struct KeyboardKey: Equatable, Sendable {
     public enum Key: String, CaseIterable, Sendable {
         case backspace, delete, enter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash
@@ -13,7 +12,7 @@ public struct KeyboardKey: Equatable, Sendable {
     public let sequence: UInt64
     public let captureRevision: UInt64
     public let key: Key
-    /// Bit 0: Command, bit 1: Option, bit 2: Control, bit 3: Shift.
+    // 修飾キーのビットは両端でCommand、Option、Control、Shiftの順に割り当てる。
     public let modifiers: UInt8
 
     public init(sequence: UInt64, captureRevision: UInt64, key: Key, modifiers: UInt8) {

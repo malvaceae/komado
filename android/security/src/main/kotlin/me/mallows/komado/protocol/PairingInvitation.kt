@@ -8,7 +8,6 @@ import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-/** The QR payload contains a short-lived secret; never log or persist it. */
 data class PairingInvitation(val name: String, val host: String, val port: Int, val fingerprint: String, val token: String)
 
 object PairingInvitationCodec {

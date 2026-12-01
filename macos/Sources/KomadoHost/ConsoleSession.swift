@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Console membership does not by itself prove that the screen is unlocked.
+// コンソールのユーザーは画面をロックしても変わらない。
 enum ConsoleSession {
     static func isOnConsole() -> Bool {
         isOnConsole(CGSessionCopyCurrentDictionary() as? [String: Any])

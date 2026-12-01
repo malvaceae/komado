@@ -11,7 +11,7 @@ class AutomaticClipboardStateTest {
     @Test fun tracksOnlyNewAllowedChangesAndDoesNotClearNewerCopies() {
         val state = AutomaticClipboardState(100)
         assertFalse(state.dirty)
-        state.changed(100, true) // Text classification can notify without a copy.
+        state.changed(100, true) // コピーしなくてもテキスト分類の完了時に通知が届く。
         assertFalse(state.dirty)
         state.changed(101, true)
         assertTrue(state.dirty)
@@ -20,7 +20,7 @@ class AutomaticClipboardStateTest {
         assertTrue(state.dirty)
         state.delivered(102)
         assertFalse(state.dirty)
-        state.changed(103, false) // A secret replaced the pending copy.
+        state.changed(103, false)
         assertFalse(state.dirty)
         state.changed(104, true)
         state.changed(null, false)

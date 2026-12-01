@@ -3,10 +3,6 @@ import Foundation
 import Network
 import Security
 
-/// Configures an explicitly bound TLS listener. A local-link listener accepts
-/// only local-link peers; a tunnel listener is restricted to the selected utun
-/// interface. The owner of the tunnel is responsible for securing that tunnel.
-/// These restrictions do not replace peer authentication or connection limits.
 public enum ListenerAccess {
     public enum Scope: Sendable { case localLink, vpnTunnel }
     public enum AccessError: Error, Equatable {
@@ -18,7 +14,6 @@ public enum ListenerAccess {
         case addressEnumerationFailed
     }
 
-    /// Only addresses currently assigned to the selected, up interface are used.
     public static func addresses(on interface: NWInterface) throws -> [NWEndpoint.Host] {
         try assignedAddresses(interfaceName: interface.name).compactMap { bytes in
             if bytes.count == 4, let address = IPv4Address(bytes) { return .ipv4(address) }
@@ -58,7 +53,6 @@ public enum ListenerAccess {
         return parameters
     }
 
-    /// Extracts address bytes directly from getifaddrs; no DNS or shell command.
     static func assignedAddresses(interfaceName: String) throws -> [Data] {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { throw AccessError.addressEnumerationFailed }

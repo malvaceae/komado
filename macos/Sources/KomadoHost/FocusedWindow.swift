@@ -3,11 +3,8 @@ import ApplicationServices
 import KomadoCore
 import ScreenCaptureKit
 
-/// Refuse keyboard input if the foreground application's focused window is
-/// unknown or centered on a display other than the one being shared.
 @MainActor
 enum FocusedWindow {
-    /// Wait for the selected Window Server ID to appear on the active desktop before accepting input.
     static func bringOnScreen(_ window: SCWindow, windows: [SCWindow]) async throws -> SCWindow? {
         guard let pid = window.owningApplication?.processID else { return nil }
         guard let element = WindowActions.element(for: window, among: windows) else {
@@ -54,7 +51,7 @@ enum FocusedWindow {
         return (app.processIdentifier, bounds)
     }
 
-    /// Menus and popovers do not necessarily expose an AXWindow.
+    // メニューとポップオーバーにはAXWindowがない場合がある。
     static func processID(at point: CGPoint) -> Int32? {
         guard point.x.isFinite, point.y.isFinite, Float(point.x).isFinite, Float(point.y).isFinite else { return nil }
         var element: AXUIElement?

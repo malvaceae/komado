@@ -3,17 +3,12 @@ import Foundation
 import Security
 import X509
 
-/// A locally created TLS identity. The certificate fingerprint must be conveyed
-/// to the client through an authenticated pairing ceremony before it is trusted.
 public struct HostTLSIdentity {
     public let identity: SecIdentity
     public let certificateDER: Data
     public let fingerprintSHA256: Data
 }
 
-/// Stores the host's private key in Keychain and keeps its certificate stable.
-/// Creation is explicit and atomic at the reservation step: an incomplete or
-/// damaged record is never silently replaced with a different identity.
 public struct HostTLSIdentityStore {
     public enum StoreError: Error, Equatable {
         case alreadyExists
@@ -30,14 +25,12 @@ public struct HostTLSIdentityStore {
         self.init(service: "me.mallows.komado.host-tls")
     }
 
-    // Each test uses a unique service and key tag, isolated from the application.
     init(service: String) {
         self.service = service
         self.keyTag = Data("\(service).private-key".utf8)
     }
 
-    /// Creates exactly one identity. On partial failure, the reservation remains
-    /// so a future launch cannot silently create a different trusted identity.
+    // 作成に失敗しても予約を残し、次回起動時に登録済みの証明書が別のものに置き換わるのを防ぐ。
     public func create() throws -> HostTLSIdentity {
         var reservation = certificateQuery()
         reservation[kSecValueData as String] = Data([0])
@@ -62,7 +55,7 @@ public struct HostTLSIdentityStore {
             throw StoreError.keyGenerationFailed
         }
         let signingKey = try Certificate.PrivateKey(key)
-        let name = try DistinguishedName { CommonName("komado host") }
+        let name = try DistinguishedName { CommonName("Komado host") }
         let now = Date()
         let certificate = try Certificate(
             version: .v3,
@@ -89,8 +82,6 @@ public struct HostTLSIdentityStore {
         return result
     }
 
-    /// Returns nil only when no identity has ever been reserved. Corrupt,
-    /// incomplete, expired, or mismatched records cause a failure instead.
     public func load() throws -> HostTLSIdentity? {
         var query = certificateQuery()
         query[kSecReturnData as String] = true
@@ -116,7 +107,7 @@ public struct HostTLSIdentityStore {
         return try assemble(certificateDER: der, expectedKey: key)
     }
 
-    /// The caller stops listening and revokes device registrations before replacing the host identity.
+    // 証明書を交換する前に接続の受付を止め、以前の証明書で登録した端末を解除する。
     public func replace() throws -> HostTLSIdentity {
         for query in [keyQuery(), certificateQuery()] {
             let status = SecItemDelete(query as CFDictionary)

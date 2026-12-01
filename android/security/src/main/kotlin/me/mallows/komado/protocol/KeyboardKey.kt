@@ -16,7 +16,7 @@ enum class SpecialKey {
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12
 }
 
-/** Modifier bits: Command 1, Option 2, Control 4, Shift 8. */
+// 修飾キーのビットは両端でCommand、Option、Control、Shiftの順に割り当てる。
 data class KeyboardKey(val sequence: Long, val captureRevision: Long, val key: SpecialKey, val modifiers: Int)
 
 object KeyboardKeyCodec {

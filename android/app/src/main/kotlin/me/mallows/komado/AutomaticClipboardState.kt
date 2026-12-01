@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-/** Tracks metadata only. Unknown timestamps are never treated as transferable changes. */
 internal class AutomaticClipboardState(initialTimestamp: Long?) {
     var timestamp: Long? = initialTimestamp?.takeIf { it > 0 }
         private set

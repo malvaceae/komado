@@ -626,7 +626,7 @@ class AuthenticatedHostConnectionTest {
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
         generator.initialize(KeyGenParameterSpec.Builder(serverAlias, KeyProperties.PURPOSE_SIGN)
             .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
-            .setCertificateSubject(X500Principal("CN=komado test"))
+            .setCertificateSubject(X500Principal("CN=Komado test"))
             .build())
         generator.generateKeyPair()
         val cert = store.getCertificate(serverAlias) as X509Certificate

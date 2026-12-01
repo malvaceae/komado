@@ -16,12 +16,8 @@ public struct ListenerBinding: Sendable {
     }
 }
 
-/// A bounded TLS listener for the initial device handshake. All listeners share
-/// one active connection and the same pairing and authentication coordinators.
-/// A single authenticated SDP offer/answer exchange is supported; unexpected
-/// messages close the connection. Unavailable listeners are retired separately.
 public actor SignalingServer {
-    // SecIdentity is an immutable Security framework reference shared by listeners.
+    // 複数のリスナーから共有するSecIdentityは作成後に変更されない。
     private struct Identity: @unchecked Sendable { let value: SecIdentity }
     public enum ServerError: Error, Equatable { case invalidBindings, alreadyStarted, removalBusy, noConnection }
     public struct Endpoint: Sendable {
@@ -127,7 +123,6 @@ public actor SignalingServer {
         onEvent(.stopped)
     }
 
-    /// Ignore a delayed teardown for a connection that has already ended.
     public func disconnect(sessionID: UUID, missingPermission: HostPermission? = nil) async {
         guard let current = active, current.id == sessionID else { return }
         if let missingPermission { await current.session.endForMissingPermission(missingPermission) }
@@ -140,7 +135,6 @@ public actor SignalingServer {
 
     public func setResumeDeviceID(_ id: UUID?) { resumeDeviceID = id }
 
-    /// Keep active listeners and replace only addresses that changed.
     public func updateListeners(_ bindings: [ListenerBinding]) {
         guard started && !stopped else { return }
         let keys = Set(bindings.map { "\($0.interface.index)|\($0.address)" })
@@ -160,7 +154,6 @@ public actor SignalingServer {
         publishListeners(failed: failed && listeners.isEmpty)
     }
 
-    /// Sends one SDP offer only after the active device has authenticated.
     public func sendOffer(_ sdp: String, sessionID: UUID? = nil) async throws {
         guard let current = active, !stopped, sessionID == nil || sessionID == current.id else { throw ServerError.noConnection }
         try await current.session.sendOffer(sdp)
@@ -181,7 +174,6 @@ public actor SignalingServer {
         try await current.session.sendLaunchApplicationResult(id: id, success: success)
     }
 
-    /// Pause new handshakes while revoking the device. Keep an unrelated authenticated session.
     @discardableResult
     public func removeDevice(id: UUID) async throws -> Bool {
         guard !removing else { throw ServerError.removalBusy }

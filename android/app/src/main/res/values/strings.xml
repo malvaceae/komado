@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">komado</string>
+    <string name="app_name">Komado</string>
     <string name="hosts">Macを選択</string>
     <string name="empty_hosts">Macが登録されていません。</string>
     <string name="registered_hosts">登録済み</string>
     <string name="host_count">%1$d台</string>
     <string name="select_mac_hint">Macをタップして接続します。</string>
     <string name="host_settings">接続先の設定</string>
-    <string name="last_connected">最終接続　%1$s</string>
+    <string name="last_connected">最終接続：%1$s</string>
     <string name="remove_registration">登録を解除</string>
     <string name="add_host">Macを追加</string>
     <string name="scan_title">QRコードを読み取る</string>
@@ -33,7 +33,7 @@
     <string name="more">その他</string>
     <string name="direct_touch_mode">直接タッチモード</string>
     <string name="trackpad_mode">トラックパッドモード</string>
-    <string name="special_keys_hint">特殊キー（横にスクロール）。修飾キーはこの列の操作に適用します。</string>
+    <string name="special_keys_hint">特殊キーは横にスクロールできます。修飾キーはこの列の操作に適用します。</string>
     <string name="shortcut_key">英数字キー</string>
     <string name="modifier_command">Command</string>
     <string name="modifier_option">Option</string>
@@ -47,7 +47,7 @@
     <string name="trackpad_sensitivity">感度</string>
     <string name="trackpad_cursor_speed">カーソル速度: %1$d%%</string>
     <string name="trackpad_scroll_speed">スクロール感度: %1$d%%</string>
-    <string name="clipboard_automatic">クリップボードを自動同期（両端で許可が必要。機密情報が転送される場合があります）</string>
+    <string name="clipboard_automatic">クリップボードを自動同期 (両端で許可が必要。機密情報が転送される場合があります)</string>
     <string name="statistics_title">接続情報</string>
     <string name="statistics_loading">接続情報を取得しています…</string>
     <string name="statistics_unavailable">接続情報を取得できませんでした。</string>
@@ -58,7 +58,7 @@
     <string name="statistics_percent_value">%1$.1f%%</string>
     <string name="statistics_count_value">%1$.0f</string>
     <string name="statistics_bitrate_value">%1$.2f Mbps</string>
-    <string name="statistics_message">受信映像サイズ: %1$s\n受信フレームレート: %2$s\n通信の往復時間: %3$s\nICE接続状態: %9$s\n映像コーデック: %4$s\n映像デコーダー: %5$s\n受信パケットの損失率（累計）: %6$s\n受信フレームの欠落数（累計）: %7$s\n映像受信ビットレート: %8$s\n\n往復時間は操作が画面に反映されるまでの時間とは異なります。</string>
+    <string name="statistics_message">受信映像サイズ: %1$s\n受信フレームレート: %2$s\n通信の往復時間: %3$s\nICE接続状態: %9$s\n映像コーデック: %4$s\n映像デコーダー: %5$s\n受信パケットの損失率 (累計): %6$s\n受信フレームの欠落数 (累計): %7$s\n映像受信ビットレート: %8$s\n\n往復時間は操作が画面に反映されるまでの時間とは異なります。</string>
     <string name="clipboard_automatic_unavailable">自動同期を開始できませんでした。Mac側の許可を確認してください。</string>
     <string name="clipboard_send">Macへコピー</string>
     <string name="clipboard_receive">Macからコピー</string>
@@ -75,7 +75,7 @@
     <string name="control_hover">マウスの移動でカーソルを移動</string>
     <string name="control_zoom">ピンチで拡大・縮小</string>
     <string name="select_screen">画面を選択</string>
-    <string name="screen_option">画面 %1$d：%2$s（%3$d × %4$d px）</string>
+    <string name="screen_option">画面%1$d：%2$s (%3$d × %4$d px)</string>
     <string name="screen_selection_failed">画面一覧を取得できませんでした。Macの状態とアプリのバージョンを確認してください。</string>
     <string name="select_window">ウインドウを選択</string>
     <string name="select_whole_application">アプリ全体を表示</string>
@@ -99,7 +99,7 @@
     <string name="application_selection_failed">アプリ一覧を取得できませんでした。</string>
     <string name="application_capture_note">選択したアプリのみ表示します。メニューバーは「表示対象を変更」から画面を選んでください。他の画面のウインドウは含まれません。</string>
     <string name="window_control_note">Mac上で見えている部分を操作できます。文字入力にはウインドウのフォーカスが必要です。</string>
-    <string name="window_option">%1$s — %2$s（%3$d × %4$d pt）</string>
+    <string name="window_option">%1$s — %2$s (%3$d × %4$d pt)</string>
     <string name="window_offscreen">画面に表示なし</string>
     <string name="refresh">更新</string>
     <string name="window_action_hint">ウインドウを長押しすると最小化・復元・終了できます。</string>
@@ -117,8 +117,8 @@
     <string name="screen_choosing">画面を選択してください。</string>
     <string name="screen_waiting">画面を接続中…</string>
     <string name="screen_connected">画面を表示中</string>
-    <string name="mac_screen_recording_required">Macのシステム設定で、komadoに画面収録を許可してください。</string>
-    <string name="mac_accessibility_required">Macのシステム設定で、komadoにアクセシビリティを許可してください。</string>
+    <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
+    <string name="mac_accessibility_required">Macのシステム設定で、Komadoにアクセシビリティを許可してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。ホームに戻り、MacのQRコードで登録し直してください。</string>
     <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、古い登録を削除し、新しいQRコードを読み取ってください。</string>
     <string name="screen_failed">画面に接続できませんでした。</string>

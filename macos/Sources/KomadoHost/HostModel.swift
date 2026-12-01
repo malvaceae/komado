@@ -169,7 +169,7 @@ final class HostModel: ObservableObject {
 
     private func updateWaitingSleepActivity() {
         if running && keepAwakeWhileListening {
-            if waitingSleepActivity == nil { waitingSleepActivity = IdleSleepActivity(reason: "komado waiting for connections") }
+            if waitingSleepActivity == nil { waitingSleepActivity = IdleSleepActivity(reason: "Komado waiting for connections") }
         } else {
             waitingSleepActivity?.end()
             waitingSleepActivity = nil
@@ -392,7 +392,6 @@ final class HostModel: ObservableObject {
             do { available = try ListenerAccess.addresses(on: interface) }
             catch ListenerAccess.AccessError.interfaceUnavailable { continue }
             for address in available {
-                // Tunnel link-local addresses are not useful as remote endpoints.
                 if isTunnel, case let .ipv6(ip) = address, ip.rawValue.count == 16,
                    ip.rawValue[0] == 0xfe, ip.rawValue[1] & 0xc0 == 0x80 { continue }
                 let key = "\(interface.index)|\(address)"
@@ -550,7 +549,7 @@ final class HostModel: ObservableObject {
                 error = .consoleUnavailable
                 return
             }
-            // The notification only reports transitions; reject an already unavailable state as well.
+            // 通知では購読前から続くロックやユーザー切り替えを検知できない。
             guard NSApplication.shared.isProtectedDataAvailable else {
                 mediaFailed(id: id)
                 error = .protectedDataUnavailable

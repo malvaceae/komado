@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Enumerates active drawable displays without capturing their contents.
 enum DisplayCatalog {
     enum CatalogError: Error { case unavailable }
 

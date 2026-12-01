@@ -15,7 +15,7 @@ final class WindowCatalogTests: XCTestCase {
         let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 320, height: 240),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "komado catalog test"
+        window.title = "Komado catalog test"
         window.level = .floating
         window.orderFrontRegardless()
         defer { window.close() }
@@ -29,11 +29,11 @@ final class WindowCatalogTests: XCTestCase {
         }
         let selected = try XCTUnwrap(initial)
         XCTAssertEqual(selected.info.applicationID, UInt32(ProcessInfo.processInfo.processIdentifier))
-        window.title = "komado catalog changed"
+        window.title = "Komado catalog changed"
         var renamed: SCWindow?
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            renamed = content.windows.first { $0.windowID == windowID && $0.title == "komado catalog changed" }
+            renamed = content.windows.first { $0.windowID == windowID && $0.title == "Komado catalog changed" }
             if renamed != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -47,7 +47,7 @@ final class WindowCatalogTests: XCTestCase {
         var changed: SCWindow?
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            changed = content.windows.first { $0.windowID == windowID && $0.title == "komado catalog changed" && $0.frame.width > CGFloat(selected.info.width) }
+            changed = content.windows.first { $0.windowID == windowID && $0.title == "Komado catalog changed" && $0.frame.width > CGFloat(selected.info.width) }
             if changed != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }

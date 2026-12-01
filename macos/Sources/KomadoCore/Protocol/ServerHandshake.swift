@@ -1,8 +1,5 @@
 import Foundation
 
-/// Per-connection handshake state. The caller must establish host-authenticated
-/// TLS, enforce connection and time limits, close the socket on rejection or
-/// disconnect, and never send sensitive messages before TLS is authenticated.
 public actor ServerHandshake {
     private enum Mode { case pairing, authentication }
     private enum State {
@@ -18,15 +15,12 @@ public actor ServerHandshake {
     private let authentication: DeviceAuthenticationCoordinator
     private var state: State = .initial
 
-    /// Coordinators must be shared by all connections of the host.
     public init(sessionID: UUID, pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator) {
         self.sessionID = sessionID
         self.pairing = pairing
         self.authentication = authentication
     }
 
-    /// Nil means the connection was already closed while processing. A rejected
-    /// result terminates the handshake and the caller must close the socket.
     public func receive(_ message: SignalMessage) async -> SignalMessage? {
         switch (state, message) {
         case (.initial, let .pair(name, invitation, publicKey)):

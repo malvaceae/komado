@@ -2,7 +2,6 @@ import Foundation
 import Combine
 import ServiceManagement
 
-/// The operating system remains the source of truth for registration and consent.
 @MainActor
 final class LoginItemController: ObservableObject {
     enum State: Equatable { case disabled, enabled, requiresApproval, unavailable }

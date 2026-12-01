@@ -6,7 +6,6 @@ import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
 
-/** Initialize WebRTC only when the app needs a media session. */
 internal object MediaFactory {
     fun create(context: Context, eglContext: EglBase.Context? = null): PeerConnectionFactory {
         PeerConnectionFactory.initialize(

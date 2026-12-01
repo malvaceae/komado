@@ -2,7 +2,6 @@ package me.mallows.komado
 
 import org.webrtc.RTCStats
 
-/** Addresses and connection identifiers do not leave this parser. */
 internal data class VideoStatistics(val width: Int?, val height: Int?, val framesPerSecond: Double?,
                                     val roundTripSeconds: Double?, val codec: String?, val decoder: String?,
                                     val packetLossPercent: Double?, val framesDropped: Double?, val iceState: String?) {

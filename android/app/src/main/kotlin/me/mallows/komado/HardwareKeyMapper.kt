@@ -3,7 +3,6 @@ package me.mallows.komado
 import android.view.KeyEvent
 import me.mallows.komado.protocol.SpecialKey
 
-/** Text without shortcut modifiers remains the IME's responsibility. */
 internal object HardwareKeyMapper {
     data class Chord(val key: SpecialKey, val modifiers: Int)
 

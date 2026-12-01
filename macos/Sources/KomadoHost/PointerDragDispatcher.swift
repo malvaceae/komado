@@ -2,7 +2,6 @@ import ApplicationServices
 import CoreGraphics
 import KomadoCore
 
-/// A release event is prepared before pressing and retained until release or teardown.
 @MainActor
 final class PointerDragDispatcher {
     private let trusted: () -> Bool

@@ -14,7 +14,7 @@ final class AudioBufferConverterTests: XCTestCase {
             let output = try XCTUnwrap(converter.convert(input, to: destination, generation: 0))
             frames += Int(output.frameLength)
         }
-        // A streaming resampler may buffer a few frames, but must not lose samples at every boundary.
+        // 連続変換は内部に数フレーム保持できるが、バッファの境界ごとにサンプルを失うと音が途切れる。
         XCTAssertGreaterThan(frames, 47_900)
         XCTAssertLessThanOrEqual(frames, 48_000)
     }

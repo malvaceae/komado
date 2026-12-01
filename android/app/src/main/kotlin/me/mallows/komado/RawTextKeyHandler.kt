@@ -3,7 +3,6 @@ package me.mallows.komado
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 
-/** Handles printable key events that an IME passes through instead of committing text. */
 internal class RawTextKeyHandler(private val send: (String) -> Boolean) {
     private var accent = 0
     private val handled = mutableSetOf<Int>()

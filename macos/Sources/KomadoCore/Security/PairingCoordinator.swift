@@ -1,10 +1,5 @@
 import Foundation
 
-/// Coordinates a one-time invitation, proof of possession, and key registration.
-/// The transport must authenticate the host with TLS before transmitting an
-/// invitation and must provide a unique server-created ID for each connection.
-/// Disconnects must be reported to cancel(sessionID:). This type does not
-/// implement TLS, wire framing, connection limits, or active-session revocation.
 public actor PairingCoordinator {
     public enum PairingError: Error, Equatable {
         case invitationBusy
@@ -49,7 +44,6 @@ public actor PairingCoordinator {
         self.now = now
     }
 
-    /// Reissuing an invitation invalidates all pairing attempts in progress.
     public func issueInvitation() async throws -> Data {
         guard !isIssuing else { throw PairingError.invitationBusy }
         isIssuing = true
@@ -72,8 +66,6 @@ public actor PairingCoordinator {
         for id in previous { await challenges.invalidate(sessionID: id) }
     }
 
-    /// Returns a challenge only for a valid invitation. The candidate key is
-    /// not registered or trusted until finish succeeds on this same session.
     public func begin(sessionID: UUID, invitation: Data, name: String, publicKeyDER: Data) async throws -> Data? {
         await expireAttempts()
         guard !isIssuing else { throw PairingError.invitationBusy }
@@ -104,7 +96,6 @@ public actor PairingCoordinator {
         return challenge
     }
 
-    /// A valid proof is consumed once; Keychain failure requires a new invitation.
     public func finish(sessionID: UUID, signatureDER: Data) async throws -> PairedDevice? {
         await expireAttempts()
         guard let attempt = attempts[sessionID],

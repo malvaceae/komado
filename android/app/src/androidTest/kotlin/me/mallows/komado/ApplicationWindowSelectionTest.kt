@@ -151,7 +151,6 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    // The second window closes between the tap and the refreshed list.
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
                     assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))

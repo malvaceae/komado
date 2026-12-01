@@ -1,7 +1,6 @@
 import Foundation
 
-/// A complete click on the capture identified by revision. Coordinates are
-/// millionths of the captured image, with (0, 0) at its top left.
+// 座標は収録画像の左上を原点とし、縦横の長さをそれぞれ100万として表す。
 public struct PointerClick: Equatable, Sendable {
     public enum Button: String, Sendable { case left, right, middle }
     public enum MessageError: Error { case invalid }

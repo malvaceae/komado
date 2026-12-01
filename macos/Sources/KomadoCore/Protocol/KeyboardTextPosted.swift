@@ -1,6 +1,6 @@
 import Foundation
 
-/// Confirms event posting, not delivery to or processing by the target app.
+// ここで確認できるのはイベントの送出までで、対象アプリが文字を受け取ったかは分からない。
 public struct KeyboardTextPosted: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let sequence: UInt64

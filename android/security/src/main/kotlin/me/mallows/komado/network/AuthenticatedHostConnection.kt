@@ -29,7 +29,6 @@ class DeviceAuthenticationRejected : SecurityException("The host rejected device
 
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 
-/** A host-authenticated TLS connection whose device handshake has succeeded. */
 class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
     val deviceID: UUID,
@@ -45,7 +44,6 @@ class AuthenticatedHostConnection private constructor(
     @Volatile private var stopTimeout: ScheduledFuture<*>? = null
     @Volatile private var closed = false
 
-    /** Checks whether the host still allows this device's interrupted session to resume. */
     fun canResume(): Boolean = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE || resumeChecked) throw IOException("Unexpected signaling state")
         resumeChecked = true
@@ -62,7 +60,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Request one media session after device authentication. */
     fun requestMedia(displayId: Long? = null, windowId: Long? = null, control: Boolean = false,
                      windowSize: WindowSize? = null, applicationId: Long? = null) = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
@@ -89,7 +86,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Fetches a snapshot of the host's available applications. */
     fun listApplications(): List<ApplicationInfo> = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
         applicationsRequested = false
@@ -117,7 +113,6 @@ class AuthenticatedHostConnection private constructor(
         } finally { timeout.cancel(false) }
     }
 
-    /** The host returns a small PNG, or an empty value if no icon is available. */
     fun applicationIcon(id: Long): ByteArray = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE || !applicationsRequested) throw IOException("Unexpected signaling state")
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -189,7 +184,6 @@ class AuthenticatedHostConnection private constructor(
         } finally { timeout.cancel(false) }
     }
 
-    /** Fetches one bounded snapshot in pages; the total wait is limited. */
     fun listWindows(): List<WindowInfo> = synchronized(mediaLock) {
         readWindows { receive(socket) }
     }
@@ -221,7 +215,7 @@ class AuthenticatedHostConnection private constructor(
         } finally { timeout.cancel(false) }
     }
 
-    /** Watches only while the window chooser is open. Stop before using another signaling operation. */
+    // 監視とほかの要求は同じ接続を使うため、次の要求を送る前に監視を止める。
     fun watchWindows(onWindows: (List<WindowInfo>) -> Unit, onFailure: (Exception) -> Unit): WindowWatch {
         val watch = WindowWatch(onWindows, onFailure)
         Thread({ watch.run() }, "komado-window-watch").apply { isDaemon = true; start() }
@@ -315,7 +309,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Requests a state change for a window from this connection's list. */
     fun performWindowAction(id: Long, action: WindowAction): Boolean = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE || !windowsRequested) throw IOException("Unexpected signaling state")
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -331,7 +324,6 @@ class AuthenticatedHostConnection private constructor(
         } finally { timeout.cancel(false) }
     }
 
-    /** Queries the authenticated host once before starting media. */
     fun listDisplays(): List<DisplayInfo> = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE || displaysRequested) throw IOException("Unexpected signaling state")
         try {
@@ -344,7 +336,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Waits for the authenticated host's SDP offer. Call from a background thread. */
     fun receiveOffer(): String = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.EXPECTING_OFFER) throw IOException("Unexpected signaling state")
         try {
@@ -357,7 +348,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Sends one SDP answer to the authenticated host. */
     fun sendAnswer(sdp: String) = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.OFFER_RECEIVED) throw IOException("Unexpected signaling state")
         try {
@@ -369,7 +359,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Requests the current media session to stop while retaining authentication. */
     fun requestMediaStop() = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
         try {
@@ -382,7 +371,6 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    /** Waits for a requested media stop, or for the signaling connection to close. */
     fun awaitClosure(): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
@@ -425,11 +413,7 @@ class AuthenticatedHostConnection private constructor(
             Thread(task, "komado-connection-timeouts").apply { isDaemon = true }
         }
 
-        /**
-         * Call from a background thread. The fingerprint must be confirmed out
-         * of band. Use a fresh key alias for a new pairing; the caller owns its
-         * cleanup if pairing fails and its persistence after pairing succeeds.
-         */
+        // 証明書の指紋はMacのQRコードから取得する。登録完了前に失敗した場合は呼び出し側で端末の仮の鍵を削除する。
         fun pair(host: String, port: Int, fingerprint: ByteArray, name: String, invitation: ByteArray,
                  signingKey: DeviceSigningKey): AuthenticatedHostConnection {
             require(invitation.size == 32) { "Invalid invitation" }
@@ -440,7 +424,6 @@ class AuthenticatedHostConnection private constructor(
             }
         }
 
-        /** Call from a background thread with the device ID saved after pairing. */
         fun reconnect(host: String, port: Int, fingerprint: ByteArray, deviceID: UUID,
                       signingKey: DeviceSigningKey): AuthenticatedHostConnection = connect(host, port, fingerprint) { socket ->
             send(socket, SignalMessage.Authenticate(deviceID))
@@ -453,7 +436,6 @@ class AuthenticatedHostConnection private constructor(
                                    handshake: (SSLSocket) -> UUID): AuthenticatedHostConnection {
             require(host.isNotBlank() && host.length <= 253 && host.none { it.isWhitespace() || it.isISOControl() })
             require(port in 1..65535)
-            // Construct the trust manager before any network or key operation.
             val trust = HostCertificateTrustManager(fingerprint)
             val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), null) }
             val transport = Socket()
@@ -467,7 +449,6 @@ class AuthenticatedHostConnection private constructor(
                     val protocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }
                     if (protocols.isEmpty()) throw IOException("TLS 1.2 or later is unavailable")
                     socket.enabledProtocols = protocols.toTypedArray()
-                    // No invitation, public key, or signature is sent before this succeeds.
                     socket.startHandshake()
                     val deviceID = handshake(socket)
                     if (transport.isClosed) throw IOException("Authentication timed out")

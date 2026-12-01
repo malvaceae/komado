@@ -1,6 +1,5 @@
 import Foundation
 
-/// The QR payload is a short-lived invitation and must not be logged or persisted.
 public struct PairingInvitation: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let name: String

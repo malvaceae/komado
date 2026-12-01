@@ -8,7 +8,7 @@ import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-/** Coordinates are millionths of the current captured image. */
+// 座標は収録画像の左上を原点とし、縦横の長さをそれぞれ100万として表す。
 data class PointerClick(val sequence: Long, val captureRevision: Long, val x: Int, val y: Int, val button: Button, val count: Int = 1) {
     enum class Button(val wireValue: String) { LEFT("left"), RIGHT("right"), MIDDLE("middle") }
 }

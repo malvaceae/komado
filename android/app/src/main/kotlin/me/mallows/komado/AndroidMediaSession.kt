@@ -32,7 +32,6 @@ import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
 
-/** One receiving peer; callbacks and lifetime management use the main thread. */
 internal class AndroidMediaSession(
     context: Context,
     private val listener: Listener,
@@ -41,7 +40,7 @@ internal class AndroidMediaSession(
     interface Listener {
         fun onAnswer(sdp: String)
         fun onCaptureReady(revision: Long)
-        /** Detach synchronously when the track is null, before the peer is disposed. */
+        // 破棄したトラックへの描画を防ぐため、ピアを閉じる前に同期的に切り離す。
         fun onVideo(track: VideoTrack?)
         fun onFailure()
         fun onTransportFailure() = onFailure()
@@ -126,8 +125,7 @@ internal class AndroidMediaSession(
         val answer = peer.localDescription?.description ?: return fail()
         state = State.ANSWER_READY
         handler.removeCallbacks(timeout)
-        // Gathering is complete, but the remote peer might never finish DTLS or
-        // announce a capture. Bound that phase independently as well.
+        // ICE候補の収集後もDTLSや画面取得が完了しない場合があるため、別の制限時間を設ける。
         handler.postDelayed(timeout, 20_000)
         listener.onAnswer(answer)
     }
@@ -167,7 +165,6 @@ internal class AndroidMediaSession(
         } catch (_: RuntimeException) { false }
     }
 
-    /** The UI must separately authorize input and map it to the current capture. */
     fun sendClick(click: PointerClick): Boolean {
         return sendInput(click.sequence, click.captureRevision) { PointerClickCodec.encode(click) }
     }
@@ -243,7 +240,6 @@ internal class AndroidMediaSession(
         listener.onClipboardResponse(response)
     }
 
-    /** Coalesce hover updates while the reliable channel is congested. */
     fun sendMove(move: me.mallows.komado.protocol.PointerMove): Boolean {
         checkMainThread()
         if (state != State.ANSWER_READY || captureRevision != move.captureRevision || move.sequence <= lastSentSequence ||

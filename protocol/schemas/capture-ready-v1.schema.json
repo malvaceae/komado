@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:capture-ready:v1",
-  "title": "komado capture ready v1",
+  "title": "Komado capture ready v1",
   "description": "Revision is limited to 9007199254740991 by the implementations.",
   "type": "array",
   "prefixItems": [

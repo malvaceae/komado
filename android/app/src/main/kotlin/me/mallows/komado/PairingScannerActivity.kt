@@ -149,7 +149,7 @@ class PairingScannerActivity : ComponentActivity() {
                             }
                         }
                     } catch (_: Exception) {
-                        // A frame can become unavailable while the camera is stopping.
+                        // カメラの停止中は、受け取ったフレームを読み出せないことがある。
                     } finally { image.close() }
                 }
                 current.bindToLifecycle(this, selector, camera, frames)

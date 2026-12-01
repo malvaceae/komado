@@ -15,7 +15,7 @@ import java.nio.ByteBuffer
 class PairingQrDecoderTest {
     @Test fun decodesPaddedLuminanceAndRejectsInvalidInput() {
         val invitation = PairingInvitation("テストMac", "192.0.2.1", 48365, "A".repeat(64), "B".repeat(64))
-        // The macOS QR generator encodes the UTF-8 bytes directly without an ECI marker.
+        // MacのQRコードはECIを付けずにUTF-8で日本語を格納する。
         val text = String(PairingInvitationCodec.encode(invitation), Charsets.ISO_8859_1)
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 400, 400)
         val rowStride = 820

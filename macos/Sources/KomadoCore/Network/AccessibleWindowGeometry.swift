@@ -16,7 +16,7 @@ public func accessibleWindowBounds(of window: AXUIElement) -> CGRect? {
     return CGRect(origin: position, size: size)
 }
 
-/// AppKit can report a window in another Space as main or focused while omitting it from AXWindows.
+// 別のデスクトップにあるウインドウはAXWindowsの一覧から漏れても、メインまたはフォーカス中として取得できることがある。
 @MainActor
 public func accessibleWindows(of application: AXUIElement) -> [AXUIElement]? {
     var list: CFTypeRef?

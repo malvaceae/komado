@@ -8,7 +8,6 @@ import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-/** Clipboard transfers; content is never logged or persisted by komado. */
 sealed interface ClipboardOperation {
     data object Get : ClipboardOperation
     data object Prepare : ClipboardOperation

@@ -57,7 +57,7 @@ internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewpor
             val generation = renderer.generation
             val callbacks = remember(renderer, generation) { renderer.eventsFor(generation) }
             val density = LocalDensity.current
-            // Keep the decoded pixels in the texture so zoom can reveal details smaller than the fitted view.
+            // 表示サイズに合わせてテクスチャを縮小すると、後から拡大しても細部を表示できない。
             val width = viewport.videoWidth
             val height = viewport.videoHeight
             val size = if (width > 0 && height > 0) {

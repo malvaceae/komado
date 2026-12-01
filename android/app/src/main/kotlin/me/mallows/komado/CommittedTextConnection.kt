@@ -8,7 +8,6 @@ import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import me.mallows.komado.protocol.SpecialKey
 
-/** Keeps composition local and forwards only text that an IME commits. */
 internal class CommittedTextConnection(view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }

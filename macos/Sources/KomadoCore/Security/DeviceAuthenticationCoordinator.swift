@@ -1,9 +1,5 @@
 import Foundation
 
-/// Authenticates connections against the currently registered public key.
-/// The caller must establish host-authenticated TLS, provide server-generated
-/// session IDs, cancel disconnected sessions, and close active sessions when a
-/// registration is removed. This type does not perform those operations.
 public actor DeviceAuthenticationCoordinator {
     public enum AuthenticationError: Error, Equatable {
         case sessionAlreadyPending
@@ -40,7 +36,6 @@ public actor DeviceAuthenticationCoordinator {
         self.now = now
     }
 
-    /// The public key is always obtained from the host registry, never the peer.
     public func issue(sessionID: UUID, deviceID: UUID) async throws -> Data? {
         await expireAttempts()
         guard attempts[sessionID] == nil else { throw AuthenticationError.sessionAlreadyPending }
@@ -95,8 +90,6 @@ public actor DeviceAuthenticationCoordinator {
         await challenges.invalidate(sessionID: attempt.id)
     }
 
-    /// Removes the key and invalidates pending authentication. The caller must
-    /// separately disconnect any sessions that were already authenticated.
     @discardableResult
     public func removeDevice(id: UUID) async throws -> Bool {
         let removed = try registry.remove(id: id)

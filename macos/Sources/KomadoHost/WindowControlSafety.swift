@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Never infer identity solely from an application name or an accessibility title.
 struct ControlWindowSnapshot: Equatable {
     let id: UInt32
     let processID: Int32
@@ -19,7 +18,7 @@ extension ControlWindowSnapshot {
     @MainActor
     static func at(_ point: CGPoint) -> ControlWindowSnapshot? {
         guard point.x.isFinite, point.y.isFinite else { return nil }
-        // Quartz measures y downwards from the primary display's top edge; AppKit measures it upwards.
+        // 主画面の左上を原点とするQuartzと、左下を原点とするAppKitではY軸の向きが逆になる。
         let appKitPoint = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         let number = NSWindow.windowNumber(at: appKitPoint, belowWindowWithWindowNumber: 0)
         guard let id = CGWindowID(exactly: number), id != kCGNullWindowID,
@@ -50,14 +49,11 @@ struct WindowControlSafety {
         return current
     }
 
-    /// Reject closed or replaced targets and points that hit another window.
     func permits(point: CGPoint, hit: ControlWindowSnapshot?, windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), current == hit else { return false }
         return point.x.isFinite && point.y.isFinite && current.bounds.contains(point)
     }
 
-    /// The focused AX window must belong to the same process and geometry.
-    /// Reject identical window bounds in the same process as ambiguous.
     func permitsKeyboard(focusedProcessID: Int32, focusedBounds: CGRect,
                          windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), focusedProcessID == current.processID,
