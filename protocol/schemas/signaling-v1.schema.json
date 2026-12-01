@@ -184,7 +184,7 @@
     },
     {
       "type": "array",
-      "description": "The authenticated host closes the connection with session.inactive when sharing is requested while its user session is locked or inactive.",
+      "description": "The authenticated host closes the connection with session.inactive when sharing is requested while its user session is locked or inactive, or when its user session becomes inactive during sharing.",
       "prefixItems": [{ "const": "1" }, { "const": "session.inactive" }],
       "minItems": 2, "maxItems": 2, "items": false
     },

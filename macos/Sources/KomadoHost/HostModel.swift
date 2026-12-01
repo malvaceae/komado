@@ -27,7 +27,7 @@ enum HostError: String {
     case invitation = "ペアリング情報を作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
     case throttled = "接続試行が多いため、一時的に新しい接続を待機しています。"
-    case sessionInactive = "共有するには、Komadoを起動したユーザーでMacのロックを解除してください。"
+    case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
     case windowUnavailable = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
 }
@@ -526,15 +526,16 @@ final class HostModel: ObservableObject {
         }
         let route = MediaSessionGate()
         mediaGate = route
-        screenMonitor = ScreenEnvironmentMonitor {
+        screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
             route.close()
-            failed()
+            Task { @MainActor [weak self] in
+                if change == .inactiveSession { self?.stopInactiveSession(id: id) }
+                else { self?.mediaFailed(id: id) }
+            }
         }
         // 通知では購読前から続くロックやユーザー切り替えを検知できない。
         guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
-            stopMedia()
-            error = .sessionInactive
-            await server.disconnect(sessionID: connection, notifying: .sessionInactive)
+            stopInactiveSession(id: id)
             return
         }
         do {
@@ -747,8 +748,28 @@ final class HostModel: ObservableObject {
         }
     }
 
+    private func stopInactiveSession(id: UUID) {
+        guard mediaID == id else { return }
+        let connection = mediaConnection
+        let server = self.server
+        let peer = mediaSession
+        peer?.audioCapture.setEnabled(false)
+        mediaSession = nil
+        stopMedia()
+        error = .sessionInactive
+        Task {
+            // AndroidがWebRTCの切断を検知する前に、TLSで終了理由を通知する。
+            if let connection { await server?.disconnect(sessionID: connection, notifying: .sessionInactive) }
+            peer?.close()
+        }
+    }
+
     private func mediaFailed(id: UUID) {
         guard mediaID == id else { return }
+        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+            stopInactiveSession(id: id)
+            return
+        }
         let connection = mediaConnection
         stopMedia()
         error = .capture

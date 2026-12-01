@@ -3,18 +3,18 @@ import Foundation
 import XCTest
 @testable import KomadoHost
 
-private final class EventCounter: @unchecked Sendable {
+private final class Changes: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
-    func increment() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
+    private var recorded: [ScreenEnvironmentMonitor.Change] = []
+    func append(_ change: ScreenEnvironmentMonitor.Change) { lock.withLock { recorded.append(change) } }
+    var values: [ScreenEnvironmentMonitor.Change] { lock.withLock { recorded } }
 }
 
 final class ScreenEnvironmentMonitorTests: XCTestCase {
     @MainActor
     func testExpectedNotificationsAndObserverRemoval() {
-        let workspace = NotificationCenter(), application = NotificationCenter(), counter = EventCounter()
-        var monitor: ScreenEnvironmentMonitor? = ScreenEnvironmentMonitor(workspace: workspace, application: application) { counter.increment() }
+        let workspace = NotificationCenter(), application = NotificationCenter(), changes = Changes()
+        var monitor: ScreenEnvironmentMonitor? = ScreenEnvironmentMonitor(workspace: workspace, application: application) { changes.append($0) }
         XCTAssertNotNil(monitor)
         workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -22,13 +22,16 @@ final class ScreenEnvironmentMonitorTests: XCTestCase {
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
-        XCTAssertEqual(counter.value, 6)
+        let expected: [ScreenEnvironmentMonitor.Change] = [
+            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable, .displayUnavailable, .inactiveSession,
+        ]
+        XCTAssertEqual(changes.values, expected)
         monitor = nil
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         workspace.post(name: NSWorkspace.willPowerOffNotification, object: nil)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
-        XCTAssertEqual(counter.value, 6)
+        XCTAssertEqual(changes.values, expected)
     }
 }

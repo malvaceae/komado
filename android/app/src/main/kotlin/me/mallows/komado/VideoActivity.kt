@@ -726,7 +726,16 @@ class VideoActivity : ComponentActivity() {
                             if ((isCurrent(established) || (track == null && media === owner)) && (!switching || track == null)) renderer?.show(track)
                         }
                         override fun onFailure() { if (isCurrent(established) && !switching) stopSession(failed = true) }
-                        override fun onTransportFailure() { if (!switching) connectionLost(established) }
+                        override fun onTransportFailure() {
+                            if (!isCurrent(established) || media !== owner || switching) return
+                            captureRevision = null
+                            viewport?.cancelGesture()
+                            updateControlAvailability()
+                            // WebRTCが先に切断を検知しても、TLSで送られた終了理由を受け取れるようにする。
+                            mainHandler.postDelayed({
+                                if (media === owner && !switching) connectionLost(established)
+                            }, 500)
+                        }
                         override fun onTextDeliveryUnconfirmed() {
                             if (!isCurrent(established)) return
                             textDeliveryUnconfirmed = true
@@ -760,7 +769,7 @@ class VideoActivity : ComponentActivity() {
         else runOnUiThread {
             if (isCurrent(established)) {
                 stopSession(failed = true)
-                remote.status = failureStatus(error, remote.status)
+                if (!textDeliveryUnconfirmed) remote.status = failureStatus(error, remote.status)
             }
         }
     }

@@ -104,7 +104,7 @@
     <string name="window_list_waiting">ウインドウ一覧を取得中…</string>
     <string name="screen_waiting">画面を接続中…</string>
     <string name="screen_connected">画面を表示中</string>
-    <string name="mac_session_inactive">Komadoを起動したユーザーでMacのロックを解除してから、接続し直してください。</string>
+    <string name="mac_session_inactive">MacでKomadoを起動したユーザーに戻り、必要ならロックを解除してから接続し直してください。</string>
     <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
     <string name="mac_accessibility_required">Macのシステム設定で、Komadoにアクセシビリティを許可してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。ホームに戻り、MacのQRコードで登録し直してください。</string>

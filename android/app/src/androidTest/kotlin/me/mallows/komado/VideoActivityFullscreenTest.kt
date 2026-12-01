@@ -99,8 +99,22 @@ class VideoActivityFullscreenTest {
         }
     }
 
+    @Test fun macBecomingInactiveEndsSharingAndPromptsForUnlock() {
+        withVideoSession(endNotice = SignalMessage.SessionInactive) { _, disconnect ->
+            enterFullscreen()
+            textNode(R.string.exit_fullscreen).assertIsDisplayed()
+            disconnect.countDown()
+            val prompt = hasText(context.getString(R.string.mac_session_inactive))
+            compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(prompt).assertIsDisplayed()
+            textNode(R.string.exit_fullscreen).assertDoesNotExist()
+            textNode(R.string.retry_application_selection).assertIsDisplayed()
+        }
+    }
+
     private fun withVideoSession(
         denyResume: Boolean = false,
+        endNotice: SignalMessage? = null,
         sendFrames: () -> Boolean = { true },
         test: (ActivityScenario<VideoActivity>, CountDownLatch) -> Unit,
     ) {
@@ -120,8 +134,13 @@ class VideoActivityFullscreenTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         // API 37のエミュレーターではH.264デコーダーが映像を返さないことがある。
-                        streamTestVideo(socket, createFrame = ::testFrame, codec = "VP8", sendFrames = sendFrames) {
+                        streamTestVideo(socket, createFrame = ::testFrame, codec = "VP8", sendFrames = sendFrames) { channel ->
                             assertTrue(disconnect.await(45, TimeUnit.SECONDS))
+                            if (endNotice != null) {
+                                channel.close()
+                                Thread.sleep(200)
+                                sendSignal(socket, endNotice)
+                            }
                             if (denyResume) socket.close()
                         }
                     }

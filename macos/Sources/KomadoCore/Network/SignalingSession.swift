@@ -105,9 +105,12 @@ actor SignalingSession {
             await close()
             return
         }
-        connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
-            Task { await self?.close() }
-        })
+        await withCheckedContinuation { continuation in
+            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                continuation.resume()
+            })
+        }
+        await close()
     }
 
     func sendOffer(_ sdp: String) throws {
