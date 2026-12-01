@@ -29,7 +29,7 @@ final class DisplayCaptureTests: XCTestCase {
         let route = MediaSessionGate()
         let capturedWindow = try XCTUnwrap(target)
         let audio = AudioCapture()
-        let starting = Task { try await DisplayCapture.start(window: capturedWindow, source: source, route: route, audio: audio) {} }
+        let starting = Task { try await DisplayCapture.start(window: capturedWindow, source: source, route: route, audio: audio) { _ in } }
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(counter.value, 0)
         route.connected()
@@ -70,7 +70,7 @@ final class DisplayCaptureTests: XCTestCase {
         route.connected()
         let stoppedUnexpectedly = expectation(description: "capture remains stable")
         stoppedUnexpectedly.isInverted = true
-        let capture = try await DisplayCapture.start(display: display, source: source, route: route, resolution: .reduced) { stoppedUnexpectedly.fulfill() }
+        let capture = try await DisplayCapture.start(display: display, source: source, route: route, resolution: .reduced) { _ in stoppedUnexpectedly.fulfill() }
         try await Task.sleep(for: .seconds(2))
         XCTAssertNotNil(capture.frameMapping)
         let size = try XCTUnwrap(counter.frameSize)
@@ -110,7 +110,7 @@ final class DisplayCaptureTests: XCTestCase {
         let route = MediaSessionGate()
         route.connected()
         let stopped = expectation(description: "closed window stops capture")
-        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { stopped.fulfill() }
+        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { _ in stopped.fulfill() }
         try await Task.sleep(for: .seconds(2))
         XCTAssertGreaterThan(counter.value, 0)
         let lateViewer = FrameCounter()
@@ -153,7 +153,7 @@ final class DisplayCaptureTests: XCTestCase {
         layout.assertForOverFulfill = false
         let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route, onLayoutChanged: {
             layout.fulfill()
-        }) {}
+        }) { _ in }
         for _ in 0..<50 {
             if capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))

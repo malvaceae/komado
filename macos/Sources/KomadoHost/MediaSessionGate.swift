@@ -2,7 +2,7 @@ import Foundation
 
 final class MediaSessionGate: @unchecked Sendable {
     enum ConnectionError: Error { case unavailable }
-    private enum State { case awaitingConnection, allowed, closed }
+    private enum State { case awaitingConnection, allowed, captureEnded, closed }
     private let lock = NSLock()
     private var state: State = .awaitingConnection
     private let connection: AsyncStream<Void>
@@ -22,7 +22,12 @@ final class MediaSessionGate: @unchecked Sendable {
         lock.withLock { state = .closed }
         continuation.finish()
     }
+    func endCapture() {
+        lock.withLock { if state != .closed { state = .captureEnded } }
+        continuation.finish()
+    }
     var isAllowed: Bool { lock.withLock { state == .allowed } }
+    var captureEnded: Bool { lock.withLock { state == .captureEnded } }
 
     func waitUntilConnected() async throws {
         try Task.checkCancellation()

@@ -159,9 +159,9 @@ public actor SignalingServer {
         try await current.session.sendOffer(sdp)
     }
 
-    public func sendWindowResized(sessionID: UUID) async throws {
+    public func sendCaptureChanged(sessionID: UUID) async throws {
         guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
-        try await current.session.sendWindowResized()
+        try await current.session.sendCaptureChanged()
     }
 
     public func sendCaptureUnavailable(sessionID: UUID) async throws {

@@ -1,8 +1,25 @@
 import AppKit
+import CoreGraphics
 import Foundation
 
+struct CaptureDisplay: Equatable {
+    let id: CGDirectDisplayID
+    let bounds: CGRect
+    let pixels: CGSize
+    let rotation: Double
+    let mirrored: Bool
+
+    static func current(_ id: CGDirectDisplayID) -> Self? {
+        guard id != 0, CGDisplayIsActive(id) != 0 else { return nil }
+        let mode = CGDisplayCopyDisplayMode(id)
+        let pixels = CGSize(width: mode?.pixelWidth ?? CGDisplayPixelsWide(id), height: mode?.pixelHeight ?? CGDisplayPixelsHigh(id))
+        return Self(id: id, bounds: CGDisplayBounds(id), pixels: pixels,
+                    rotation: CGDisplayRotation(id), mirrored: CGDisplayIsInMirrorSet(id) != 0)
+    }
+}
+
 final class ScreenEnvironmentMonitor: @unchecked Sendable {
-    enum Change { case inactiveSession, displayUnavailable }
+    enum Change { case inactiveSession, displayUnavailable, configurationChanged }
 
     private var registrations: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -16,7 +33,7 @@ final class ScreenEnvironmentMonitor: @unchecked Sendable {
             (workspace, NSWorkspace.willSleepNotification, .displayUnavailable),
             (workspace, NSWorkspace.willPowerOffNotification, .displayUnavailable),
             (workspace, NSWorkspace.screensDidSleepNotification, .displayUnavailable),
-            (application, NSApplication.didChangeScreenParametersNotification, .displayUnavailable),
+            (application, NSApplication.didChangeScreenParametersNotification, .configurationChanged),
         ]
         for (center, name, change) in notifications {
             let token = center.addObserver(forName: name, object: nil, queue: nil) { _ in onChange(change) }

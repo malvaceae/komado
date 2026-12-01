@@ -23,7 +23,7 @@ final class ScreenEnvironmentMonitorTests: XCTestCase {
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
         let expected: [ScreenEnvironmentMonitor.Change] = [
-            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable, .displayUnavailable, .inactiveSession,
+            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable, .configurationChanged, .inactiveSession,
         ]
         XCTAssertEqual(changes.values, expected)
         monitor = nil

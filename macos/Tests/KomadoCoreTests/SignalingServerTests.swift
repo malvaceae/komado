@@ -554,9 +554,9 @@ final class SignalingServerTests: XCTestCase {
             try await server.sendOffer(offer)
             XCTFail("A second offer must not be accepted")
         } catch { }
-        try await server.sendWindowResized(sessionID: currentConnection)
+        try await server.sendCaptureChanged(sessionID: currentConnection)
         let resize = try await first.receive()
-        XCTAssertEqual(resize, .windowResized)
+        XCTAssertEqual(resize, .captureChanged)
         for _ in 0..<2 {
             try await first.send(.listDisplays)
             guard case let .displays(current) = try await first.receive() else { return XCTFail("Expected displays while streaming") }

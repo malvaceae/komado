@@ -115,6 +115,99 @@ class TargetSelectionTest {
         assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
     }
 
+    @Test fun changedDisplayRestartsWithNewCoordinatesOnSameConnection() = recoverFromDisplayChange(removed = false)
+    @Test fun removedDisplayAllowsAnotherSelectionOnSameConnection() = recoverFromDisplayChange(removed = true)
+
+    private fun recoverFromDisplayChange(removed: Boolean) {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val change = CountDownLatch(1)
+        val replacement = CountDownLatch(1)
+        val rotated = display.copy(width = 1080, height = 1920)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            val store = HostStore(context)
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        respondWithSelectedDisplay(socket)
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(change.await(25, TimeUnit.SECONDS))
+                            sendSignal(socket, if (removed) SignalMessage.TargetUnavailable else SignalMessage.CaptureChanged)
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        if (removed) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                            assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        } else {
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Displays(listOf(rotated)))
+                            assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
+                        }
+                        streamTestVideo(socket, width = 240, height = 320, codec = "VP8") { channel ->
+                            val message = channel.nextMessage()
+                            replacement.countDown()
+                            val click = PointerClickCodec.decode(message.get(25, TimeUnit.SECONDS))
+                            assertTrue("Expected the new frame coordinates", kotlin.math.abs(click.x - 750_000L) < 4_000 &&
+                                kotlin.math.abs(click.y - 250_000L) < 4_000)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
+                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
+                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(name).performClick()
+                    waitForControls()
+                    change.countDown()
+                    val label = if (removed) context.getString(R.string.open_desktop) else display.name
+                    if (removed) {
+                        val search = hasText(context.getString(R.string.application_search))
+                        compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNodeWithText(label).performClick()
+                    }
+                    compose.waitUntil(15_000) { replacement.count == 0L }
+                    waitForControls()
+                    compose.onNodeWithText(label).assertIsDisplayed()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput {
+                            val fit = minOf(width / 240f, height / 320f)
+                            click(center + Offset(60f * fit, -80f * fit))
+                        }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                change.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     private fun selectAndReconnect(displayTarget: Boolean, removal: Removal = Removal.BEFORE_LIST) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -280,7 +373,7 @@ class TargetSelectionTest {
                         streamTestVideo(socket) {
                             automaticSizeApplied.countDown()
                             assertTrue(readyToResize.await(20, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.WindowResized)
+                            sendSignal(socket, SignalMessage.CaptureChanged)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }

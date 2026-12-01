@@ -228,7 +228,10 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
 
     func dataChannel(_ dataChannel: LKRTCDataChannel, didReceiveMessageWith buffer: LKRTCDataBuffer) {
         controlDeliveryLock.withLock {
-            guard route.isAllowed else { fail(); return }
+            guard route.isAllowed else {
+                if !route.captureEnded { fail() }
+                return
+            }
             guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(); return }
             let callback = lock.withLock { closed ? nil : onControl }
             guard let callback else { fail(); return }

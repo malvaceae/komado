@@ -87,7 +87,7 @@ final class ApplicationInteractionTests: XCTestCase {
         defer { track.remove(output) }
         let route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(application: app, display: display, source: source, route: route) {}
+        let capture = try await DisplayCapture.start(application: app, display: display, source: source, route: route) { _ in }
         defer { Task { try? await capture.stop() } }
         FileManager.default.createFile(atPath: openFile.path, contents: Data())
         var menuPoint: CGPoint?

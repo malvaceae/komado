@@ -128,7 +128,7 @@ actor SignalingSession {
         })
     }
 
-    func sendWindowResized() throws { try sendWhileStreaming(.windowResized) }
+    func sendCaptureChanged() throws { try sendWhileStreaming(.captureChanged) }
 
     func sendCaptureUnavailable() throws { try sendWhileStreaming(.targetUnavailable) }
 

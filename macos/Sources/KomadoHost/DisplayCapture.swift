@@ -27,6 +27,7 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 @MainActor
 final class DisplayCapture {
     enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable }
+    enum StopReason: Sendable { case sourceUnavailable, userStopped, failed }
 
     private let stream: SCStream
     private let bridge: DisplayFrameBridge
@@ -41,14 +42,14 @@ final class DisplayCapture {
     }
 
     static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
-                      onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                      onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
         return try await start(filter: SCContentFilter(display: display, excludingWindows: []),
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
 
     static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
-                      onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                      onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let width = window.frame.width, height = window.frame.height
         guard width.isFinite, height.isFinite, width >= 2, height >= 2,
               width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
@@ -60,7 +61,7 @@ final class DisplayCapture {
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
                       route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
-                      onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                      onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
         let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
         return try await start(filter: filter, size: size, source: source, route: route, audio: audio, onStopped: onStopped)
@@ -68,7 +69,7 @@ final class DisplayCapture {
 
     private static func start(filter: SCContentFilter, size: (width: Int, height: Int), source: LKRTCVideoSource,
                               route: MediaSessionGate, audio: AudioCapture?, onLayoutChanged: (@Sendable () -> Void)? = nil,
-                              onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                              onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         // 静止したウインドウは次のフレームが届かないことがあるため、接続先が受信できる状態になってから送る。
         try await route.waitUntilConnected()
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.permissionRequired }
@@ -105,7 +106,8 @@ final class DisplayCapture {
         guard !stopped else { return }
         stopped = true
         bridge.deactivate()
-        try await stream.stopCapture()
+        do { try await stream.stopCapture() }
+        catch let error as SCStreamError where error.code == .attemptToStopStreamState { }
     }
 
     func setAudioEnabled(_ value: Bool) async throws {
@@ -162,10 +164,10 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     private let route: MediaSessionGate
     private let onLayoutChanged: (@Sendable () -> Void)?
     private var contentScale: CGFloat?
-    private let onStopped: @Sendable () -> Void
+    private let onStopped: @Sendable (DisplayCapture.StopReason) -> Void
 
     init(source: LKRTCVideoSource, route: MediaSessionGate, audio: AudioCapture?,
-         onLayoutChanged: (@Sendable () -> Void)?, onStopped: @escaping @Sendable () -> Void) {
+         onLayoutChanged: (@Sendable () -> Void)?, onStopped: @escaping @Sendable (DisplayCapture.StopReason) -> Void) {
         self.source = source
         self.audio = audio
         self.capturer = LKRTCVideoCapturer(delegate: source)
@@ -183,7 +185,11 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     var frameMapping: CaptureFrameMapping? { lock.withLock { active ? mapping : nil } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        captureFailed()
+        switch (error as? SCStreamError)?.code {
+        case .noCaptureSource, .noDisplayList, .noWindowList: captureFailed(.sourceUnavailable)
+        case .userStopped, .userDeclined: captureFailed(.userStopped)
+        default: captureFailed()
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -243,15 +249,15 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
     }
 
-    private func captureFailed() {
+    private func captureFailed(_ reason: DisplayCapture.StopReason = .failed) {
         let notify = lock.withLock {
             guard active else { return false }
             active = false
             lastFrame = nil
-            route.close()
+            route.endCapture()
             return true
         }
-        if notify { onStopped() }
+        if notify { onStopped(reason) }
     }
 
     private static func frameMapping(attachments: [SCStreamFrameInfo: Any], image: CVPixelBuffer) -> CaptureFrameMapping? {

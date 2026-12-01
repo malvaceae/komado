@@ -322,9 +322,19 @@ class VideoActivity : ComponentActivity() {
         if (active && !switching) remote.choosingTarget = true
     }
 
-    private val refreshResizedWindow = Runnable {
-        val window = selected as? Selection.Window ?: return@Runnable
-        beginTargetSwitch(window, preserveWindowSize = true)
+    private var pendingCaptureTarget: Target? = null
+    private val refreshCapture = Runnable {
+        val target = pendingCaptureTarget ?: return@Runnable
+        beginTargetSwitch(target, preserveWindowSize = true)
+    }
+
+    private fun requestCaptureRefresh(target: Target) {
+        pendingCaptureTarget = target
+        viewport?.cancelGesture()
+        captureRevision = null
+        updateControlAvailability()
+        mainHandler.removeCallbacks(refreshCapture)
+        refreshCapture.run()
     }
 
     private fun beginTargetSwitch(target: Target, preserveWindowSize: Boolean = false) {
@@ -332,13 +342,14 @@ class VideoActivity : ComponentActivity() {
         val current = synchronized(lock) { connection } ?: return
         if (clipboardAction != null || media?.hasUnconfirmedText() != false ||
             (preserveWindowSize && (remote.choosingTarget || remote.displayPicker != null))) {
-            if (preserveWindowSize) mainHandler.postDelayed(refreshResizedWindow, 500)
+            if (preserveWindowSize) mainHandler.postDelayed(refreshCapture, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
             else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
             return
         }
         mainHandler.removeCallbacks(resizeForLayout)
-        mainHandler.removeCallbacks(refreshResizedWindow)
+        mainHandler.removeCallbacks(refreshCapture)
+        pendingCaptureTarget = null
         val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
         transition = TargetTransition(target, size, TargetPhase.STOPPING)
         remote.displayPicker = null
@@ -692,19 +703,19 @@ class VideoActivity : ComponentActivity() {
                                 try {
                                     if (!isCurrent(established)) return@execute
                                     established.sendAnswer(sdp)
-                                    val stopped = established.awaitClosure(onWindowResized = {
+                                    val stopped = established.awaitClosure(onCaptureChanged = {
                                         runOnUiThread {
-                                            if (isCurrent(established) && media === owner && !switching) {
-                                                mainHandler.removeCallbacks(refreshResizedWindow)
-                                                refreshResizedWindow.run()
+                                            if (isCurrent(established) && media === owner && !switching && pendingCaptureTarget != Picker.WINDOWS) {
+                                                selected?.let(::requestCaptureRefresh)
                                             }
                                         }
                                     }, onTargetUnavailable = {
                                         runOnUiThread {
                                             if (isCurrent(established) && media === owner && !switching) {
                                                 remote.choosingTarget = false
+                                                remote.displayPicker = null
                                                 Toast.makeText(this@VideoActivity, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
-                                                beginTargetSwitch(Picker.WINDOWS)
+                                                requestCaptureRefresh(Picker.WINDOWS)
                                             }
                                         }
                                     }) { displays ->
@@ -718,7 +729,7 @@ class VideoActivity : ComponentActivity() {
                             }
                         }
                         override fun onCaptureReady(revision: Long) {
-                            if (switching || !isCurrent(established)) return
+                            if (switching || pendingCaptureTarget != null || !isCurrent(established)) return
                             viewport?.cancelGesture()
                             captureRevision = revision
                             firstFrameDeadline.start()
@@ -789,13 +800,17 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val pending = transition
-            val target = pending?.target ?: selected?.takeIf { firstFrameShown }
+            val target = pendingCaptureTarget ?: pending?.target ?: selected?.takeIf { firstFrameShown }
             if (target == null || textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
             }
             val retryDelay = if (pending?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
-            val size = if (pending == null) requestedWindowSize else pending.size
+            val size = when {
+                pendingCaptureTarget != null -> null
+                pending != null -> pending.size
+                else -> requestedWindowSize
+            }
             transition = TargetTransition(target, size, TargetPhase.RECONNECTING)
             remote.windowSelected = controlMode && target is Selection.Window
             remote.displayPicker = null
@@ -816,7 +831,8 @@ class VideoActivity : ComponentActivity() {
             clipboardRequestOnFocus = null
             removeClipboardListener()
             mainHandler.removeCallbacks(resizeForLayout)
-            mainHandler.removeCallbacks(refreshResizedWindow)
+            mainHandler.removeCallbacks(refreshCapture)
+            pendingCaptureTarget = null
             runCatching { media?.close() }
             media = null
             synchronized(lock) { if (connection === established) connection = null }
@@ -1265,7 +1281,8 @@ class VideoActivity : ComponentActivity() {
         }
         windowWatch = null
         mainHandler.removeCallbacks(resizeForLayout)
-        mainHandler.removeCallbacks(refreshResizedWindow)
+        mainHandler.removeCallbacks(refreshCapture)
+        pendingCaptureTarget = null
         runCatching { current?.close() }
         remote.choosingTarget = false
         remote.displayPicker = null

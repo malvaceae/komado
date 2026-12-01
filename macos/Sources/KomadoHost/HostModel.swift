@@ -111,8 +111,8 @@ final class HostModel: ObservableObject {
     private var mediaCleanup: Task<Bool, Never>?
     private var audioUpdate: Task<Void, Never>?
     private var capture: DisplayCapture?
-    private var controlDisplayID: CGDirectDisplayID?
-    private var controlBounds: CGRect?
+    private var captureDisplay: CaptureDisplay?
+    private var captureInvalidated = false
     private var controlWindow: WindowControlSafety?
     private var resizedWindow: ControlWindowSnapshot?
     private var resizeNotice: Task<Void, Never>?
@@ -521,16 +521,21 @@ final class HostModel: ObservableObject {
         mediaID = id
         mediaConnection = connection
         mediaTarget = target
-        let failed: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor [weak self] in self?.mediaFailed(id: id) }
-        }
         let route = MediaSessionGate()
+        let failed: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in
+                if !route.captureEnded { self?.mediaFailed(id: id) }
+            }
+        }
         mediaGate = route
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
-            route.close()
+            if change != .configurationChanged { route.close() }
             Task { @MainActor [weak self] in
-                if change == .inactiveSession { self?.stopInactiveSession(id: id) }
-                else { self?.mediaFailed(id: id) }
+                switch change {
+                case .inactiveSession: self?.stopInactiveSession(id: id)
+                case .displayUnavailable: self?.mediaFailed(id: id)
+                case .configurationChanged: await self?.screenConfigurationChanged(id: id)
+                }
             }
         }
         // 通知では購読前から続くロックやユーザー切り替えを検知できない。
@@ -584,8 +589,8 @@ final class HostModel: ObservableObject {
                 }
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
                 guard self.mediaID == id, !Task.isCancelled else { return }
-                let onStopped: @Sendable () -> Void = { [weak self] in
-                    Task { @MainActor [weak self] in self?.mediaFailed(id: id) }
+                let onStopped: @Sendable (DisplayCapture.StopReason) -> Void = { [weak self] reason in
+                    Task { @MainActor [weak self] in await self?.screenConfigurationChanged(id: id, stopped: reason) }
                 }
                 let captured: DisplayCapture
                 switch target {
@@ -595,9 +600,11 @@ final class HostModel: ObservableObject {
                     case let .display(value), let .displayControl(value): displayID = value
                     default: displayID = CGMainDisplayID()
                     }
-                    guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    guard let display = content.displays.first(where: { $0.displayID == displayID }),
+                          let state = CaptureDisplay.current(displayID) else {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
+                    self.captureDisplay = state
                     let screen = NSScreen.screens.first {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
                     }
@@ -606,12 +613,6 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = false
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    if target.isControl {
-                        let bounds = CGDisplayBounds(displayID)
-                        guard CaptureGeometry(revision: 1, bounds: bounds) != nil else { throw HostMediaSession.SessionError.creationFailed }
-                        self.controlDisplayID = displayID
-                        self.controlBounds = bounds
-                    }
                     captured = try await DisplayCapture.start(display: display, source: session.videoSource, route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
@@ -621,16 +622,13 @@ final class HostModel: ObservableObject {
                     let display = window.flatMap { selected in
                         content.displays.first { $0.frame.contains(CGPoint(x: selected.frame.midX, y: selected.frame.midY)) }
                     } ?? content.displays.first { $0.displayID == CGMainDisplayID() }
-                    guard let display else { throw DisplayCapture.CaptureError.targetUnavailable }
+                    guard let display, let state = CaptureDisplay.current(display.displayID) else { throw DisplayCapture.CaptureError.targetUnavailable }
+                    self.captureDisplay = state
                     self.sharingDisplayName = info.name
                     self.sharingWindow = false
                     self.sharingApplication = true
                     self.sharingScreen = true
                     if target.isControl {
-                        let bounds = CGDisplayBounds(display.displayID)
-                        guard CaptureGeometry(revision: 1, bounds: bounds) != nil else { throw HostMediaSession.SessionError.creationFailed }
-                        self.controlDisplayID = display.displayID
-                        self.controlBounds = bounds
                         self.controlApplication = (application.processID, bundleIdentifier)
                         _ = NSRunningApplication(processIdentifier: application.processID)?.activate(options: [])
                     }
@@ -682,7 +680,7 @@ final class HostModel: ObservableObject {
                         }
                     }, onStopped: onStopped)
                 }
-                guard self.mediaID == id, !Task.isCancelled else { try? await captured.stop(); return }
+                guard self.mediaID == id, !Task.isCancelled, !self.captureInvalidated else { try? await captured.stop(); return }
                 self.capture = captured
                 if target.isControl {
                     self.pointerDispatcher = PointerClickDispatcher()
@@ -698,17 +696,46 @@ final class HostModel: ObservableObject {
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
             } catch DisplayCapture.CaptureError.targetUnavailable {
-                await self?.captureUnavailable(id: id)
+                await self?.invalidateCapture(id: id, unavailable: true)
             } catch let error as SCStreamError where error.code == .noCaptureSource {
-                await self?.captureUnavailable(id: id)
-            } catch { self?.mediaFailed(id: id) }
+                await self?.invalidateCapture(id: id, unavailable: true)
+            } catch {
+                if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
+            }
         }
     }
 
-    private func captureUnavailable(id: UUID) async {
-        guard mediaID == id, let connection = mediaConnection, let server else { return }
-        mediaGate?.close()
-        do { try await server.sendCaptureUnavailable(sessionID: connection) }
+    private func screenConfigurationChanged(id: UUID, stopped: DisplayCapture.StopReason? = nil) async {
+        guard mediaID == id else { return }
+        if stopped == .userStopped { mediaFailed(id: id); return }
+        guard !captureInvalidated else { return }
+        if let display = captureDisplay {
+            let current = CaptureDisplay.current(display.id)
+            if current != display {
+                await invalidateCapture(id: id, unavailable: current == nil && !sharingApplication)
+                return
+            }
+        }
+        if stopped == .sourceUnavailable { await invalidateCapture(id: id, unavailable: true) }
+        else if stopped != nil { mediaFailed(id: id) }
+    }
+
+    private func invalidateCapture(id: UUID, unavailable: Bool) async {
+        guard mediaID == id, !captureInvalidated, let connection = mediaConnection, let server else { return }
+        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+            stopInactiveSession(id: id)
+            return
+        }
+        captureInvalidated = true
+        mediaGate?.endCapture()
+        resizeNotice?.cancel()
+        dragDispatcher?.close()
+        keyDispatcher?.close()
+        mediaSession?.audioCapture.setEnabled(false)
+        do {
+            if unavailable { try await server.sendCaptureUnavailable(sessionID: connection) }
+            else { try await server.sendCaptureChanged(sessionID: connection) }
+        }
         catch { mediaFailed(id: id) }
     }
 
@@ -721,13 +748,13 @@ final class HostModel: ObservableObject {
             // Macでサイズを変えている間は最後の変更を待ち、映像の再交渉を繰り返さない。
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard mediaID == id else { return }
-            do { try await server.sendWindowResized(sessionID: connection) }
+            do { try await server.sendCaptureChanged(sessionID: connection) }
             catch { mediaFailed(id: id) }
         }
     }
 
     private func updateAudioCapture() {
-        guard audioUpdate == nil, let captured = capture, let session = mediaSession else { return }
+        guard !captureInvalidated, audioUpdate == nil, let captured = capture, let session = mediaSession else { return }
         let id = mediaID
         audioUpdate = Task { [weak self] in
             guard let self else { return }
@@ -736,14 +763,14 @@ final class HostModel: ObservableObject {
                 while !Task.isCancelled && self.mediaID == id {
                     let enabled = self.allowAudioSharing
                     try await captured.setAudioEnabled(enabled)
-                    guard !Task.isCancelled, self.mediaID == id else { return }
+                    guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                     if enabled == self.allowAudioSharing {
                         session.audioCapture.setEnabled(enabled)
                         return
                     }
                 }
             } catch {
-                if !Task.isCancelled { self.mediaFailed(id: id) }
+                if !Task.isCancelled, !self.captureInvalidated { self.mediaFailed(id: id) }
             }
         }
     }
@@ -778,12 +805,13 @@ final class HostModel: ObservableObject {
     }
 
     private func receiveControl(_ input: ControlInput, id: UUID) {
+        guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
-        guard mediaID == id, mediaTarget?.isControl == true,
+        guard mediaTarget?.isControl == true,
               sharingScreen, NSApplication.shared.isProtectedDataAvailable,
               consoleStatus(),
-              let mapping = capture?.frameMapping, let route = mediaGate,
+              let mapping = capture?.frameMapping,
               input.sequence > lastExecutedControlSequence else {
             if mediaID == id, confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
             return
@@ -803,7 +831,7 @@ final class HostModel: ObservableObject {
                                                        automaticAllowed: allowClipboardAutomatic)
                 delivered = mediaSession?.sendClipboardResponse(ClipboardResponse(sequence: request.sequence, result: result)) == true
             }
-            if !delivered { mediaFailed(id: id) }
+            if !delivered, !route.captureEnded { mediaFailed(id: id) }
             return
         }
         if dragDispatcher?.isDragging == true {
@@ -849,12 +877,13 @@ final class HostModel: ObservableObject {
                 return
             }
         } else {
-            guard let displayID = controlDisplayID, CGDisplayIsActive(displayID) != 0,
-                  let bounds = controlBounds, CGDisplayBounds(displayID) == bounds,
-                  let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
-                if confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
+            guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
+                  CGDisplayBounds(display.id) == display.bounds, CGDisplayRotation(display.id) == display.rotation,
+                  let candidate = CaptureGeometry(revision: 1, bounds: display.bounds) else {
+                Task { await screenConfigurationChanged(id: id) }
                 return
             }
+            let bounds = display.bounds
             geometry = candidate
             if let application = controlApplication {
                 guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
@@ -909,6 +938,7 @@ final class HostModel: ObservableObject {
             case .clipboard: break
             }
         }
+        if !executed, route.captureEnded { return }
         if let confirmedText, (!executed || !textPosted || mediaSession?.sendTextPosted(sequence: confirmedText.sequence) != true) {
             mediaFailed(id: id)
             return
@@ -952,8 +982,8 @@ final class HostModel: ObservableObject {
         moveDispatcher = nil
         lastExecutedControlSequence = 0
         clipboardTransfer.reset()
-        controlDisplayID = nil
-        controlBounds = nil
+        captureDisplay = nil
+        captureInvalidated = false
         controlWindow = nil
         resizeNotice?.cancel()
         resizeNotice = nil

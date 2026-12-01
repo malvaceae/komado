@@ -119,7 +119,7 @@ final class FullscreenWindowTests: XCTestCase {
         defer { track.remove(frames) }
         let route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(window: activeWindow, source: source, route: route) {}
+        let capture = try await DisplayCapture.start(window: activeWindow, source: source, route: route) { _ in }
         defer { route.close(); Task { try? await capture.stop() } }
         for _ in 0..<50 {
             try checkUserActivity()
