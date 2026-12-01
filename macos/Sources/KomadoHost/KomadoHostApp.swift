@@ -60,7 +60,7 @@ private struct HostView: View {
             .labelsHidden()
             .frame(maxWidth: 360)
             if let error = model.error {
-                Text(error).foregroundStyle(.red)
+                Text(error.rawValue).foregroundStyle(.red)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {

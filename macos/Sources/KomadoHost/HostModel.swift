@@ -17,6 +17,22 @@ struct PairingEndpoint: Hashable, Identifiable {
     }
 }
 
+enum HostError: String {
+    case screenPermission = "画面収録の許可が必要です。システム設定で許可してから接続し直してください。"
+    case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
+    case identityMissing = "先にこのMacの確認情報を作成してください。"
+    case noAddress = "利用できるネットワークアドレスがありません。"
+    case listener = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
+    case invitation = "ペアリング情報を作成できませんでした。"
+    case deviceRemoval = "端末を削除できませんでした。"
+    case throttled = "接続試行が多いため、一時的に新しい接続を待機しています。"
+    case consoleUnavailable = "このユーザーの画面セッションが使用中でないため、画面転送を開始できません。"
+    case protectedDataUnavailable = "保護データが利用できないため、画面転送を開始できません。"
+    case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
+    case windowUnavailable = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
+    case windowResized = "操作中のウインドウのサイズが変わったため、接続を終了しました。"
+}
+
 @MainActor
 final class HostModel: ObservableObject {
     @Published private(set) var fingerprint: String?
@@ -39,7 +55,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var sharingDisplayName: String?
     @Published private(set) var networkReady = false
     @Published private(set) var invitation: String?
-    @Published private(set) var error: String?
+    @Published private(set) var error: HostError?
     @Published private(set) var screenPermission = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityPermission: Bool
     @Published var allowClipboardSharing = false {
@@ -180,18 +196,20 @@ final class HostModel: ObservableObject {
     func refreshPermissions() {
         screenPermission = CGPreflightScreenCaptureAccess()
         accessibilityPermission = accessibilityStatus()
-        if screenPermission && error == "画面収録が許可されていません。システム設定で許可してください。" { error = nil }
-        if accessibilityPermission && error == "アクセシビリティの許可が必要です。" { error = nil }
+        if screenPermission && error == .screenPermission { error = nil }
+        if accessibilityPermission && error == .accessibilityPermission { error = nil }
     }
 
     func requestAccessibilityPermission() {
         accessibilityPrompt()
-        accessibilityPermission = accessibilityStatus()
+        refreshPermissions()
+        if !accessibilityPermission { error = .accessibilityPermission }
     }
 
     func requestScreenPermission() {
-        screenPermission = CGRequestScreenCaptureAccess()
-        if !screenPermission { error = "画面収録が許可されていません。システム設定で許可してください。" }
+        _ = CGRequestScreenCaptureAccess()
+        refreshPermissions()
+        if !screenPermission { error = .screenPermission }
     }
 
     func createIdentity() {
@@ -211,12 +229,12 @@ final class HostModel: ObservableObject {
         error = nil
         do {
             guard let identity = try identityStore.load() else {
-                error = "先にこのMacの確認情報を作成してください。"
+                error = .identityMissing
                 return
             }
             let selected = try selectBindings()
             guard !selected.isEmpty else {
-                error = "利用できるネットワークアドレスがありません。"
+                error = .noAddress
                 return
             }
             let run = UUID()
@@ -241,7 +259,7 @@ final class HostModel: ObservableObject {
             running = false
             ready = false
             server = nil
-            self.error = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
+            self.error = .listener
         }
     }
 
@@ -311,7 +329,7 @@ final class HostModel: ObservableObject {
                 self.invitationCleanup = Task { try? await self.pairing.cancelInvitation() }
             }
         } catch {
-            self.error = "ペアリング情報を作成できませんでした。"
+            self.error = .invitation
         }
     }
 
@@ -330,7 +348,7 @@ final class HostModel: ObservableObject {
             else { _ = try await authentication.removeDevice(id: device.id) }
             refresh()
         } catch {
-            self.error = "端末を削除できませんでした。"
+            self.error = .deviceRemoval
         }
     }
 
@@ -383,9 +401,8 @@ final class HostModel: ObservableObject {
             pairingEndpoints = endpoints.map { PairingEndpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.port) }
             addresses = pairingEndpoints.map(\.displayName)
             ready = !pairingEndpoints.isEmpty
-            let listenerError = "待ち受けに失敗しました。ネットワークとポートを確認してください。"
-            if failed { error = listenerError }
-            else if ready && error == listenerError { error = nil }
+            if failed { error = .listener }
+            else if ready && error == .listener { error = nil }
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device.name
@@ -413,7 +430,7 @@ final class HostModel: ObservableObject {
                 connectedSession = nil
                 connectedDevice = nil
             }
-        case .throttled: error = "接続試行が多いため、一時的に新しい接続を待機しています。"
+        case .throttled: error = .throttled
         case .stopped:
             running = false
             ready = false
@@ -469,14 +486,14 @@ final class HostModel: ObservableObject {
             return
         }
         if !target.isControl { allowClipboardSharing = false }
-        screenPermission = CGPreflightScreenCaptureAccess()
+        refreshPermissions()
         guard screenPermission else {
-            error = "画面収録の許可が必要です。許可してから接続し直してください。"
+            error = .screenPermission
             Task { await server.disconnect(sessionID: connection) }
             return
         }
-        if target.isControl && !accessibilityStatus() {
-            error = "アクセシビリティの許可が必要です。"
+        if target.isControl && !accessibilityPermission {
+            error = .accessibilityPermission
             Task { await server.disconnect(sessionID: connection) }
             return
         }
@@ -511,13 +528,13 @@ final class HostModel: ObservableObject {
             }
             guard consoleStatus() else {
                 mediaFailed(id: id)
-                error = "このユーザーの画面セッションが使用中でないため、画面転送を開始できません。"
+                error = .consoleUnavailable
                 return
             }
             // The notification only reports transitions; reject an already unavailable state as well.
             guard NSApplication.shared.isProtectedDataAvailable else {
                 mediaFailed(id: id)
-                error = "保護データが利用できないため、画面転送を開始できません。"
+                error = .protectedDataUnavailable
                 return
             }
             mediaTask = Task { [weak self] in
@@ -679,7 +696,7 @@ final class HostModel: ObservableObject {
         guard mediaID == id else { return }
         let connection = mediaConnection
         stopMedia()
-        error = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
+        error = .capture
         let current = server
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
     }
@@ -698,7 +715,7 @@ final class HostModel: ObservableObject {
         guard accessibilityStatus() else {
             accessibilityPermission = false
             mediaFailed(id: id)
-            error = "アクセシビリティの許可が失われたため、接続を終了しました。"
+            error = .accessibilityPermission
             return
         }
         if case let .clipboard(request) = input {
@@ -725,12 +742,12 @@ final class HostModel: ObservableObject {
             guard let current = window.currentTarget(in: windows),
                   let candidate = CaptureGeometry(revision: 1, bounds: current.bounds) else {
                 mediaFailed(id: id)
-                error = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
+                error = .windowUnavailable
                 return
             }
             guard current.bounds.size == window.target.bounds.size else {
                 mediaFailed(id: id)
-                error = "操作中のウインドウのサイズが変わったため、接続を終了しました。"
+                error = .windowResized
                 return
             }
             if case let .drag(drag) = input, let dispatcher = dragDispatcher {

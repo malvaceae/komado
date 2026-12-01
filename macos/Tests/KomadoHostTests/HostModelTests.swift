@@ -28,7 +28,7 @@ final class HostModelTests: XCTestCase {
         settings.set(true, forKey: "restoreListening")
         let restored = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { restored.ready || restored.error != nil }
-        if restored.error == "利用できるネットワークアドレスがありません。" { throw XCTSkip("No active local interface") }
+        if restored.error == .noAddress { throw XCTSkip("No active local interface") }
         XCTAssertNil(restored.error)
         XCTAssertTrue(restored.running)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), deviceID.uuidString)
@@ -80,10 +80,12 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(requests, 0)
         model.requestAccessibilityPermission()
         XCTAssertEqual(requests, 1)
+        XCTAssertEqual(model.error, .accessibilityPermission)
         XCTAssertFalse(model.accessibilityPermission)
         trusted = true
         model.refreshPermissions()
         XCTAssertTrue(model.accessibilityPermission)
+        XCTAssertNil(model.error)
         trusted = false
         model.refreshPermissions()
         XCTAssertFalse(model.accessibilityPermission)
@@ -129,7 +131,7 @@ final class HostModelTests: XCTestCase {
         model.createIdentity()
         XCTAssertNotNil(model.fingerprint)
         await model.start()
-        if model.error == "利用できるネットワークアドレスがありません。" { throw XCTSkip("No active local interface") }
+        if model.error == .noAddress { throw XCTSkip("No active local interface") }
         try await waitFor { model.ready || model.error != nil }
         XCTAssertNil(model.error)
         XCTAssertTrue(model.ready)
