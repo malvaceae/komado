@@ -44,6 +44,10 @@ public struct WindowSize: Equatable, Sendable {
     public init(width: UInt16, height: UInt16) { self.width = width; self.height = height }
 }
 
+public enum HostPermission: String, Error, Sendable {
+    case screenRecording, accessibility
+}
+
 public enum WindowAction: String, Sendable {
     case minimize, restore, close
 }
@@ -84,6 +88,7 @@ public enum SignalMessage: Equatable, Sendable {
     case windowActionResult(UInt32, Bool)
     case stopMedia
     case mediaStopped
+    case permissionRequired(HostPermission)
     case resumeCheck
     case resumeAllowed
     case resumeDenied
@@ -226,6 +231,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "media.stop":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .stopMedia
+        case "permission.required":
+            guard fields.count == 3, let permission = HostPermission(rawValue: fields[2]) else { throw MessageError.invalid }
+            return .permissionRequired(permission)
         case "media.stopped":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .mediaStopped
@@ -317,6 +325,7 @@ public enum SignalMessage: Equatable, Sendable {
         case let .windowActionResult(id, success):
             fields = ["1", "window.action.result", String(id), success ? "1" : "0"]
         case .stopMedia: fields = ["1", "media.stop"]
+        case let .permissionRequired(permission): fields = ["1", "permission.required", permission.rawValue]
         case .mediaStopped: fields = ["1", "media.stopped"]
         case .resumeCheck: fields = ["1", "resume.check"]
         case .resumeAllowed: fields = ["1", "resume.allowed"]

@@ -15,7 +15,7 @@ public enum WindowCatalog {
     enum CatalogError: Error { case unavailable }
 
     static func all() async throws -> [WindowSelection] {
-        guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
+        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let canInspectWindows = AXIsProcessTrusted()
         var applications: [Int32: (selectable: Bool, windows: [(CGRect, String?)]?, accessory: Bool)] = [:]
@@ -56,7 +56,7 @@ public enum WindowCatalog {
     }
 
     static func matches(_ expected: WindowSelection) async throws -> Bool {
-        guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
+        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
     }

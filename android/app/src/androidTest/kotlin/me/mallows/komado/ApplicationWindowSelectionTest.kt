@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
@@ -56,6 +57,7 @@ class ApplicationWindowSelectionTest {
                         sendSignal(socket, SignalMessage.Accepted(deviceId))
                         if (attempt == 0) {
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING))
                         } else {
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))
@@ -80,6 +82,7 @@ class ApplicationWindowSelectionTest {
                 .putExtra(VideoActivity.CONTROL_MODE, true)
             ActivityScenario.launch<VideoActivity>(intent).use {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.retry_application_selection)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(context.getString(R.string.mac_screen_recording_required)).assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
                 assertTrue(watching.await(15, TimeUnit.SECONDS))
                 compose.onNodeWithText("First").assertIsDisplayed()

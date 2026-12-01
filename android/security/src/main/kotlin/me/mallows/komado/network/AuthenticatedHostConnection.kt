@@ -1,5 +1,6 @@
 package me.mallows.komado.network
 
+import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.SignalFrame
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SignalMessageCodec
@@ -23,6 +24,8 @@ import java.util.concurrent.ScheduledFuture
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
+
+class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 
 /** A host-authenticated TLS connection whose device handshake has succeeded. */
 class AuthenticatedHostConnection private constructor(
@@ -217,7 +220,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     /** Watches only while the window chooser is open. Stop before using another signaling operation. */
-    fun watchWindows(onWindows: (List<WindowInfo>) -> Unit, onFailure: () -> Unit): WindowWatch {
+    fun watchWindows(onWindows: (List<WindowInfo>) -> Unit, onFailure: (Exception) -> Unit): WindowWatch {
         val watch = WindowWatch(onWindows, onFailure)
         Thread({ watch.run() }, "komado-window-watch").apply { isDaemon = true; start() }
         return watch
@@ -225,7 +228,7 @@ class AuthenticatedHostConnection private constructor(
 
     inner class WindowWatch internal constructor(
         private val onWindows: (List<WindowInfo>) -> Unit,
-        private val onFailure: () -> Unit,
+        private val onFailure: (Exception) -> Unit,
     ) {
         private val lock = Any()
         private var stopped = false
@@ -303,9 +306,9 @@ class AuthenticatedHostConnection private constructor(
                         if (!socket.isClosed) socket.soTimeout = oldTimeout
                     }
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 runCatching { close() }
-                if (!synchronized(lock) { stopped }) onFailure()
+                if (!synchronized(lock) { stopped }) onFailure(error)
             }
         }
     }
@@ -498,7 +501,9 @@ class AuthenticatedHostConnection private constructor(
             val length = header.fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
             if (length !in 1..SignalFrame.MAXIMUM_PAYLOAD.toLong()) throw IOException("Invalid signaling frame")
             val payload = readExact(socket.inputStream, length.toInt())
-            return SignalMessageCodec.decode(payload)
+            return SignalMessageCodec.decode(payload).also {
+                if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
+            }
         }
 
         private fun readExact(input: InputStream, count: Int): ByteArray {

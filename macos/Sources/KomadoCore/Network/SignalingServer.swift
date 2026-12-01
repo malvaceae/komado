@@ -128,8 +128,10 @@ public actor SignalingServer {
     }
 
     /// Ignore a delayed teardown for a connection that has already ended.
-    public func disconnect(sessionID: UUID) async {
-        if let current = active, current.id == sessionID { await current.session.close() }
+    public func disconnect(sessionID: UUID, missingPermission: HostPermission? = nil) async {
+        guard let current = active, current.id == sessionID else { return }
+        if let missingPermission { await current.session.endForMissingPermission(missingPermission) }
+        else { await current.session.close() }
     }
 
     public func isActive(sessionID: UUID) -> Bool {

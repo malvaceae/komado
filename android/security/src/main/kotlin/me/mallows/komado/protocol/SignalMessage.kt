@@ -17,6 +17,10 @@ data class WindowSize(val width: Int, val height: Int)
 enum class WindowAction { MINIMIZE, RESTORE, CLOSE }
 
 /** Decoding validates message structure, not the sender or session state. */
+enum class HostPermission(val wireName: String) {
+    SCREEN_RECORDING("screenRecording"), ACCESSIBILITY("accessibility")
+}
+
 sealed interface SignalMessage {
     data class Pair(val name: String, val invitation: ByteArray, val publicKeyDER: ByteArray) : SignalMessage
     data class Authenticate(val deviceID: UUID) : SignalMessage
@@ -54,6 +58,7 @@ sealed interface SignalMessage {
     data class WindowActionRequest(val id: Long, val action: WindowAction) : SignalMessage
     data class WindowActionResult(val id: Long, val success: Boolean) : SignalMessage
     data object StopMedia : SignalMessage
+    data class PermissionRequired(val permission: HostPermission) : SignalMessage
     data object MediaStopped : SignalMessage
     data object ResumeCheck : SignalMessage
     data object ResumeAllowed : SignalMessage
@@ -224,6 +229,11 @@ object SignalMessageCodec {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.StopMedia
                 }
+                "permission.required" -> {
+                    if (fields.size != 3) throw MessageException()
+                    val permission = HostPermission.entries.firstOrNull { it.wireName == fields[2] } ?: throw MessageException()
+                    SignalMessage.PermissionRequired(permission)
+                }
                 "media.stopped" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.MediaStopped
@@ -316,6 +326,7 @@ object SignalMessageCodec {
             is SignalMessage.WindowActionRequest -> listOf("1", "window.action", message.id.toString(), message.action.name.lowercase())
             is SignalMessage.WindowActionResult -> listOf("1", "window.action.result", message.id.toString(), if (message.success) "1" else "0")
             SignalMessage.StopMedia -> listOf("1", "media.stop")
+            is SignalMessage.PermissionRequired -> listOf("1", "permission.required", message.permission.wireName)
             SignalMessage.MediaStopped -> listOf("1", "media.stopped")
             SignalMessage.ResumeCheck -> listOf("1", "resume.check")
             SignalMessage.ResumeAllowed -> listOf("1", "resume.allowed")

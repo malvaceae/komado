@@ -14,7 +14,7 @@ enum ApplicationCatalog {
     enum CatalogError: Error { case unavailable }
 
     static func all() async throws -> [ApplicationSelection] {
-        guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
+        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let canInspectWindows = AXIsProcessTrusted()
         var ids = Set<UInt32>()
@@ -33,7 +33,7 @@ enum ApplicationCatalog {
     }
 
     static func matches(_ expected: ApplicationSelection) async throws -> Bool {
-        guard CGPreflightScreenCaptureAccess() else { throw CatalogError.unavailable }
+        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         return content.applications.contains { matches(application: $0, id: expected.info.id, bundleIdentifier: expected.bundleIdentifier) }
     }

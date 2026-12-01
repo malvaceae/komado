@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import me.mallows.komado.network.HostPermissionException
+import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
@@ -262,20 +264,20 @@ class VideoActivity : ComponentActivity() {
             }
             Target.DISPLAY -> {
                 showProgress(R.string.screen_list_waiting)
-                val displays = try { established.listDisplays() } catch (_: Exception) {
-                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = R.string.screen_selection_failed } }
+                val displays = try { established.listDisplays() } catch (error: Exception) {
+                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.screen_selection_failed) } }
                     return
                 }
                 runOnUiThread { if (active) { remote.status = R.string.screen_choosing; chooseDisplay(established, displays) } }
             }
             Target.APPLICATION -> {
                 showProgress(R.string.application_list_waiting)
-                val applications = try { established.listApplications() } catch (_: Exception) {
-                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = R.string.application_selection_failed } }
+                val applications = try { established.listApplications() } catch (error: Exception) {
+                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.application_selection_failed) } }
                     return
                 }
-                val windows = if (!wholeApplication) try { established.listWindows() } catch (_: Exception) {
-                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = R.string.window_selection_failed } }
+                val windows = if (!wholeApplication) try { established.listWindows() } catch (error: Exception) {
+                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.window_selection_failed) } }
                     return
                 } else emptyList()
                 runOnUiThread {
@@ -292,8 +294,8 @@ class VideoActivity : ComponentActivity() {
             }
             Target.WINDOW -> {
                 showProgress(R.string.window_list_waiting)
-                val windows = try { established.listWindows() } catch (_: Exception) {
-                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = R.string.window_selection_failed } }
+                val windows = try { established.listWindows() } catch (error: Exception) {
+                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.window_selection_failed) } }
                     return
                 }
                 val window = windows.firstOrNull {
@@ -400,8 +402,8 @@ class VideoActivity : ComponentActivity() {
 
     private fun prepareLaunchableApplications(established: AuthenticatedHostConnection, wholeApplication: Boolean = false) {
         showProgress(R.string.launch_list_waiting)
-        val applications = try { established.listLaunchableApplications() } catch (_: Exception) {
-            runOnUiThread { if (active) { stopSession(failed = true); remote.status = R.string.application_selection_failed } }
+        val applications = try { established.listLaunchableApplications() } catch (error: Exception) {
+            runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.application_selection_failed) } }
             return
         }
         runOnUiThread { if (active) chooseApplication(established, applications, launchable = true, wholeApplication = wholeApplication) }
@@ -448,7 +450,7 @@ class VideoActivity : ComponentActivity() {
                                         picker.windows = updated
                                         Toast.makeText(this, if (success) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
                                         refreshWindowIcons(established, picker)
-                                    }.onFailure { stopSession(failed = true); remote.status = R.string.window_selection_failed }
+                                    }.onFailure { stopSession(failed = true); remote.status = failureStatus(it, R.string.window_selection_failed) }
                                 }
                             }
                         }
@@ -495,7 +497,7 @@ class VideoActivity : ComponentActivity() {
                         picker.icons.putAll(icons)
                         picker.windows = updated
                         refreshWindowIcons(established, picker)
-                    }.onFailure { stopSession(failed = true); remote.status = R.string.window_selection_failed }
+                    }.onFailure { stopSession(failed = true); remote.status = failureStatus(it, R.string.window_selection_failed) }
                 }
             }
         }
@@ -510,11 +512,11 @@ class VideoActivity : ComponentActivity() {
                     refreshWindowIcons(established, picker)
                 }
             }
-        }, onFailure = {
+        }, onFailure = { error ->
             runOnUiThread {
                 if (active && windowPicker === picker && windowWatch === watch) {
                     stopSession(failed = true)
-                    remote.status = R.string.window_selection_failed
+                    remote.status = failureStatus(error, R.string.window_selection_failed)
                 }
             }
         })
@@ -747,10 +749,21 @@ class VideoActivity : ComponentActivity() {
     private fun isCurrent(established: AuthenticatedHostConnection): Boolean =
         synchronized(lock) { active && connection === established }
 
+    private fun failureStatus(error: Throwable, fallback: Int): Int = when ((error as? HostPermissionException)?.permission) {
+        HostPermission.SCREEN_RECORDING -> R.string.mac_screen_recording_required
+        HostPermission.ACCESSIBILITY -> R.string.mac_accessibility_required
+        null -> fallback
+    }
+
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Exception) {
         if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
-        else runOnUiThread { if (isCurrent(established)) stopSession(failed = true) }
+        else runOnUiThread {
+            if (isCurrent(established)) {
+                stopSession(failed = true)
+                remote.status = failureStatus(error, remote.status)
+            }
+        }
     }
 
     private fun firstFrameTimedOut() {

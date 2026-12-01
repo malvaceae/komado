@@ -179,6 +179,11 @@
     },
     {
       "type": "array",
+      "prefixItems": [{ "const": "1" }, { "const": "permission.required" }, { "enum": ["screenRecording", "accessibility"] }],
+      "minItems": 3, "maxItems": 3, "items": false
+    },
+    {
+      "type": "array",
       "prefixItems": [{ "const": "1" }, { "const": "media.stopped" }],
       "minItems": 2, "maxItems": 2, "items": false
     },

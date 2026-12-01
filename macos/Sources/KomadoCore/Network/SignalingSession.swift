@@ -97,6 +97,17 @@ actor SignalingSession {
         await onClosed()
     }
 
+    func endForMissingPermission(_ permission: HostPermission) async {
+        guard !closed, device != nil,
+              let data = try? SignalFrame.encode(SignalMessage.permissionRequired(permission).encode()) else {
+            await close()
+            return
+        }
+        connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+            Task { await self?.close() }
+        })
+    }
+
     func sendOffer(_ sdp: String) throws {
         guard !closed, device != nil else { throw SessionError.notAuthenticated }
         guard mediaState == .preparingOffer else { throw SessionError.unexpectedState }
@@ -486,7 +497,8 @@ actor SignalingSession {
                 connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
                     Task { await self?.sent(response: response, error: error) }
                 })
-            } catch { await close() }
+            } catch let permission as HostPermission { await endForMissingPermission(permission) }
+            catch { await close() }
         } else if complete {
             _ = try? decoder.finish()
             await close()
@@ -534,7 +546,8 @@ actor SignalingSession {
             let current = try await WindowCatalog.all()
             guard !closed, watchingWindows, windowWatchID == watchID else { return }
             if current != snapshot { await windowDidChange() }
-        } catch { await close() }
+        } catch let permission as HostPermission { await endForMissingPermission(permission) }
+        catch { await close() }
     }
 
     private func sent(response: SignalMessage, error: NWError?) async {

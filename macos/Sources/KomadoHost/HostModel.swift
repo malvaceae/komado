@@ -489,12 +489,12 @@ final class HostModel: ObservableObject {
         refreshPermissions()
         guard screenPermission else {
             error = .screenPermission
-            Task { await server.disconnect(sessionID: connection) }
+            await server.disconnect(sessionID: connection, missingPermission: .screenRecording)
             return
         }
         if target.isControl && !accessibilityPermission {
             error = .accessibilityPermission
-            Task { await server.disconnect(sessionID: connection) }
+            await server.disconnect(sessionID: connection, missingPermission: .accessibility)
             return
         }
         resumeDeviceID = device.id
