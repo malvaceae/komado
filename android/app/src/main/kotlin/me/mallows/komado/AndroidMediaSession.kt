@@ -66,6 +66,7 @@ internal class AndroidMediaSession(
     private var remoteAudio: AudioTrack? = null
     private var trackShown = false
     private var captureRevision: Long? = null
+    private var captureEnded = false
     private var lastSentSequence = 0L
     private var channel: DataChannel? = null
     private val timeout = Runnable { fail() }
@@ -220,8 +221,27 @@ internal class AndroidMediaSession(
         return pendingText.isNotEmpty()
     }
 
+    fun endCapture(): Boolean {
+        checkMainThread()
+        captureEnded = true
+        pendingMove = null
+        val textUnconfirmed = pendingText.isNotEmpty()
+        clearPendingText()
+        return textUnconfirmed
+    }
+
+    private fun clearPendingText() {
+        handler.removeCallbacks(textTimeout)
+        pendingText.clear()
+        pendingTextBytes = 0
+        textBatchPosted = false
+        textBatchRejected = false
+    }
+
     private fun receiveTextResult(data: ByteArray): Boolean {
         val result = try { KeyboardTextResultCodec.decode(data) } catch (_: KeyboardTextResultCodec.MessageException) { return false }
+        // 映像の終了通知より遅れて、同じ共有の文字入力結果が届くことがある。
+        if (captureEnded) return true
         if (pendingText.peekFirst()?.sequence != result.sequence) { fail(); return true }
         val pending = pendingText.removeFirst()
         pendingTextBytes -= pending.bytes
@@ -304,7 +324,8 @@ internal class AndroidMediaSession(
     }
 
     private fun inputChannel(sequence: Long, revision: Long): DataChannel? {
-        if (state != State.ANSWER_READY || captureRevision != revision || sequence <= lastSentSequence || !connected) return null
+        if (state != State.ANSWER_READY || captureEnded || captureRevision != revision ||
+            sequence <= lastSentSequence || !connected) return null
         return channel?.takeIf { it.state() == DataChannel.State.OPEN }
     }
 
@@ -336,11 +357,9 @@ internal class AndroidMediaSession(
         state = State.CLOSED
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(clipboardTimeout)
-        handler.removeCallbacks(textTimeout)
         pendingMove = null
         pendingClipboard = null
-        pendingText.clear()
-        pendingTextBytes = 0
+        clearPendingText()
         try {
             if (trackShown) listener.onVideo(null)
         } finally {

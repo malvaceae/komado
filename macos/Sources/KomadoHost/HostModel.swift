@@ -752,6 +752,12 @@ final class HostModel: ObservableObject {
                 stopInactiveSession(id: id)
                 return
             }
+            // ウインドウを閉じたときに収録の失敗として通知されることがある。
+            if let window = controlWindow, let windows = ControlWindowSnapshot.onScreen(),
+               window.currentTarget(in: windows) == nil {
+                await invalidateCapture(id: id, unavailable: true)
+                return
+            }
             error = .capture
             await disconnectDevice()
             return

@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.content.Intent
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -22,6 +23,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.DisplayInfo
+import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.KeyboardTextResult
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
@@ -30,6 +34,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.webrtc.DataChannel
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -351,6 +357,86 @@ class TargetSelectionTest {
 
     @Test fun changedDisplayRestartsWithNewCoordinatesOnSameConnection() = recoverFromDisplayChange(removed = false)
     @Test fun removedDisplayAllowsAnotherSelectionOnSameConnection() = recoverFromDisplayChange(removed = true)
+
+    @Test fun closedWindowWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val original = WindowInfo(7, 320, 240, app.name, "Original document", true, app.id)
+        val replacement = original.copy(id = 8, title = "Replacement document")
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        fun sendWindow(window: WindowInfo) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        }
+                        fun open(window: WindowInfo) {
+                            sendWindow(window)
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                            sendWindow(window)
+                            assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        }
+                        open(original)
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals("元の入力", text.text)
+                            sendSignal(socket, SignalMessage.TargetUnavailable)
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            val late = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        open(replacement)
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals("新しい入力", text.text)
+                            val result = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    fun type(window: WindowInfo, text: String) {
+                        val title = hasText(window.title)
+                        compose.waitUntil(20_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(title).performClick()
+                        waitForControls()
+                        val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                        compose.onNode(keyboard).performClick()
+                        compose.waitUntil(5_000) {
+                            var focused = false
+                            scenario.onActivity { focused = it.window.decorView.findFocus() is RemoteKeyboardView }
+                            focused
+                        }
+                        scenario.onActivity { activity ->
+                            val view = activity.window.decorView.findFocus() as RemoteKeyboardView
+                            assertTrue(requireNotNull(view.onCreateInputConnection(EditorInfo())).commitText(text, 1))
+                        }
+                    }
+                    type(original, "元の入力")
+                    type(replacement, "新しい入力")
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     private fun recoverFromDisplayChange(removed: Boolean) {
         val device = UUID.randomUUID()

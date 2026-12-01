@@ -694,7 +694,13 @@ class VideoActivity : ComponentActivity() {
                                             if (isCurrent(established) && media === owner && !switching) {
                                                 remote.choosingTarget = false
                                                 remote.displayPicker = null
-                                                Toast.makeText(this@VideoActivity, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
+                                                // 消えた対象にドラッグ終了を送らず、手元の操作だけ取り消す。
+                                                captureRevision = null
+                                                val textUnconfirmed = owner?.endCapture() == true
+                                                val message = if (textUnconfirmed) R.string.target_unavailable_text_unconfirmed
+                                                    else R.string.target_unavailable
+                                                Toast.makeText(this@VideoActivity, message,
+                                                    if (textUnconfirmed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
                                                 requestCaptureRefresh(Picker.WINDOWS)
                                             }
                                         }
