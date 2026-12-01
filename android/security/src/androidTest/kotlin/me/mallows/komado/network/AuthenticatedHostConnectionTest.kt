@@ -17,11 +17,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyFactory
@@ -301,8 +304,20 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
-    @Test fun pairAndReconnectOverTls() {
-        withServer { server, fingerprint ->
+    @Test fun pairAndReconnectOverTls() = verifyPairAndReconnect(InetAddress.getByName("127.0.0.1"))
+
+    @Test fun pairAndReconnectOverLinkLocalIpv6() {
+        val address = NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet6Address>()
+            .firstOrNull { it.isLinkLocalAddress && it.scopeId != 0 }
+        assumeNotNull(address)
+        verifyPairAndReconnect(requireNotNull(address))
+    }
+
+    private fun verifyPairAndReconnect(address: InetAddress) {
+        val host = requireNotNull(address.hostAddress).substringBefore('%')
+        withServer(address) { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
             val id = UUID.randomUUID()
             val token = ByteArray(32) { it.toByte() }
@@ -361,7 +376,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                val paired = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
+                val paired = AuthenticatedHostConnection.pair(host, server.localPort, fingerprint,
                     "Android test", token, key)
                 assertEquals(id, paired.deviceID)
                 assertThrows(IOException::class.java) { paired.sendAnswer("v=0\r\ns=answer\r\n") }
@@ -389,7 +404,7 @@ class AuthenticatedHostConnectionTest {
                 paired.sendAnswer("v=0\r\ns=second answer\r\n")
                 assertFalse(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }) { error("Unexpected display list") })
                 paired.close()
-                val reconnected = AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, id, key)
+                val reconnected = AuthenticatedHostConnection.reconnect(host, server.localPort, fingerprint, id, key)
                 assertEquals(id, reconnected.deviceID)
                 assertTrue(reconnected.canResume())
                 assertThrows(IOException::class.java) { reconnected.canResume() }
@@ -636,7 +651,8 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
-    private fun withServer(action: (SSLServerSocket, ByteArray) -> Unit) {
+    private fun withServer(address: InetAddress = InetAddress.getByName("127.0.0.1"),
+                           action: (SSLServerSocket, ByteArray) -> Unit) {
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
         generator.initialize(KeyGenParameterSpec.Builder(serverAlias, KeyProperties.PURPOSE_SIGN)
             .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
@@ -654,7 +670,7 @@ class AuthenticatedHostConnectionTest {
             override fun getPrivateKey(alias: String?) = if (alias == serverAlias) privateKey else null
         }
         val context = SSLContext.getInstance("TLS").apply { init(arrayOf<KeyManager>(manager), null, null) }
-        val server = context.serverSocketFactory.createServerSocket(0, 2, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+        val server = context.serverSocketFactory.createServerSocket(0, 2, address) as SSLServerSocket
         server.soTimeout = 10_000
         try { action(server, MessageDigest.getInstance("SHA-256").digest(cert.encoded)) }
         finally { server.close() }

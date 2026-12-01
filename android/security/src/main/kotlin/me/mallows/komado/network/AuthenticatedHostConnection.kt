@@ -15,7 +15,9 @@ import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.net.Inet6Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -469,17 +471,18 @@ class AuthenticatedHostConnection private constructor(
                 acceptedID
             }
 
-        private inline fun connect(host: String, port: Int, fingerprint: ByteArray,
-                                   createSocket: () -> Socket = { Socket() },
-                                   handshake: (SSLSocket) -> UUID): AuthenticatedHostConnection {
+        private fun connect(host: String, port: Int, fingerprint: ByteArray,
+                            createSocket: () -> Socket = { Socket() },
+                            handshake: (SSLSocket) -> UUID): AuthenticatedHostConnection {
             require(host.isNotBlank() && host.length <= 253 && host.none { it.isWhitespace() || it.isISOControl() })
             require(port in 1..65535)
             val trust = HostCertificateTrustManager(fingerprint)
             val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), null) }
-            val transport = createSocket()
-            val timeout = timeouts.schedule({ runCatching { transport.close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANDSHAKE_TIMEOUT_SECONDS)
+            val transport = connectTransport(InetSocketAddress(host, port), createSocket)
+            val delay = (deadline - System.nanoTime()).coerceAtLeast(0)
+            val timeout = timeouts.schedule({ runCatching { transport.close() } }, delay, TimeUnit.NANOSECONDS)
             try {
-                transport.connect(InetSocketAddress(host, port), TIMEOUT_MILLIS)
                 transport.soTimeout = TIMEOUT_MILLIS
                 val socket = context.socketFactory.createSocket(transport, host, port, true) as SSLSocket
                 try {
@@ -501,6 +504,38 @@ class AuthenticatedHostConnection private constructor(
                 throw error
             } finally {
                 timeout.cancel(false)
+            }
+        }
+
+        private fun connectTransport(target: InetSocketAddress, createSocket: () -> Socket): Socket {
+            val addresses = scopedAddresses(target).ifEmpty { listOf(target) }
+            val timeout = (TIMEOUT_MILLIS / addresses.size).coerceAtLeast(1)
+            var failure: IOException? = null
+            for (address in addresses) {
+                val socket = createSocket()
+                try {
+                    socket.connect(address, timeout)
+                    return socket
+                } catch (error: Exception) {
+                    runCatching { socket.close() }
+                    if (error !is IOException) throw error
+                    failure = error
+                }
+            }
+            throw checkNotNull(failure)
+        }
+
+        private fun scopedAddresses(target: InetSocketAddress): List<InetSocketAddress> {
+            val address = target.address as? Inet6Address ?: return emptyList()
+            if (!address.isLinkLocalAddress || address.scopeId != 0) return emptyList()
+            // リンクローカルアドレスのスコープは接続する端末のインターフェースで決まる。
+            return NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().mapNotNull { network ->
+                try {
+                    if (!network.isUp) return@mapNotNull null
+                    InetSocketAddress(Inet6Address.getByAddress(null, address.address, network), target.port)
+                } catch (_: IOException) {
+                    null
+                }
             }
         }
 
