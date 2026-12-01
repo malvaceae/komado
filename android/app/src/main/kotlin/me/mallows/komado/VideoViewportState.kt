@@ -21,8 +21,6 @@ import me.mallows.komado.input.VideoZoom
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerDrag
 import kotlin.math.abs
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** State and input for the remotely controlled video, in viewport coordinates. */
 internal class VideoViewportState(context: Context) {
@@ -87,11 +85,8 @@ internal class VideoViewportState(context: Context) {
         val ready = zoom.layout(width, height, frameWidth, frameHeight, frameRotation)
         if (ready) {
             val rotated = frameRotation == 90 || frameRotation == 270
-            val sourceWidth = if (rotated) frameHeight else frameWidth
-            val sourceHeight = if (rotated) frameWidth else frameHeight
-            val fit = min(width.toDouble() / sourceWidth, height.toDouble() / sourceHeight)
-            videoWidth = (sourceWidth * fit).roundToInt().coerceAtLeast(1)
-            videoHeight = (sourceHeight * fit).roundToInt().coerceAtLeast(1)
+            videoWidth = if (rotated) frameHeight else frameWidth
+            videoHeight = if (rotated) frameWidth else frameHeight
         } else {
             videoWidth = 0
             videoHeight = 0

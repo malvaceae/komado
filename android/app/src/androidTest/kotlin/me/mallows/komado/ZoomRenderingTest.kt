@@ -127,7 +127,7 @@ class ZoomRenderingTest {
                     })
                     viewport = VideoViewportState(activity)
                     val metrics = activity.resources.displayMetrics
-                    side = minOf(600, metrics.widthPixels - 80, metrics.heightPixels - 80)
+                    side = minOf(320, metrics.widthPixels - 80, metrics.heightPixels - 80)
                     assertTrue("Screen too small for rendering test", side >= 80)
                     activity.setContent {
                         val density = LocalDensity.current
@@ -142,23 +142,30 @@ class ZoomRenderingTest {
                 compose.waitUntil(10_000) { (viewport?.width ?: 0) > 0 && (viewport?.height ?: 0) > 0 }
                 scenario.onActivity {
                     val view = requireNotNull(viewport)
-                    assertTrue(view.setFrameSize(320, 320, 0))
+                    assertTrue(view.setFrameSize(side * 2, side * 2, 0))
                     it.findViewById<android.view.View>(android.R.id.content).getLocationOnScreen(origin)
                     origin[0] += 40; origin[1] += 40
                 }
                 compose.waitForIdle()
                 source.capturerObserver.onCapturerStarted(true)
                 capturerStarted = true
+                val width = side * 2
+                val lumaRow = ByteArray(width) { x ->
+                    val bright = x in width * 5 / 16..width * 9 / 20 || (x >= width / 2 && x % 2 == 0)
+                    if (bright) 220.toByte() else 32.toByte()
+                }
+                val neutral = ByteArray(side) { 128.toByte() }
                 for (i in 0 until 30) {
-                    val buffer = JavaI420Buffer.allocate(320, 320)
-                    for (y in 0 until 320) for (x in 0 until 320) buffer.dataY.put(y * buffer.strideY + x, if (x in 100..144) 220.toByte() else 32.toByte())
-                    for (y in 0 until 160) for (x in 0 until 160) {
-                        buffer.dataU.put(y * buffer.strideU + x, 128.toByte())
-                        buffer.dataV.put(y * buffer.strideV + x, 128.toByte())
+                    val buffer = JavaI420Buffer.allocate(width, width)
+                    for (y in 0 until width) buffer.dataY.apply { position(y * buffer.strideY); put(lumaRow) }
+                    for (y in 0 until side) {
+                        buffer.dataU.apply { position(y * buffer.strideU); put(neutral) }
+                        buffer.dataV.apply { position(y * buffer.strideV); put(neutral) }
                     }
                     val frame = VideoFrame(buffer, 0, System.nanoTime())
                     try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
-                    if (firstFrame.await(100, TimeUnit.MILLISECONDS)) break
+                    if (firstFrame.await(100, TimeUnit.MILLISECONDS) && i >= 5) break
+                    Thread.sleep(60)
                 }
                 assertTrue("No synthetic frame rendered", firstFrame.await(5, TimeUnit.SECONDS))
                 // Inspect only the generated test view; never save the screenshot.
@@ -185,6 +192,16 @@ class ZoomRenderingTest {
                 assertTrue("Synthetic dark stripe was not rendered (red=${Color.red(before)})", Color.red(before) < 80)
                 assertTrue("Zoom did not expose the bright stripe", Color.red(after) > 180)
                 assertTrue("Video escaped the viewport", Color.red(outside) > 180 && Color.green(outside) < 50)
+                val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                val contrast = try {
+                    // At 2× each source pixel covers one screen pixel. A half-size intermediate texture erases these lines.
+                    val start = origin[0] + side / 2 + 4
+                    (start until start + 32).map { x ->
+                        val y = origin[1] + side / 2
+                        kotlin.math.abs(Color.red(screenshot.getPixel(x, y)) - Color.red(screenshot.getPixel(x + 1, y)))
+                    }.average()
+                } finally { screenshot.recycle() }
+                assertTrue("Zoom lost single-pixel detail (average contrast $contrast)", contrast > 100)
                 scenario.onActivity { renderer!!.close(); renderer = null }
             }
         } finally {

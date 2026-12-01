@@ -6,7 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -57,16 +57,20 @@ internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewpor
             val generation = renderer.generation
             val callbacks = remember(renderer, generation) { renderer.eventsFor(generation) }
             val density = LocalDensity.current
-            val size = if (viewport.videoWidth > 0 && viewport.videoHeight > 0) {
-                with(density) { Modifier.size(viewport.videoWidth.toDp(), viewport.videoHeight.toDp()) }
+            // Keep the decoded pixels in the texture so zoom can reveal details smaller than the fitted view.
+            val width = viewport.videoWidth
+            val height = viewport.videoHeight
+            val size = if (width > 0 && height > 0) {
+                with(density) { Modifier.requiredSize(width.toDp(), height.toDp()) }
             } else Modifier.fillMaxSize()
+            val fit = if (width > 0 && height > 0) minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height) else 1f
             key(generation) {
                 VideoRenderer(videoTrack = video, eglBaseContext = renderer.eglContext,
                     videoScalingType = VideoScalingType.SCALE_ASPECT_FIT, rendererEvents = callbacks,
                     onTextureViewCreated = { renderer.onViewCreated(it, video, generation) },
                     modifier = size.align(Alignment.Center).graphicsLayer {
-                        scaleX = viewport.videoScale
-                        scaleY = viewport.videoScale
+                        scaleX = fit * viewport.videoScale
+                        scaleY = fit * viewport.videoScale
                         translationX = viewport.videoPanX
                         translationY = viewport.videoPanY
                     })
