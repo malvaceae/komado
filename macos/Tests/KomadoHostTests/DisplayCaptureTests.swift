@@ -17,7 +17,7 @@ final class DisplayCaptureTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.title = "komado capture test"
         window.contentView = NSTextField(labelWithString: "komado")
-        window.orderFrontRegardless()
+        window.orderBack(nil)
         defer { window.orderOut(nil); window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
@@ -126,6 +126,14 @@ final class DisplayCaptureTests: XCTestCase {
         let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { stopped.fulfill() }
         try await Task.sleep(for: .seconds(2))
         XCTAssertGreaterThan(counter.value, 0)
+        let lateViewer = FrameCounter()
+        track.add(lateViewer)
+        defer { track.remove(lateViewer) }
+        for _ in 0..<30 {
+            if lateViewer.value > 0 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThan(lateViewer.value, 0, "A viewer attaching to an unchanged window must still receive a frame")
         window.close()
         await fulfillment(of: [stopped], timeout: 10)
         try await capture.stop()

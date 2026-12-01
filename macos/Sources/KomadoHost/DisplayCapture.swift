@@ -159,6 +159,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     private let lock = NSLock()
     private var active = true
     private var mapping: CaptureFrameMapping?
+    private var lastFrame: (buffer: LKRTCCVPixelBuffer, time: CMTime)?
     private let source: LKRTCVideoSource
     private let audio: AudioCapture?
     private let capturer: LKRTCVideoCapturer
@@ -173,16 +174,16 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         self.onStopped = onStopped
     }
 
-    func deactivate() { lock.withLock { active = false } }
+    func deactivate() {
+        lock.withLock {
+            active = false
+            lastFrame = nil
+        }
+    }
     var frameMapping: CaptureFrameMapping? { lock.withLock { active ? mapping : nil } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let notify = lock.withLock {
-            let wasActive = active
-            active = false
-            return wasActive
-        }
-        if notify { onStopped() }
+        captureFailed()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -195,32 +196,48 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
               let statusValue = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: statusValue) else {
-            stopForUnusableFrame()
+            captureFailed()
             return
         }
+        let timestamp = CMTimeConvertScale(sampleBuffer.presentationTimeStamp, timescale: 1_000_000_000, method: .default)
         switch CaptureFrameStatusPolicy.action(for: status) {
         case .ignore: return
+        case .repeatIfIdle:
+            // A static window still needs a frame to answer the peer's keyframe requests.
+            lock.withLock {
+                guard active, timestamp.isNumeric, let lastFrame,
+                      timestamp - lastFrame.time >= CMTime(value: 1, timescale: 1) else { return }
+                deliver(lastFrame.buffer, at: timestamp)
+            }
+            return
         case .stop:
-            stopForUnusableFrame()
+            captureFailed()
             return
         case .deliver: break
         }
-        guard let image = sampleBuffer.imageBuffer else { stopForUnusableFrame(); return }
-        let timestamp = CMTimeConvertScale(sampleBuffer.presentationTimeStamp, timescale: 1_000_000_000, method: .default)
-        guard timestamp.isNumeric else { stopForUnusableFrame(); return }
-        let frame = LKRTCVideoFrame(buffer: LKRTCCVPixelBuffer(pixelBuffer: image), rotation: ._0, timeStampNs: timestamp.value)
+        guard let image = sampleBuffer.imageBuffer, timestamp.isNumeric else { captureFailed(); return }
         let newMapping = Self.frameMapping(attachments: attachments.first!, image: image)
         lock.withLock {
             guard active else { return }
             mapping = newMapping
-            route.whileConnected { source.capturer(capturer, didCapture: frame) }
+            deliver(LKRTCCVPixelBuffer(pixelBuffer: image), at: timestamp)
         }
     }
 
-    private func stopForUnusableFrame() {
+    /// Called under the bridge lock for both fresh and unchanged frames.
+    private func deliver(_ buffer: LKRTCCVPixelBuffer, at time: CMTime) {
+        route.whileConnected {
+            lastFrame = (buffer, time)
+            let frame = LKRTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: time.value)
+            source.capturer(capturer, didCapture: frame)
+        }
+    }
+
+    private func captureFailed() {
         let notify = lock.withLock {
             guard active else { return false }
             active = false
+            lastFrame = nil
             route.close()
             return true
         }
@@ -241,11 +258,12 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
 }
 
 enum CaptureFrameStatusPolicy {
-    enum Action { case deliver, ignore, stop }
+    enum Action { case deliver, repeatIfIdle, ignore, stop }
     static func action(for status: SCFrameStatus) -> Action {
         switch status {
         case .complete: return .deliver
-        case .idle, .started: return .ignore
+        case .idle: return .repeatIfIdle
+        case .started: return .ignore
         case .blank, .suspended, .stopped: return .stop
         @unknown default: return .stop
         }

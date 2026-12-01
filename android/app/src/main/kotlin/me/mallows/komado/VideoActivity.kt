@@ -776,7 +776,10 @@ class VideoActivity : ComponentActivity() {
     private fun firstFrameTimedOut() {
         val current = synchronized(lock) { connection }
         if (reconnecting && current != null) connectionLost(current)
-        else if (active) stopSession(failed = true)
+        else if (active) {
+            stopSession(failed = true)
+            remote.status = R.string.first_frame_unavailable
+        }
     }
 
     private fun connectionLost(established: AuthenticatedHostConnection) {
