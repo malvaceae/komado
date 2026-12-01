@@ -63,12 +63,14 @@ internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewpor
             val size = if (width > 0 && height > 0) {
                 with(density) { Modifier.requiredSize(width.toDp(), height.toDp()) }
             } else Modifier.fillMaxSize()
-            val fit = if (width > 0 && height > 0) minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height) else 1f
             key(generation) {
                 VideoRenderer(videoTrack = video, eglBaseContext = renderer.eglContext,
                     videoScalingType = VideoScalingType.SCALE_ASPECT_FIT, rendererEvents = callbacks,
                     onTextureViewCreated = { renderer.onViewCreated(it, video, generation) },
                     modifier = size.align(Alignment.Center).graphicsLayer {
+                        val fit = if (width > 0 && height > 0) {
+                            minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height)
+                        } else 1f
                         scaleX = fit * viewport.videoScale
                         scaleY = fit * viewport.videoScale
                         translationX = viewport.videoPanX

@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.MouseButton
@@ -117,6 +118,48 @@ class VideoSurfaceInputTest {
         compose.runOnIdle { assertTrue("Cancelled touches must not produce clicks", calls.isEmpty()) }
         compose.onNodeWithContentDescription(label).performTouchInput { down(center); up() }
         compose.runOnIdle { assertEquals(listOf("single"), calls) }
+    }
+
+    @Test fun resizingTheViewportCancelsInputStartedInItsPreviousSize() {
+        val height = mutableStateOf(300.dp)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var viewport: VideoViewportState
+            val clicks = mutableListOf<Offset>()
+            val drag = mutableListOf<Pair<PointerDrag.Phase, Int>>()
+            scenario.onActivity { activity ->
+                viewport = VideoViewportState(activity).apply {
+                    contentDescription = label
+                    onVideoTap = { x, y -> clicks.add(Offset(x, y)) }
+                    onVideoDrag = { phase, _, _ -> drag.add(phase to this.height); true }
+                }
+                activity.setContent { VideoSurface(null, viewport, Modifier.size(300.dp, height.value)) }
+            }
+            compose.waitUntil(10_000) { viewport.height > 0 }
+            compose.runOnIdle { assertTrue(viewport.setFrameSize(800, 400, 0)) }
+            val video = compose.onNodeWithContentDescription(label)
+            video.performTouchInput { down(center) }
+            val originalHeight = viewport.height
+            compose.runOnIdle { height.value = 220.dp }
+            compose.waitUntil(5_000) { viewport.height < originalHeight }
+            video.performTouchInput { up() }
+            compose.runOnIdle { assertTrue(clicks.isEmpty()) }
+
+            val dragHeight = viewport.height
+            video.performTouchInput {
+                down(center)
+                advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+                moveTo(center + Offset(80f, 0f))
+            }
+            compose.runOnIdle { height.value = 260.dp }
+            compose.waitUntil(5_000) { viewport.height > dragHeight }
+            video.performTouchInput { up() }
+            compose.runOnIdle {
+                assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), drag.map { it.first })
+                assertEquals(dragHeight, drag.last().second)
+            }
+            video.performTouchInput { down(center); up() }
+            compose.runOnIdle { assertEquals(1, clicks.size) }
+        }
     }
 
     @Test @SdkSuppress(minSdkVersion = 33) fun cancelledPointerDoesNotContinuePanning() {

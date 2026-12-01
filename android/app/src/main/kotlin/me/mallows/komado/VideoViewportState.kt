@@ -68,6 +68,7 @@ internal class VideoViewportState(context: Context) {
 
     fun setSize(width: Int, height: Int) {
         if (this.width == width && this.height == height) return
+        cancelGesture()
         this.width = width
         this.height = height
         updateGeometry()
@@ -83,6 +84,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     fun setFrameSize(width: Int, height: Int, rotation: Int): Boolean {
+        if (frameWidth != width || frameHeight != height || frameRotation != rotation) cancelGesture()
         frameWidth = width
         frameHeight = height
         frameRotation = rotation
