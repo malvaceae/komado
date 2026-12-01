@@ -29,7 +29,6 @@ enum HostError: String {
     case throttled = "接続試行が多いため、一時的に新しい接続を待機しています。"
     case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
-    case windowUnavailable = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
 }
 
 @MainActor
@@ -894,8 +893,8 @@ final class HostModel: ObservableObject {
             }
             guard let current = window.currentTarget(in: windows),
                   let candidate = CaptureGeometry(revision: 1, bounds: current.bounds) else {
-                mediaFailed(id: id)
-                error = .windowUnavailable
+                route.endCapture()
+                Task { [weak self] in await self?.invalidateCapture(id: id, unavailable: true) }
                 return
             }
             if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
