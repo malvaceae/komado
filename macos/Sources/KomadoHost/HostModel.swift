@@ -910,8 +910,8 @@ final class HostModel: ObservableObject {
         }
         if case let .drag(drag) = input {
             if drag.phase != .begin, dragDispatcher?.isDragging != true { return }
-        } else if dragDispatcher?.isDragging == true {
-            mediaFailed(id: id)
+        } else if input.pointerCoordinate != nil, dragDispatcher?.isDragging == true {
+            // 別のクリックの押下と解放をドラッグ中のボタンに混ぜない。
             return
         }
         if let confirmedText, discardingTextBatch {
