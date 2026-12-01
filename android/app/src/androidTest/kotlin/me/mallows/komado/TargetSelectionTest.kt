@@ -29,20 +29,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.webrtc.DataChannel
-import org.webrtc.EglBase
-import org.webrtc.JavaI420Buffer
-import org.webrtc.MediaConstraints
-import org.webrtc.PeerConnection
-import org.webrtc.SessionDescription
-import org.webrtc.VideoFrame
-import java.nio.ByteBuffer
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLSocket
 
 class TargetSelectionTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -71,9 +61,9 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    accept(server, device).use { socket ->
+                    server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        stream(socket) {
+                        streamTestVideo(socket) {
                             if (displayTarget) repeat(2) { attempt ->
                                 assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
                                 sendSignal(socket, SignalMessage.Displays(if (attempt == 0) emptyList() else listOf(display)))
@@ -95,12 +85,12 @@ class TargetSelectionTest {
                             }
                             assertEquals(SignalMessage.StartApplicationControl(app.id), message)
                         }
-                        stream(socket) {
+                        streamTestVideo(socket) {
                             assertTrue(drop.await(30, TimeUnit.SECONDS))
                             socket.close()
                         }
                     }
-                    accept(server, device).use { socket ->
+                    server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
@@ -109,7 +99,7 @@ class TargetSelectionTest {
                             if (removal != Removal.BEFORE_LIST) {
                                 assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
                                 if (removal == Removal.BEFORE_OFFER) sendSignal(socket, SignalMessage.TargetUnavailable)
-                                else stream(socket, startCapture = false) {
+                                else streamTestVideo(socket, startCapture = false) {
                                     sendSignal(socket, SignalMessage.TargetUnavailable)
                                     assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                                     sendSignal(socket, SignalMessage.MediaStopped)
@@ -126,7 +116,7 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        stream(socket) {
+                        streamTestVideo(socket) {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -199,7 +189,7 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    accept(server, device).use { socket ->
+                    server.acceptAuthenticated(device).use { socket ->
                         fun sendWindow(info: WindowInfo) {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, listOf(info)))
@@ -211,7 +201,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         sendWindow(window)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
-                        stream(socket) {
+                        streamTestVideo(socket) {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -219,7 +209,7 @@ class TargetSelectionTest {
                         val automatic = receiveSignal(socket) as SignalMessage.StartWindowControl
                         assertEquals(window.id, automatic.id)
                         assertTrue(automatic.size != null)
-                        stream(socket) {
+                        streamTestVideo(socket) {
                             automaticSizeApplied.countDown()
                             assertTrue(readyToResize.await(20, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.WindowResized)
@@ -228,22 +218,15 @@ class TargetSelectionTest {
                         }
                         sendWindow(window.copy(width = 240, height = 320))
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
-                        stream(socket, width = 240, height = 320) { channel ->
-                            val click = CompletableFuture<ByteArray>()
-                            channel.registerObserver(object : DataChannel.Observer {
-                                override fun onBufferedAmountChange(previousAmount: Long) = Unit
-                                override fun onStateChange() = Unit
-                                override fun onMessage(buffer: DataChannel.Buffer) {
-                                    click.complete(ByteArray(buffer.data.remaining()).also { buffer.data.get(it) })
-                                }
-                            })
+                        streamTestVideo(socket, width = 240, height = 320) { channel ->
+                            val click = channel.nextMessage()
                             resizedStream.countDown()
                             val point = PointerClickCodec.decode(click.get(20, TimeUnit.SECONDS))
                             assertTrue(point.x in 240_000..260_000 && point.y in 740_000..760_000)
                             socket.close()
                         }
                     }
-                    accept(server, device).use { socket ->
+                    server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
@@ -290,60 +273,5 @@ class TargetSelectionTest {
     private fun waitForControls() {
         val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
         compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
-    }
-
-    private fun accept(server: TestTlsServer, device: UUID): SSLSocket = (server.listener.accept() as SSLSocket).apply {
-        soTimeout = 35_000
-        assertEquals(SignalMessage.Authenticate(device), receiveSignal(this))
-        sendSignal(this, SignalMessage.Challenge(ByteArray(32)))
-        receiveSignal(this) as SignalMessage.Proof
-        sendSignal(this, SignalMessage.Accepted(device))
-    }
-
-    private fun stream(socket: SSLSocket, width: Int = 320, height: Int = 240, startCapture: Boolean = true, whileSharing: (DataChannel) -> Unit) {
-        val egl = EglBase.create()
-        val factory = MediaFactory.create(context, egl.eglBaseContext)
-        val frames = Executors.newSingleThreadScheduledExecutor()
-        val gathered = CountDownLatch(1)
-        val sender = requireNotNull(factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), SenderObserver(gathered)))
-        val source = factory.createVideoSource(true)
-        val track = factory.createVideoTrack("selection-test", source)
-        val channel = requireNotNull(sender.createDataChannel("control", DataChannel.Init()))
-        try {
-            checkNotNull(sender.addTrack(track, listOf("screen")))
-            val offer = CompletableFuture<SessionDescription>()
-            sender.createOffer(DescriptionObserver(created = offer), MediaConstraints())
-            val local = CompletableFuture<Unit>()
-            sender.setLocalDescription(DescriptionObserver(set = local), offer.get(10, TimeUnit.SECONDS))
-            local.get(10, TimeUnit.SECONDS)
-            assertTrue(gathered.await(10, TimeUnit.SECONDS))
-            sendSignal(socket, SignalMessage.Offer(sender.localDescription.description))
-            val answer = receiveSignal(socket) as SignalMessage.Answer
-            val remote = CompletableFuture<Unit>()
-            sender.setRemoteDescription(DescriptionObserver(set = remote), SessionDescription(SessionDescription.Type.ANSWER, answer.sdp))
-            remote.get(10, TimeUnit.SECONDS)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (channel.state() != DataChannel.State.OPEN && System.nanoTime() < deadline) Thread.sleep(50)
-            if (startCapture) {
-                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
-                source.capturerObserver.onCapturerStarted(true)
-                frames.scheduleWithFixedDelay({
-                    val frame = VideoFrame(JavaI420Buffer.allocate(width, height), 0, System.nanoTime())
-                    try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
-                }, 0, 100, TimeUnit.MILLISECONDS)
-            }
-            whileSharing(channel)
-        } finally {
-            frames.shutdownNow()
-            frames.awaitTermination(5, TimeUnit.SECONDS)
-            if (startCapture) source.capturerObserver.onCapturerStopped()
-            channel.dispose()
-            sender.close()
-            track.dispose()
-            source.dispose()
-            sender.dispose()
-            factory.dispose()
-            egl.release()
-        }
     }
 }

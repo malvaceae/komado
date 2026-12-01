@@ -2,91 +2,197 @@ package me.mallows.komado
 
 import android.app.Activity
 import android.app.Application
-import android.content.pm.ActivityInfo
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.PointF
 import android.os.Bundle
-import androidx.test.core.app.ActivityScenario
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import org.junit.Rule
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import me.mallows.komado.protocol.PointerClickCodec
+import me.mallows.komado.protocol.SignalMessage
+import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import org.webrtc.JavaI420Buffer
 
 @RunWith(AndroidJUnit4::class)
 class VideoActivityRotationTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun landscapeKeyboardLeavesRoomForVideo() {
+    @Test fun landscapeKeyboardKeepsTapsAlignedWithVideo() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
-        ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-            compose.withRestoredOrientation(scenario) {
-                fun field(name: String) = VideoActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
-                val viewport = field("viewport")
-                scenario.onActivity { activity ->
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                    field("keyboard").set(activity, RemoteKeyboardView(activity, { _, _ -> true }, { true }))
-                    (field("remote").get(activity) as RemoteScreenState).apply { available = true; videoReady = true }
-                    VideoActivity::class.java.getDeclaredMethod("renderRemoteScreen").apply { isAccessible = true }.invoke(activity)
-                }
-                var initialHeight = 0
-                compose.waitUntil(10_000) {
-                    scenario.onActivity {
-                        val video = viewport.get(it) as VideoViewportState
-                        if (it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && video.width > video.height)
-                            initialHeight = video.height
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, createFrame = ::markedFrame) { channel ->
+                            val received = PointerClickCodec.decode(channel.nextMessage().get(30, TimeUnit.SECONDS))
+                            assertEquals(240.0, received.x * 320.0 / 1_000_000, 2.0)
+                            assertEquals(60.0, received.y * 240.0 / 1_000_000, 2.0)
+                        }
                     }
-                    initialHeight > 0
                 }
-                compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
-                compose.waitUntil(10_000) {
-                    var resized = false
-                    scenario.onActivity {
-                        val ime = ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())
-                        val height = (viewport.get(it) as VideoViewportState).height
-                        resized = ime != null && ime.bottom > 0 && height in 1 until initialHeight
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    compose.withRestoredOrientation(scenario) {
+                        val desktop = hasText(context.getString(R.string.open_desktop))
+                        compose.waitUntil(10_000) { compose.onAllNodes(desktop).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(desktop).performClick()
+                        val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                        compose.waitUntil(30_000) {
+                            if (task.isDone) task.get()
+                            compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        tapMarkWithLandscapeKeyboard(scenario)
+                        task.get(10, TimeUnit.SECONDS)
                     }
-                    resized
                 }
-                compose.onNodeWithText("Esc").assertIsDisplayed()
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
             }
         }
+    }
+
+    private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+        compose.waitUntil(10_000) {
+            var landscape = false
+            scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            landscape && video.fetchSemanticsNode().boundsInWindow.run { width > height }
+        }
+        val initialHeight = video.fetchSemanticsNode().boundsInWindow.height
+        compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
+        compose.waitUntil(10_000) {
+            var imeVisible = false
+            scenario.onActivity {
+                val insets = ViewCompat.getRootWindowInsets(it.window.decorView)
+                imeVisible = (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
+            }
+            val height = video.fetchSemanticsNode().boundsInWindow.height
+            imeVisible && height > 0 && height < initialHeight
+        }
+        compose.onNodeWithText("Esc").assertIsDisplayed()
+        var mark: PointF? = null
+        compose.waitUntil(10_000) {
+            mark = findMark(video.fetchSemanticsNode().boundsInWindow)
+            mark != null
+        }
+        val point = requireNotNull(mark)
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+        }
+    }
+
+    private fun markedFrame(width: Int, height: Int): JavaI420Buffer {
+        val frame = JavaI420Buffer.allocate(width, height)
+        val left = width * 3 / 4 - 16
+        val top = height / 4 - 16
+        val markX = left until left + 32
+        val markY = top until top + 32
+        val luma = frame.dataY
+        for (y in 0 until height) for (x in 0 until width) {
+            luma.put(y * frame.strideY + x, if (x in markX && y in markY) 110 else 16)
+        }
+        val u = frame.dataU
+        val v = frame.dataV
+        for (y in 0 until height / 2) for (x in 0 until width / 2) {
+            val mark = x * 2 in markX && y * 2 in markY
+            u.put(y * frame.strideU + x, (if (mark) 212 else 128).toByte())
+            v.put(y * frame.strideV + x, (if (mark) 235 else 128).toByte())
+        }
+        return frame
+    }
+
+    private fun findMark(bounds: Rect): PointF? {
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return null
+        try {
+            val left = bounds.left.toInt().coerceAtLeast(0)
+            val top = bounds.top.toInt().coerceAtLeast(0)
+            val width = minOf(image.width, bounds.right.toInt()) - left
+            val height = minOf(image.height, bounds.bottom.toInt()) - top
+            if (width <= 0 || height <= 0) return null
+            val pixels = IntArray(width * height)
+            image.getPixels(pixels, 0, width, left, top, width, height)
+            var count = 0
+            var sumX = 0L
+            var sumY = 0L
+            for (i in pixels.indices) {
+                val rgb = pixels[i]
+                if (Color.red(rgb) < 180 || Color.blue(rgb) < 180 || Color.green(rgb) > 80) continue
+                count++
+                sumX += i % width
+                sumY += i / width
+            }
+            return if (count > 0) PointF(left + sumX.toFloat() / count, top + sumY.toFloat() / count) else null
+        } finally { image.recycle() }
     }
 
     @Test fun controlScreenKeepsVideoAreaInLandscape() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
-        val viewportField = VideoActivity::class.java.getDeclaredField("viewport").apply { isAccessible = true }
         ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
             compose.withRestoredOrientation(scenario) {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                var height = 0
-                var minimumHeight = 0
-                while ((minimumHeight == 0 || height < minimumHeight) && System.nanoTime() < deadline) {
+                val video = compose.onNode(hasContentDescription(context.getString(R.string.video_control_initial_description), substring = true))
+                compose.waitUntil(10_000) {
+                    var minimumHeight = 0
                     scenario.onActivity { activity ->
-                        val video = viewportField.get(activity) as? VideoViewportState
-                        if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                            video != null && video.height > 0) {
-                            height = video.height
+                        if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                             minimumHeight = (activity.resources.displayMetrics.heightPixels * 0.65).toInt()
                         }
                     }
-                    if (minimumHeight == 0 || height < minimumHeight) Thread.sleep(50)
+                    minimumHeight > 0 && video.fetchSemanticsNode().boundsInWindow.height >= minimumHeight
                 }
-                assertTrue("Landscape video area must remain usable, height=$height", height >= minimumHeight && height > 0)
                 compose.onNodeWithText("キーボード").assertIsDisplayed()
                 compose.onNodeWithText("その他").assertIsDisplayed().performClick()
                 compose.onNodeWithText("表示対象を変更").assertIsDisplayed()
