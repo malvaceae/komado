@@ -13,7 +13,7 @@ struct KomadoHostApp: App {
             Text(model.running ? (model.connectedDevice != nil ? "接続中" : (model.ready ? "接続待機中" : "準備中")) : (model.restoreListening ? "待ち受け再開待ち" : "停止中"))
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
-            if let device = model.connectedDevice { Text("接続中: \(device)") }
+            if let device = model.connectedDevice { Text("接続中: \(device.name)") }
             Divider()
             Button("komadoを開く") {
                 model.refresh()
@@ -195,7 +195,7 @@ private struct HostView: View {
     }
 
     private var connectionDetail: String {
-        if let device = model.connectedDevice { return "\(device)が接続中です。受付をオフにすると接続も切断されます。" }
+        if let device = model.connectedDevice { return "\(device.name)が接続中です。受付をオフにすると接続も切断されます。" }
         if model.running && model.ready { return "登録済みの端末からの接続を待っています。" }
         if model.running || model.restoreListening { return "接続の準備をしています。" }
         return "接続を受け付けていません。"

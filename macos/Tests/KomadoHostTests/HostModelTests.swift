@@ -42,7 +42,7 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
-    func testRemovingDeviceRevokesPendingResume() async throws {
+    func testRemovingDeviceRevokesOnlyItsPendingResume() async throws {
         let service = "me.mallows.komado.test.resume.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         let registry = PairedDeviceRegistry(service: service)
@@ -59,8 +59,10 @@ final class HostModelTests: XCTestCase {
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         await model.remove(second)
-        XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
+        XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), first.id.uuidString)
         XCTAssertNotNil(try registry.find(id: first.id))
+        await model.remove(first)
+        XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
         XCTAssertNil(try registry.find(id: second.id))
     }
 

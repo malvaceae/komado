@@ -49,7 +49,15 @@ final class DeviceDisconnectTests: XCTestCase {
             if model.connectedDevice != nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(model.connectedDevice, device.name)
+        XCTAssertEqual(model.connectedDevice, device)
+        let other = PairedDevice(id: UUID(), name: device.name, publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        try registry.add(other)
+        await model.remove(other)
+        XCTAssertNil(try registry.find(id: other.id))
+        XCTAssertEqual(model.connectedDevice, device)
+        try await first.send(.resumeCheck)
+        let allowed = try await first.receive()
+        XCTAssertEqual(allowed, .resumeAllowed)
         model.allowClipboardSharing = true
         await model.disconnectDevice()
         for _ in 0..<100 {

@@ -47,7 +47,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var addresses: [String] = []
     @Published private(set) var pairingEndpoints: [PairingEndpoint] = []
-    @Published private(set) var connectedDevice: String?
+    @Published private(set) var connectedDevice: PairedDevice?
     @Published private(set) var sharingScreen = false
     @Published private(set) var sharingWindow = false
     @Published private(set) var sharingApplication = false
@@ -337,12 +337,12 @@ final class HostModel: ObservableObject {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        if resumeDeviceID != nil {
+        if connectedDevice?.id == device.id { stopMedia() }
+        if resumeDeviceID == device.id {
             resumeDeviceID = nil
             settings.removeObject(forKey: Self.resumeDeviceKey)
             await server?.setResumeDeviceID(nil)
         }
-        stopMedia()
         do {
             if let server { _ = try await server.removeDevice(id: device.id) }
             else { _ = try await authentication.removeDevice(id: device.id) }
@@ -405,7 +405,7 @@ final class HostModel: ObservableObject {
             else if ready && error == .listener { error = nil }
         case let .authenticated(id, device):
             connectedSession = id
-            connectedDevice = device.name
+            connectedDevice = device
             invitation = nil
             invitationGeneration = UUID()
             invitationExpiry?.cancel()

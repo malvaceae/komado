@@ -62,7 +62,7 @@ public actor SignalingServer {
     private let clock = ContinuousClock()
     private let startedAt: ContinuousClock.Instant
     private var limiter = ConnectionRateLimit()
-    private var active: (id: UUID, session: SignalingSession)?
+    private var active: (id: UUID, session: SignalingSession, deviceID: UUID?)?
     private var resumeDeviceID: UUID?
     private var retry: Task<Void, Never>?
     private var started = false
@@ -162,27 +162,26 @@ public actor SignalingServer {
 
     /// Sends one SDP offer only after the active device has authenticated.
     public func sendOffer(_ sdp: String, sessionID: UUID? = nil) async throws {
-        guard let current = active, !stopped, !removing, sessionID == nil || sessionID == current.id else { throw ServerError.noConnection }
+        guard let current = active, !stopped, sessionID == nil || sessionID == current.id else { throw ServerError.noConnection }
         try await current.session.sendOffer(sdp)
     }
 
     public func sendMediaStopped(sessionID: UUID) async throws {
-        guard let current = active, !stopped, !removing, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
         try await current.session.sendMediaStopped()
     }
 
     public func sendWindowActionResult(id: UInt32, success: Bool, sessionID: UUID) async throws {
-        guard let current = active, !stopped, !removing, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
         try await current.session.sendWindowActionResult(id: id, success: success)
     }
 
     public func sendLaunchApplicationResult(id: UInt32, success: Bool, sessionID: UUID) async throws {
-        guard let current = active, !stopped, !removing, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
         try await current.session.sendLaunchApplicationResult(id: id, success: success)
     }
 
-    /// Blocks new sessions and disconnects the current one before removing the
-    /// device. All registration removal must use this while the server is active.
+    /// Pause new handshakes while revoking the device. Keep an unrelated authenticated session.
     @discardableResult
     public func removeDevice(id: UUID) async throws -> Bool {
         guard !removing else { throw ServerError.removalBusy }
@@ -194,7 +193,10 @@ public actor SignalingServer {
                 for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
             }
         }
-        if let current = active { await current.session.close() }
+        if let current = active, current.deviceID == nil || current.deviceID == id {
+            sessionClosed(id: current.id)
+            await current.session.close()
+        }
         return try await authentication.removeDevice(id: id)
     }
 
@@ -263,12 +265,13 @@ public actor SignalingServer {
                                        },
                                        onAnswer: { [weak self] device, sdp in await self?.answer(id: id, device: device, sdp: sdp) },
                                        onClosed: { [weak self] in await self?.sessionClosed(id: id) })
-        active = (id, session)
+        active = (id, session, nil)
         await session.start()
     }
 
     private func authenticated(id: UUID, device: PairedDevice) {
         guard !stopped, active?.id == id else { return }
+        active?.deviceID = device.id
         onEvent(.authenticated(id, device))
     }
 
