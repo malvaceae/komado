@@ -774,9 +774,11 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun firstFrameTimedOut() {
-        val current = synchronized(lock) { connection }
-        if (reconnecting && current != null) connectionLost(current)
-        else if (active) {
+        if (!active || switching || firstFrameShown) return
+        if (synchronized(lock) { connection != null } && media != null) {
+            Toast.makeText(this, R.string.first_frame_unavailable, Toast.LENGTH_SHORT).show()
+            beginTargetSwitch(Picker.WINDOWS)
+        } else {
             stopSession(failed = true)
             remote.status = R.string.first_frame_unavailable
         }
