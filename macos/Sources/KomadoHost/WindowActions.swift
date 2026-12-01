@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import KomadoCore
 import ScreenCaptureKit
@@ -19,19 +20,65 @@ enum WindowActions {
     }
 
     static func element(for window: SCWindow, among windows: [SCWindow]) -> AXUIElement? {
-        guard let pid = window.owningApplication?.processID, pid > 0,
-              let elements = accessibleWindows(of: AXUIElementCreateApplication(pid)) else { return nil }
-        let sameFrame = windows.filter { $0.owningApplication?.processID == pid && $0.frame == window.frame }
+        guard let owner = window.owningApplication, owner.processID > 0,
+              let elements = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)) else { return nil }
+        let owned = windows.filter { $0.owningApplication?.processID == owner.processID }
+        let sameFrame = owned.filter { $0.frame == window.frame }
+        guard sameFrame.contains(where: { $0.windowID == window.windowID }) else { return nil }
         let matches = elements.filter { accessibleWindowBounds(of: $0) == window.frame }
-        guard sameFrame.contains(where: { $0.windowID == window.windowID }), !matches.isEmpty else { return nil }
         if sameFrame.count == 1, matches.count == 1 { return matches[0] }
 
-        // 別のデスクトップに同じ位置とサイズのウインドウがある場合だけ、タイトルも照合する。
-        guard let title = window.title, !title.isEmpty, sameFrame.filter({ $0.title == title }).count == 1 else { return nil }
-        let titled = matches.filter {
-            var value: CFTypeRef?
-            return AXUIElementCopyAttributeValue($0, kAXTitleAttribute as CFString, &value) == .success && value as? String == title
+        // Mission Controlでは収録側の座標がプレビューに合わせて変わる。
+        guard let title = window.title, !title.isEmpty else { return nil }
+        let candidates = matches.isEmpty ? elements : matches
+        let possibleWindows = matches.isEmpty ? owned : sameFrame
+        let titled = candidates.compactMap { element -> (AXUIElement, String)? in
+            guard let label: String = attribute(kAXTitleAttribute, of: element) else { return nil }
+            return (element, label)
         }
-        return titled.count == 1 ? titled[0] : nil
+        let exact = titled.filter { $0.1 == title }
+        if !exact.isEmpty {
+            guard exact.count == 1, possibleWindows.filter({ $0.title == title }).count == 1 else { return nil }
+            return exact[0].0
+        }
+
+        let decorated = titled.filter { matchesDecoratedTitle($0.1, title: title, application: owner.applicationName) }
+        guard decorated.count == 1, let (element, label) = decorated.first,
+              possibleWindows.filter({ candidate in
+                  guard let name = candidate.title else { return false }
+                  return name == label || matchesDecoratedTitle(label, title: name, application: owner.applicationName)
+              }).map(\.windowID) == [window.windowID] else { return nil }
+        return element
+    }
+
+    static func selectFromWindowMenu(_ window: SCWindow, among windows: [SCWindow], application: AXUIElement) {
+        guard let pid = window.owningApplication?.processID, let title = window.title, !title.isEmpty,
+              windows.filter({ $0.owningApplication?.processID == pid && $0.title == title }).map(\.windowID) == [window.windowID],
+              let menuBar: AXUIElement = attribute(kAXMenuBarAttribute, of: application) else { return }
+        // AppKitのウインドウメニューには、別のSpaceでAXWindowsに出ない項目も表示される。
+        let showWindow = NSStringFromSelector(#selector(NSWindow.makeKeyAndOrderFront(_:)))
+        let items = children(of: menuBar).flatMap { children(of: $0) }.flatMap { children(of: $0) }
+        let matches = items.filter {
+            attribute(kAXIdentifierAttribute, of: $0) as String? == showWindow &&
+                attribute(kAXTitleAttribute, of: $0) as String? == title
+        }
+        guard matches.count == 1 else { return }
+        _ = AXUIElementPerformAction(matches[0], kAXPressAction as CFString)
+    }
+
+    private static func matchesDecoratedTitle(_ label: String, title: String, application: String) -> Bool {
+        guard !title.isEmpty, !application.isEmpty else { return false }
+        let prefix = "\(title) - \(application)"
+        return label.hasPrefix(prefix) && (label.dropFirst(prefix.count).first?.isWhitespace ?? true)
+    }
+
+    private static func children(of element: AXUIElement) -> [AXUIElement] {
+        attribute(kAXChildrenAttribute, of: element) ?? []
+    }
+
+    private static func attribute<Value>(_ name: String, of element: AXUIElement) -> Value? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? Value
     }
 }
