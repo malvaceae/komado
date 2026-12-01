@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.os.Build
 import android.os.PersistableBundle
 import me.mallows.komado.protocol.ClipboardCodec
 
@@ -23,15 +24,11 @@ internal object ClipboardContent {
         description ?: return false
         val extras = description.extras
         if (extras?.getBoolean(SENSITIVE) == true || extras?.getBoolean(REMOTE) == true) return false
-        return !publicFlag(description, "isExcludedFromRemoteClipboard") && !publicFlag(description, "isRemoteClipboard")
-    }
-
-    // Androidのバージョンによって共有除外フラグを取得できるかが異なる。
-    private fun publicFlag(description: ClipDescription, name: String): Boolean {
-        val method = try { ClipDescription::class.java.getMethod(name) }
-        catch (_: NoSuchMethodException) { return false }
-        catch (_: Exception) { return true }
-        return try { method.invoke(description) as? Boolean ?: true } catch (_: Exception) { true }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2) {
+            return !description.isExcludedFromRemoteClipboard && !description.isRemoteClipboard
+        }
+        return true
     }
 
     fun remote(text: String, label: String): ClipData? {

@@ -3,26 +3,28 @@ package me.mallows.komado
 import android.content.ClipData
 import android.content.ClipDescription
 import android.net.Uri
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeNotNull
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ClipboardContentTest {
     @Test fun honorsRemoteClipboardExclusionWhenAvailable() {
-        val setter = try {
-            ClipDescription::class.java.getMethod("setExcludedFromRemoteClipboard", Boolean::class.javaPrimitiveType)
-        } catch (_: NoSuchMethodException) { null }
-        assumeNotNull(setter)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2) {
+            assumeTrue("Remote clipboard exclusion requires API 37.2", false)
+            return
+        }
         val description = ClipData.newPlainText("test", "plain").description
         assertTrue(ClipboardContent.automaticAllowed(description))
-        setter!!.invoke(description, true)
+        description.isExcludedFromRemoteClipboard = true
         assertTrue(!ClipboardContent.automaticAllowed(description))
-        setter.invoke(description, false)
+        description.isExcludedFromRemoteClipboard = false
         assertTrue(ClipboardContent.automaticAllowed(description))
     }
 
