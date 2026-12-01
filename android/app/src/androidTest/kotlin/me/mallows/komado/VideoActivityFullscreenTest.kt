@@ -22,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.SignalMessage
+import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,13 +66,7 @@ class VideoActivityFullscreenTest {
                 val normalHeight = video.fetchSemanticsNode().boundsInWindow.height
                 enterFullscreen()
                 compose.waitUntil(10_000) {
-                    var barsHidden = false
-                    scenario.onActivity { activity ->
-                        val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-                        barsHidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.statusBars()) &&
-                            !insets.isVisible(WindowInsetsCompat.Type.navigationBars())
-                    }
-                    barsHidden && video.fetchSemanticsNode().boundsInWindow.height > normalHeight
+                    systemBarsMatch(scenario, visible = false) && video.fetchSemanticsNode().boundsInWindow.height > normalHeight
                 }
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 compose.waitUntil(10_000) {
@@ -100,6 +95,37 @@ class VideoActivityFullscreenTest {
         }
     }
 
+    @Test fun lostTargetExitsFullscreenBeforeChoosingAnotherWindow() {
+        val replacement = WindowInfo(7, 320, 240, "Editor", "Replacement document", true, 42)
+        withVideoSession(windowAfterRemoval = replacement) { scenario, removeTarget ->
+            compose.withRestoredOrientation(scenario) {
+                enterFullscreen()
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                compose.waitUntil(10_000) {
+                    var landscape = false
+                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    landscape
+                }
+                compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
+                removeTarget.countDown()
+                val window = hasText(replacement.title)
+                compose.waitUntil(15_000) { compose.onAllNodes(window).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = true) }
+                compose.onNode(window).performClick()
+                val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                compose.waitUntil(20_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                textNode(R.string.exit_fullscreen).assertDoesNotExist()
+                textNode(R.string.more).assertIsDisplayed()
+                compose.onNode(keyboard).performClick()
+                compose.waitUntil(10_000) {
+                    var focused = false
+                    scenario.onActivity { focused = it.window.decorView.findFocus() is RemoteKeyboardView }
+                    focused
+                }
+            }
+        }
+    }
+
     @Test fun macBecomingInactiveEndsSharingAndPromptsForUnlock() {
         checkSharingEndsWithNotice(SignalMessage.SessionInactive, R.string.mac_session_inactive)
     }
@@ -125,6 +151,7 @@ class VideoActivityFullscreenTest {
         denyResume: Boolean = false,
         endNotice: SignalMessage? = null,
         sendFrames: () -> Boolean = { true },
+        windowAfterRemoval: WindowInfo? = null,
         test: (ActivityScenario<VideoActivity>, CountDownLatch) -> Unit,
     ) {
         val device = UUID.randomUUID()
@@ -151,6 +178,23 @@ class VideoActivityFullscreenTest {
                                 sendSignal(socket, endNotice)
                             }
                             if (denyResume) socket.close()
+                            if (windowAfterRemoval != null) {
+                                sendSignal(socket, SignalMessage.TargetUnavailable)
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
+                        }
+                        if (windowAfterRemoval != null) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(windowAfterRemoval)))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(windowAfterRemoval)))
+                            assertEquals(SignalMessage.StartWindowControl(windowAfterRemoval.id), receiveSignal(socket))
+                            streamTestVideo(socket, codec = "VP8") { assertEquals(-1, socket.inputStream.read()) }
                         }
                     }
                     if (denyResume) server.acceptAuthenticated(device).use { socket ->
@@ -201,6 +245,16 @@ class VideoActivityFullscreenTest {
     }
 
     private fun textNode(id: Int) = compose.onNodeWithText(context.getString(id))
+
+    private fun systemBarsMatch(scenario: ActivityScenario<VideoActivity>, visible: Boolean): Boolean {
+        var matches = false
+        scenario.onActivity { activity ->
+            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+            matches = insets != null && insets.isVisible(WindowInsetsCompat.Type.statusBars()) == visible &&
+                insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == visible
+        }
+        return matches
+    }
 
     private fun enterFullscreen() {
         textNode(R.string.more).performClick()

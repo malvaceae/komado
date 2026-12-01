@@ -322,7 +322,6 @@ class VideoActivity : ComponentActivity() {
             else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
             return
         }
-        mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
         val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
@@ -334,12 +333,14 @@ class VideoActivity : ComponentActivity() {
         viewport?.clearFrame()
         lastVideoTapSent = false
         if (selectionChanged) {
+            setFullscreen(false)
             viewport?.resetZoom()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
             viewport?.setTrackpadMode(false)
             trackpadEnabled = false
         }
+        mainHandler.removeCallbacks(resizeForLayout)
         suspendAutomaticClipboard()
         clipboardRequestOnFocus = null
         updateControlAvailability()
