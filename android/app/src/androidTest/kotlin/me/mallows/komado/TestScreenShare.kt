@@ -8,6 +8,7 @@ import org.webrtc.DataChannel
 import org.webrtc.EglBase
 import org.webrtc.JavaI420Buffer
 import org.webrtc.MediaConstraints
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.SessionDescription
 import org.webrtc.VideoFrame
@@ -28,7 +29,8 @@ internal fun TestTlsServer.acceptAuthenticated(device: UUID): SSLSocket = (liste
 }
 
 internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 240, startCapture: Boolean = true,
-                    createFrame: (Int, Int) -> JavaI420Buffer = JavaI420Buffer::allocate, whileSharing: (DataChannel) -> Unit) {
+                    createFrame: (Int, Int) -> JavaI420Buffer = JavaI420Buffer::allocate,
+                    codec: String? = null, sendFrames: () -> Boolean = { true }, whileSharing: (DataChannel) -> Unit) {
     val egl = EglBase.create()
     val factory = MediaFactory.create(InstrumentationRegistry.getInstrumentation().targetContext, egl.eglBaseContext)
     val frames = Executors.newSingleThreadScheduledExecutor()
@@ -40,6 +42,12 @@ internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 
     val buffer = if (startCapture) createFrame(width, height) else null
     try {
         checkNotNull(sender.addTrack(track, listOf("screen")))
+        if (codec != null) {
+            val capabilities = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO)
+            val formats = capabilities.codecs.filter { it.name.equals(codec, ignoreCase = true) }
+            check(formats.isNotEmpty())
+            sender.transceivers.single().setCodecPreferences(formats)
+        }
         val offer = CompletableFuture<SessionDescription>()
         sender.createOffer(DescriptionObserver(created = offer), MediaConstraints())
         val local = CompletableFuture<Unit>()
@@ -57,6 +65,7 @@ internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
             source.capturerObserver.onCapturerStarted(true)
             frames.scheduleWithFixedDelay({
+                if (!sendFrames()) return@scheduleWithFixedDelay
                 buffer.retain()
                 val frame = VideoFrame(buffer, 0, System.nanoTime())
                 try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
