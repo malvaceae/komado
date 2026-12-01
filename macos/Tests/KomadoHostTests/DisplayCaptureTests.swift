@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
+import CoreVideo
 import Foundation
+import KomadoCore
 import Network
 import ScreenCaptureKit
 import LiveKitWebRTC
@@ -8,6 +10,48 @@ import XCTest
 @testable import KomadoHost
 
 final class DisplayCaptureTests: XCTestCase {
+    @MainActor
+    func testWindowMarkerMapsToItsScreenLocation() async throws {
+        guard #available(macOS 14, *), CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires macOS 14 and screen capture permission") }
+        let window = try makeWindow()
+        defer { window.close() }
+        let marker = WindowMarkerView(frame: try XCTUnwrap(window.contentView).bounds)
+        window.contentView = marker
+        window.hasShadow = true
+        window.display()
+        let windowID = CGWindowID(window.windowNumber)
+        var target: SCWindow?
+        for _ in 0..<30 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            target = content.windows.first { $0.windowID == windowID }
+            if target != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let capturedWindow = try XCTUnwrap(target)
+        let factory = MediaFactory.create()
+        let source = factory.videoSource(forScreenCast: true)
+        let track = factory.videoTrack(with: source, trackId: "window-marker-test")
+        let renderer = WindowMarkerRenderer()
+        track.add(renderer)
+        defer { track.remove(renderer) }
+        let route = MediaSessionGate()
+        route.connected()
+        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { _ in }
+        for _ in 0..<50 {
+            if renderer.point != nil && capture.frameMapping != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let normalizedFrame = try XCTUnwrap(renderer.point)
+        let mapping = try XCTUnwrap(capture.frameMapping)
+        try await capture.stop()
+        let normalized = try XCTUnwrap(mapping.normalizedContentPoint(x: normalizedFrame.x, y: normalizedFrame.y))
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: capturedWindow.frame))
+        let mapped = try XCTUnwrap(geometry.point(x: normalized.x, y: normalized.y, captureRevision: 1))
+        let expected = window.convertPoint(toScreen: marker.convert(marker.center, to: nil))
+        XCTAssertEqual(mapped.x, expected.x, accuracy: 1)
+        XCTAssertEqual(mapped.y, CGDisplayBounds(CGMainDisplayID()).height - expected.y, accuracy: 1)
+    }
+
     @MainActor
     func testStaticWindowFrameIsDeliveredAfterConnection() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
@@ -187,6 +231,49 @@ final class DisplayCaptureTests: XCTestCase {
         window.orderBack(nil)
         window.display()
         return window
+    }
+}
+
+private final class WindowMarkerView: NSView {
+    let center = CGPoint(x: 70, y: 55)
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        bounds.fill()
+        NSColor.blue.setFill()
+        CGRect(x: center.x - 10, y: center.y - 10, width: 20, height: 20).fill()
+    }
+}
+
+private final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var detected: CGPoint?
+    var point: CGPoint? { lock.withLock { detected } }
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: LKRTCVideoFrame?) {
+        guard point == nil, let buffer = frame?.buffer as? LKRTCCVPixelBuffer else { return }
+        let image = buffer.pixelBuffer
+        guard CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA else { return }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let bytes = CVPixelBufferGetBaseAddress(image)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+        let rowBytes = CVPixelBufferGetBytesPerRow(image)
+        var count = 0, totalX = 0, totalY = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = bytes.advanced(by: y * rowBytes + x * 4)
+                guard pixel[0] > 180, pixel[1] < 60, pixel[2] < 60 else { continue }
+                count += 1
+                totalX += x
+                totalY += y
+            }
+        }
+        if count > 0 {
+            let x = (Double(totalX) / Double(count) + 0.5) / Double(width)
+            let y = (Double(totalY) / Double(count) + 0.5) / Double(height)
+            lock.withLock { detected = CGPoint(x: x, y: y) }
+        }
     }
 }
 

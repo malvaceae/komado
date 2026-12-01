@@ -98,6 +98,10 @@ final class DisplayCapture {
         configuration.height = size.height
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        if #available(macOS 14, *), filter.style == .window {
+            // 影が映像に含まれると、ウインドウの境界に合わせた入力座標がずれる。
+            configuration.ignoreShadowsSingleWindow = true
+        }
         configuration.sampleRate = 48_000
         configuration.channelCount = 2
         let bridge = DisplayFrameBridge(source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
