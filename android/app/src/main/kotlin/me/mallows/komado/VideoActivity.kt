@@ -112,7 +112,6 @@ class VideoActivity : ComponentActivity() {
     private var automaticState: AutomaticClipboardState? = null
     private var automaticListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private val automaticTick = Runnable { automaticStep() }
-    private var firstFrameShown = false
     private sealed interface Target
     private enum class Picker : Target { WINDOWS, APPLICATIONS }
     private sealed interface Selection : Target {
@@ -121,15 +120,15 @@ class VideoActivity : ComponentActivity() {
         data class Application(val info: ApplicationInfo) : Selection
         data class Window(val info: WindowInfo) : Selection
     }
-    @Volatile private var selected: Selection? = null
     private var sessionHost: Host? = null
-    private var requestedWindowSize: WindowSize? = null
     private val retryConnection = Runnable { reconnect() }
-    private enum class TargetPhase { STOPPING, OPENING, RECONNECTING }
-    private data class TargetTransition(val target: Target, val size: WindowSize?, val phase: TargetPhase)
-    @Volatile private var transition: TargetTransition? = null
-    private val switching get() = transition?.phase == TargetPhase.STOPPING
-    private val reconnecting get() = transition?.phase == TargetPhase.RECONNECTING
+    private enum class TargetPhase { STOPPING, OPENING, RECONNECTING, SHARING }
+    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase)
+    @Volatile private var targetState: TargetState? = null
+    private val selected get() = targetState?.target as? Selection
+    private val switching get() = targetState?.phase == TargetPhase.STOPPING
+    private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
+    private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
     @Volatile private var rendererGeneration = 0
     private var textDeliveryUnconfirmed = false
     private var lastVideoTapSent = false
@@ -159,10 +158,11 @@ class VideoActivity : ComponentActivity() {
                     if (switching) return
                     val generation = rendererGeneration
                     runOnUiThread {
-                        if (active && !switching && generation == rendererGeneration) {
+                        val current = targetState
+                        if (active && !switching && generation == rendererGeneration && current?.target is Selection) {
                             viewport?.cancelGesture()
-                            firstFrameShown = true
-                            finishRecovery()
+                            targetState = current.copy(phase = TargetPhase.SHARING)
+                            mainHandler.removeCallbacks(retryConnection)
                             firstFrameDeadline.finish()
                             remote.status = R.string.screen_connected
                             updateControlAvailability()
@@ -229,6 +229,8 @@ class VideoActivity : ComponentActivity() {
             return
         }
         sessionHost = host
+        val target = if (showingApplicationPicker) Picker.WINDOWS else Selection.Main
+        if (target is Selection) targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
                 val established = AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
@@ -238,7 +240,6 @@ class VideoActivity : ComponentActivity() {
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
-                val target = if (intent.getBooleanExtra(CHOOSE_APPLICATION, false)) Picker.WINDOWS else Selection.Main
                 prepareTarget(established, target)
             } catch (error: Exception) {
                 runOnUiThread { if (active) stopAfterAuthenticationFailure(registrationError(error)) }
@@ -250,20 +251,15 @@ class VideoActivity : ComponentActivity() {
         if (!isCurrent(established)) return
         try {
             when (target) {
-                Selection.Main -> {
-                    selected = Selection.Main
-                    startMedia(established, null)
-                }
+                Selection.Main -> startMedia(established, Selection.Main)
                 is Selection.Display -> {
                     val display = established.listDisplays().firstOrNull { it.id == target.info.id }
                     if (display == null) return targetUnavailable(established)
-                    selected = Selection.Display(display)
-                    startMedia(established, display.id)
+                    startMedia(established, Selection.Display(display))
                 }
                 is Selection.Application -> {
                     if (target.info !in established.listApplications()) return targetUnavailable(established)
-                    selected = target
-                    startMedia(established, null, applicationId = target.info.id)
+                    startMedia(established, target)
                 }
                 is Selection.Window -> {
                     if (!reconnecting) showProgress(R.string.window_list_waiting)
@@ -272,8 +268,7 @@ class VideoActivity : ComponentActivity() {
                         it.id == target.info.id && it.applicationId == target.info.applicationId &&
                             it.application == target.info.application
                     } ?: return targetUnavailable(established, windows)
-                    selected = Selection.Window(window)
-                    startMedia(established, null, window.id, size)
+                    startMedia(established, Selection.Window(window), size)
                 }
                 Picker.APPLICATIONS -> {
                     showProgress(R.string.application_list_waiting)
@@ -289,7 +284,7 @@ class VideoActivity : ComponentActivity() {
                 }
             }
         } catch (error: Exception) {
-            if (transition != null) signalingFailed(established, error)
+            if (targetState != null) signalingFailed(established, error)
             else runOnUiThread {
                 if (isCurrent(established)) {
                     stopSession(failed = true)
@@ -307,9 +302,6 @@ class VideoActivity : ComponentActivity() {
     private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo> = established.listWindows()) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            requestedWindowSize = null
-            selected = null
-            remote.windowSelected = false
             Toast.makeText(this, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
             chooseWindows(established, windows)
         }
@@ -348,15 +340,15 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
         val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
-        transition = TargetTransition(target, size, TargetPhase.STOPPING)
+        val selectionChanged = target != selected
+        targetState = TargetState(target, size, TargetPhase.STOPPING)
         remote.displayPicker = null
         rendererGeneration++
-        firstFrameShown = false
         captureRevision = null
         firstFrameDeadline.finish()
         viewport?.clearFrame()
         lastVideoTapSent = false
-        if (target != selected) {
+        if (selectionChanged) {
             viewport?.resetZoom()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
@@ -381,12 +373,11 @@ class VideoActivity : ComponentActivity() {
 
     private fun finishTargetSwitch(established: AuthenticatedHostConnection) {
         if (!isCurrent(established)) return
-        val request = transition?.takeIf { it.phase == TargetPhase.STOPPING } ?: return
+        val request = targetState?.takeIf { it.phase == TargetPhase.STOPPING } ?: return
         media?.close()
         media = null
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
-        transition = request.copy(phase = TargetPhase.OPENING)
-        selected = null
+        targetState = request.copy(phase = TargetPhase.OPENING)
         remote.windowSelected = controlMode && request.target is Selection.Window
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
         remote.zoomAvailable = false
@@ -403,11 +394,16 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun openWindow(established: AuthenticatedHostConnection, window: WindowInfo) {
-        remote.windowSelected = controlMode
-        selected = Selection.Window(window)
-        val size = desiredWindowSize()
-        if (active) executor.execute { prepareTarget(established, Selection.Window(window), size) }
+    private fun openSelection(established: AuthenticatedHostConnection, selection: Selection) {
+        if (!isCurrent(established) || !showingApplicationPicker) return
+        showRemoteView()
+        remote.windowSelected = controlMode && selection is Selection.Window
+        val size = if (remote.windowSelected) desiredWindowSize() else null
+        targetState = TargetState(selection, size, TargetPhase.OPENING)
+        executor.execute {
+            if (selection is Selection.Application) startMedia(established, selection)
+            else prepareTarget(established, selection, size)
+        }
     }
 
     private fun stopWindowWatch() {
@@ -426,7 +422,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>) {
-        finishRecovery()
+        clearTarget()
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
         stopWindowWatch()
@@ -444,12 +440,11 @@ class VideoActivity : ComponentActivity() {
                         executor.execute { prepareLaunchableApplications(established) }
                     },
                     onDesktop = {
-                        showRemoteView()
-                        remote.windowSelected = false
-                        selected = Selection.Main
-                        executor.execute { startMedia(established, null) }
+                        if (windowPicker === picker) openSelection(established, Selection.Main)
                     },
-                    onWindow = { window -> showRemoteView(); openWindow(established, window) },
+                    onWindow = { window ->
+                        if (windowPicker === picker) openSelection(established, Selection.Window(window))
+                    },
                     onWindowAction = { window, action ->
                         stopWindowWatch()
                         picker.loading = true
@@ -505,7 +500,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>,
                                   launchable: Boolean = false, wholeApplication: Boolean = false) {
-        finishRecovery()
+        clearTarget()
         windowPicker = null
         applicationPicker?.cancelled?.set(true)
         stopWindowWatch()
@@ -531,10 +526,7 @@ class VideoActivity : ComponentActivity() {
                     icons = picker.icons, loading = picker.loading, launchable = launchable, canLaunch = controlMode,
                     onBack = { back() }, onRefresh = { reload(launchable) }, onLaunch = { reload(true) },
                     onDesktop = {
-                        showRemoteView()
-                        remote.windowSelected = false
-                        selected = Selection.Main
-                        executor.execute { startMedia(established, null) }
+                        if (applicationPicker === picker) openSelection(established, Selection.Main)
                     },
                     onApplication = { application ->
                         picker.loading = true
@@ -547,9 +539,7 @@ class VideoActivity : ComponentActivity() {
                             } else {
                                 runOnUiThread {
                                     if (active && applicationPicker === picker) {
-                                        showRemoteView()
-                                        selected = Selection.Application(application)
-                                        executor.execute { startMedia(established, null, applicationId = application.id) }
+                                        openSelection(established, Selection.Application(application))
                                     }
                                 }
                             }
@@ -670,23 +660,28 @@ class VideoActivity : ComponentActivity() {
         KomadoTheme(content)
     }
 
-    private fun startMedia(established: AuthenticatedHostConnection, displayId: Long?, windowId: Long? = null,
-                           size: WindowSize? = null, applicationId: Long? = null) {
+    private fun startMedia(established: AuthenticatedHostConnection, selection: Selection, size: WindowSize? = null) {
         if (!isCurrent(established)) return
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            requestedWindowSize = size
-            when (val target = selected) {
+            val current = targetState ?: return@runOnUiThread
+            targetState = current.copy(target = selection, size = size)
+            when (selection) {
                 Selection.Main -> { remote.title = getString(R.string.open_desktop); remote.subtitle = remote.hostName }
-                is Selection.Display -> { remote.title = target.info.name; remote.subtitle = remote.hostName }
-                is Selection.Application -> { remote.title = target.info.name; remote.subtitle = "" }
-                is Selection.Window -> { remote.title = target.info.application; remote.subtitle = target.info.title }
-                null -> Unit
+                is Selection.Display -> { remote.title = selection.info.name; remote.subtitle = remote.hostName }
+                is Selection.Application -> { remote.title = selection.info.name; remote.subtitle = "" }
+                is Selection.Window -> { remote.title = selection.info.application; remote.subtitle = selection.info.title }
             }
         }
         if (!reconnecting) showProgress(R.string.screen_waiting)
         try {
-            established.requestMedia(displayId, windowId, control = controlMode, windowSize = size, applicationId = applicationId)
+            established.requestMedia(
+                displayId = (selection as? Selection.Display)?.info?.id,
+                windowId = (selection as? Selection.Window)?.info?.id,
+                control = controlMode,
+                windowSize = size,
+                applicationId = (selection as? Selection.Application)?.info?.id,
+            )
             val offer = established.receiveOffer() ?: return targetUnavailable(established)
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
@@ -695,7 +690,7 @@ class VideoActivity : ComponentActivity() {
                     var owner: AndroidMediaSession? = null
                     val session = AndroidMediaSession(applicationContext, object : AndroidMediaSession.Listener {
                         override fun onAnswer(sdp: String) {
-                            if (!isCurrent(established)) return
+                            if (!isCurrent(established) || media !== owner) return
                             executor.execute {
                                 try {
                                     if (!isCurrent(established)) return@execute
@@ -717,25 +712,29 @@ class VideoActivity : ComponentActivity() {
                                         }
                                     }) { displays ->
                                         runOnUiThread {
-                                            if (isCurrent(established) && remote.displayPicker != null && !switching) remote.displayPicker = DisplayPicker(displays)
+                                            if (isCurrent(established) && media === owner && remote.displayPicker != null && !switching) {
+                                                remote.displayPicker = DisplayPicker(displays)
+                                            }
                                         }
                                     }
-                                    if (stopped) runOnUiThread { finishTargetSwitch(established) }
+                                    if (stopped) runOnUiThread { if (media === owner) finishTargetSwitch(established) }
                                     else connectionLost(established)
                                 } catch (error: Exception) { signalingFailed(established, error) }
                             }
                         }
                         override fun onCaptureReady(revision: Long) {
-                            if (switching || pendingCaptureTarget != null || !isCurrent(established)) return
+                            if (switching || pendingCaptureTarget != null || media !== owner || !isCurrent(established)) return
                             viewport?.cancelGesture()
                             captureRevision = revision
                             firstFrameDeadline.start()
                             updateControlAvailability()
                         }
                         override fun onVideo(track: VideoTrack?) {
-                            if ((isCurrent(established) || (track == null && media === owner)) && (!switching || track == null)) renderer?.show(track)
+                            if (media === owner && (track == null || (isCurrent(established) && !switching))) renderer?.show(track)
                         }
-                        override fun onFailure() { if (isCurrent(established) && !switching) stopSession(failed = true) }
+                        override fun onFailure() {
+                            if (isCurrent(established) && media === owner && !switching) stopSession(failed = true)
+                        }
                         override fun onTransportFailure() {
                             if (!isCurrent(established) || media !== owner || switching) return
                             captureRevision = null
@@ -747,11 +746,13 @@ class VideoActivity : ComponentActivity() {
                             }, 500)
                         }
                         override fun onTextDeliveryUnconfirmed() {
-                            if (!isCurrent(established)) return
+                            if (!isCurrent(established) || media !== owner) return
                             textDeliveryUnconfirmed = true
                             remote.status = R.string.text_delivery_unconfirmed
                         }
-                        override fun onClipboardResponse(response: ClipboardResponse) { if (isCurrent(established)) handleClipboardResponse(response) }
+                        override fun onClipboardResponse(response: ClipboardResponse) {
+                            if (isCurrent(established) && media === owner) handleClipboardResponse(response)
+                        }
                     }, requireNotNull(renderer).eglContext)
                     owner = session
                     media = session
@@ -796,25 +797,20 @@ class VideoActivity : ComponentActivity() {
     private fun connectionLost(established: AuthenticatedHostConnection) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            val pending = transition
-            val target = pendingCaptureTarget ?: pending?.target ?: selected?.takeIf { firstFrameShown }
+            val current = targetState
+            val target = pendingCaptureTarget ?: current?.target
             if (target == null || textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
             }
-            val retryDelay = if (pending?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
-            val size = when {
-                pendingCaptureTarget != null -> null
-                pending != null -> pending.size
-                else -> requestedWindowSize
-            }
-            transition = TargetTransition(target, size, TargetPhase.RECONNECTING)
+            val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
+            val size = if (pendingCaptureTarget != null) null else current?.size
+            targetState = TargetState(target, size, TargetPhase.RECONNECTING)
             remote.windowSelected = controlMode && target is Selection.Window
             remote.displayPicker = null
             remote.choosingTarget = false
             setFullscreen(false)
             rendererGeneration++
-            firstFrameShown = false
             lastVideoTapSent = false
             captureRevision = null
             firstFrameDeadline.finish()
@@ -822,6 +818,8 @@ class VideoActivity : ComponentActivity() {
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
             viewport?.setTrackpadMode(false)
             trackpadEnabled = false
+            viewport?.clearFrame()
+            remote.zoomAvailable = false
             automaticWanted = false
             suspendAutomaticClipboard()
             clipboardAction = null
@@ -844,7 +842,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun reconnect() {
-        val attempt = transition?.takeIf { it.phase == TargetPhase.RECONNECTING && active } ?: return
+        val attempt = targetState?.takeIf { it.phase == TargetPhase.RECONNECTING && active } ?: return
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
         executor.execute {
@@ -852,7 +850,7 @@ class VideoActivity : ComponentActivity() {
                 val established = AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
                     UUID.fromString(pairing.deviceID), DeviceSigningKey(pairing.keyAlias))
                 val keep = synchronized(lock) {
-                    if (!active || transition !== attempt || connection != null) false else { connection = established; true }
+                    if (!active || targetState !== attempt || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
@@ -865,7 +863,7 @@ class VideoActivity : ComponentActivity() {
                 val current = synchronized(lock) { connection }
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
-                    if (active && transition === attempt) {
+                    if (active && targetState === attempt) {
                         val message = registrationError(error)
                         if (message != null || error is SSLHandshakeException || error is SecurityException) {
                             stopAfterAuthenticationFailure(message)
@@ -879,8 +877,9 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun finishRecovery() {
-        transition = null
+    private fun clearTarget() {
+        targetState = null
+        remote.windowSelected = false
         mainHandler.removeCallbacks(retryConnection)
     }
 
@@ -1284,9 +1283,10 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun stopSession(failed: Boolean) {
+        val wasSharing = firstFrameShown
         setFullscreen(false)
         showRemoteView()
-        finishRecovery()
+        clearTarget()
         textDeliveryUnconfirmed = textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
         firstFrameDeadline.finish()
         val current = synchronized(lock) {
@@ -1323,7 +1323,7 @@ class VideoActivity : ComponentActivity() {
         runCatching { renderer?.close() }
         renderer = null
         remote.status = if (textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
-            else if (firstFrameShown) R.string.screen_disconnected else R.string.screen_failed
+            else if (wasSharing) R.string.screen_disconnected else R.string.screen_failed
     }
 
     private fun hexBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
