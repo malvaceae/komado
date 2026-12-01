@@ -192,7 +192,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     private fun readWindows(receivePage: () -> SignalMessage): List<WindowInfo> {
-        if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+        if (closed) throw EOFException("Signaling connection closed")
+        if (mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
         windowsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {

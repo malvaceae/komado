@@ -446,7 +446,7 @@ class VideoActivity : ComponentActivity() {
                                         picker.windows = updated
                                         Toast.makeText(this, if (success) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
                                         watchWindows(established, picker)
-                                    }.onFailure { stopSession(failed = true); remote.status = failureStatus(it, R.string.window_selection_failed) }
+                                    }.onFailure { signalingFailed(established, it, R.string.window_selection_failed) }
                                 }
                             }
                         }
@@ -475,8 +475,7 @@ class VideoActivity : ComponentActivity() {
         }, onFailure = { error ->
             runOnUiThread {
                 if (active && windowPicker === picker && windowWatch === watch) {
-                    stopSession(failed = true)
-                    remote.status = failureStatus(error, R.string.window_selection_failed)
+                    signalingFailed(established, error, R.string.window_selection_failed)
                 }
             }
         })
@@ -775,13 +774,13 @@ class VideoActivity : ComponentActivity() {
         else -> fallback
     }
 
-    private fun signalingFailed(established: AuthenticatedHostConnection, error: Exception) {
+    private fun signalingFailed(established: AuthenticatedHostConnection, error: Throwable, fallback: Int? = null) {
         if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
         else runOnUiThread {
             if (isCurrent(established)) {
                 stopSession(failed = true)
-                if (!textDeliveryUnconfirmed) remote.status = failureStatus(error, remote.status)
+                if (!textDeliveryUnconfirmed) remote.status = failureStatus(error, fallback ?: remote.status)
             }
         }
     }
@@ -801,7 +800,7 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
-            val target = pendingCaptureTarget ?: current?.target
+            val target = pendingCaptureTarget ?: current?.target ?: Picker.WINDOWS.takeIf { windowPicker != null }
             if (target == null || textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
@@ -809,6 +808,7 @@ class VideoActivity : ComponentActivity() {
             val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
             val size = if (pendingCaptureTarget != null) null else current?.size
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
+            if (showingApplicationPicker) showRemoteView()
             remote.windowSelected = target is Selection.Window
             remote.displayPicker = null
             remote.choosingTarget = false

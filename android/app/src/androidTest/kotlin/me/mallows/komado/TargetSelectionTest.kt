@@ -63,6 +63,96 @@ class TargetSelectionTest {
     @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
+    @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
+    @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
+
+    private fun reconnectWhileChoosingAWindow(allowed: Boolean) {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        val watchingAgain = CountDownLatch(1)
+        val original = WindowInfo(7, 320, 240, app.name, "Original document", true, app.id)
+        val replacement = original.copy(id = 8, title = "Replacement document")
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    fun sendWindow(socket: SSLSocket, window: WindowInfo) {
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                    }
+                    fun startWatching(socket: SSLSocket, window: WindowInfo) {
+                        sendWindow(socket, window)
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        startWatching(socket, original)
+                        assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        if (!allowed) {
+                            sendSignal(socket, SignalMessage.ResumeDenied)
+                            assertEquals(-1, socket.inputStream.read())
+                            return@use
+                        }
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        startWatching(socket, replacement)
+                        watchingAgain.countDown()
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        sendWindow(socket, replacement)
+                        assertEquals(SignalMessage.StartWindowControl(replacement.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    val before = hasText(original.title)
+                    compose.waitUntil(15_000) { compose.onAllNodes(before).fetchSemanticsNodes().isNotEmpty() }
+                    disconnect.countDown()
+                    if (allowed) {
+                        assertTrue(watchingAgain.await(15, TimeUnit.SECONDS))
+                        val after = hasText(replacement.title)
+                        compose.waitUntil(15_000) { compose.onAllNodes(after).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(before).assertDoesNotExist()
+                        compose.onNode(after).performClick()
+                        waitForControls()
+                        compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                            .performTouchInput { click(center) }
+                    } else {
+                        val stopped = hasText(context.getString(R.string.reconnect_stopped))
+                        compose.waitUntil(15_000) { compose.onAllNodes(stopped).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(before).assertDoesNotExist()
+                    }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     @Test fun missingFirstFrameReturnsToPickerOnSameConnection() {
         val device = UUID.randomUUID()
