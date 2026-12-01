@@ -69,12 +69,10 @@ class MainActivityComposeTest {
 
     @Test fun addMacRemainsVisibleInLandscape() {
         val activity = compose.activity
-        try {
+        compose.withRestoredOrientation(compose.activityRule.scenario) {
             compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsDisplayed()
-        } finally {
-            compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
     }
 

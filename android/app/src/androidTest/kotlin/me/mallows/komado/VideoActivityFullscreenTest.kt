@@ -120,7 +120,7 @@ class VideoActivityFullscreenTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
         ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-            try {
+            compose.withRestoredOrientation(scenario) {
                 scenario.onActivity { activity ->
                     field(activity, "active").setBoolean(activity, true)
                     field(activity, "firstFrameShown").setBoolean(activity, true)
@@ -145,8 +145,6 @@ class VideoActivityFullscreenTest {
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 compose.waitForIdle()
                 compose.onNodeWithText("その他").assertIsDisplayed()
-            } finally {
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
         }
     }

@@ -32,34 +32,36 @@ class VideoActivityRotationTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
         ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-            fun field(name: String) = VideoActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
-            val viewport = field("viewport")
-            scenario.onActivity { activity ->
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                field("keyboard").set(activity, RemoteKeyboardView(activity, { _, _ -> true }, { true }))
-                (field("remote").get(activity) as RemoteScreenState).apply { available = true; videoReady = true }
-                VideoActivity::class.java.getDeclaredMethod("renderRemoteScreen").apply { isAccessible = true }.invoke(activity)
-            }
-            var initialHeight = 0
-            compose.waitUntil(10_000) {
-                scenario.onActivity {
-                    val video = viewport.get(it) as VideoViewportState
-                    if (it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && video.width > video.height)
-                        initialHeight = video.height
+            compose.withRestoredOrientation(scenario) {
+                fun field(name: String) = VideoActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+                val viewport = field("viewport")
+                scenario.onActivity { activity ->
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    field("keyboard").set(activity, RemoteKeyboardView(activity, { _, _ -> true }, { true }))
+                    (field("remote").get(activity) as RemoteScreenState).apply { available = true; videoReady = true }
+                    VideoActivity::class.java.getDeclaredMethod("renderRemoteScreen").apply { isAccessible = true }.invoke(activity)
                 }
-                initialHeight > 0
-            }
-            compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
-            compose.waitUntil(10_000) {
-                var resized = false
-                scenario.onActivity {
-                    val ime = ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())
-                    val height = (viewport.get(it) as VideoViewportState).height
-                    resized = ime != null && ime.bottom > 0 && height in 1 until initialHeight
+                var initialHeight = 0
+                compose.waitUntil(10_000) {
+                    scenario.onActivity {
+                        val video = viewport.get(it) as VideoViewportState
+                        if (it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && video.width > video.height)
+                            initialHeight = video.height
+                    }
+                    initialHeight > 0
                 }
-                resized
+                compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
+                compose.waitUntil(10_000) {
+                    var resized = false
+                    scenario.onActivity {
+                        val ime = ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())
+                        val height = (viewport.get(it) as VideoViewportState).height
+                        resized = ime != null && ime.bottom > 0 && height in 1 until initialHeight
+                    }
+                    resized
+                }
+                compose.onNodeWithText("Esc").assertIsDisplayed()
             }
-            compose.onNodeWithText("Esc").assertIsDisplayed()
         }
     }
 
@@ -68,7 +70,7 @@ class VideoActivityRotationTest {
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
         val viewportField = VideoActivity::class.java.getDeclaredField("viewport").apply { isAccessible = true }
         ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-            try {
+            compose.withRestoredOrientation(scenario) {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
                 var height = 0
@@ -88,8 +90,6 @@ class VideoActivityRotationTest {
                 compose.onNodeWithText("キーボード").assertIsDisplayed()
                 compose.onNodeWithText("その他").assertIsDisplayed().performClick()
                 compose.onNodeWithText("表示対象を変更").assertIsDisplayed()
-            } finally {
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
         }
     }
@@ -108,25 +108,26 @@ class VideoActivityRotationTest {
         }
         ActivityScenario.launch(VideoActivity::class.java).use { scenario ->
             try {
-                scenario.onActivity { activity ->
-                    original = activity
-                    activity.application.registerActivityLifecycleCallbacks(callbacks)
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                }
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                var landscape = false
-                while (!landscape && System.nanoTime() < deadline) {
+                compose.withRestoredOrientation(scenario) {
                     scenario.onActivity { activity ->
-                        assertSame(original, activity)
-                        landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        original = activity
+                        activity.application.registerActivityLifecycleCallbacks(callbacks)
+                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }
-                    if (!landscape) Thread.sleep(50)
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                    var landscape = false
+                    while (!landscape && System.nanoTime() < deadline) {
+                        scenario.onActivity { activity ->
+                            assertSame(original, activity)
+                            landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        }
+                        if (!landscape) Thread.sleep(50)
+                    }
+                    assertTrue("Landscape configuration was not applied", landscape)
+                    assertEquals(0, stops.get())
                 }
-                assertTrue("Landscape configuration was not applied", landscape)
-                assertEquals(0, stops.get())
             } finally {
                 scenario.onActivity { activity ->
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     activity.application.unregisterActivityLifecycleCallbacks(callbacks)
                 }
             }
