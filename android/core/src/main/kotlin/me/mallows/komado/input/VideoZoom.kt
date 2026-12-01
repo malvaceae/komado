@@ -19,7 +19,6 @@ class VideoZoom {
         if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0 || rotation !in listOf(0, 90, 180, 270)) {
             viewWidth = 0.0
             viewHeight = 0.0
-            reset()
             return false
         }
         val rotated = rotation == 90 || rotation == 270

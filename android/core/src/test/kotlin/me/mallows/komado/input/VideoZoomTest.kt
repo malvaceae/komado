@@ -38,7 +38,21 @@ class VideoZoomTest {
         assertEquals(0.0, zoom.panX)
         assertEquals(-200.0, zoom.panY)
         assertFalse(zoom.layout(0, 400, 400, 200, 0))
-        assertEquals(1.0, zoom.scale)
-        assertEquals(0.0, zoom.panY)
+    }
+
+    @Test fun changingViewportBeforeTheNextFrameKeepsZoomAndClampsPan() {
+        val zoom = VideoZoom()
+        assertTrue(zoom.layout(400, 800, 400, 800, 0))
+        zoom.zoom(2.0, 200.0, 400.0)
+        zoom.pan(170.0, 90.0)
+
+        assertFalse(zoom.layout(800, 400, 0, 0, 0))
+        zoom.zoom(2.0, 400.0, 200.0)
+        zoom.pan(40.0, 40.0)
+
+        assertTrue(zoom.layout(800, 400, 240, 320, 0))
+        assertEquals(2.0, zoom.scale)
+        assertEquals(0.0, zoom.panX)
+        assertEquals(90.0, zoom.panY)
     }
 }
