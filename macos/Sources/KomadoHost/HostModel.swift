@@ -862,9 +862,13 @@ final class HostModel: ObservableObject {
             return
         }
         guard accessibilityStatus() else {
+            route.endCapture()
             accessibilityPermission = false
-            mediaFailed(id: id)
             error = .accessibilityPermission
+            Task { [weak self] in
+                guard let self, self.mediaID == id else { return }
+                await self.disconnectDevice(notifying: .permissionRequired(.accessibility))
+            }
             return
         }
         if case let .clipboard(request) = input {
