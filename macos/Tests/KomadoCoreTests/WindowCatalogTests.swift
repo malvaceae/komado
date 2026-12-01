@@ -10,14 +10,15 @@ final class WindowCatalogTests: XCTestCase {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable") }
         let application = NSApplication.shared
         let originalPolicy = application.activationPolicy()
-        application.setActivationPolicy(.regular)
+        application.setActivationPolicy(.accessory)
         defer { application.setActivationPolicy(originalPolicy) }
         let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 320, height: 240),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Komado catalog test"
-        window.level = .floating
-        window.orderFrontRegardless()
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.orderBack(nil)
         defer { window.close() }
 
         let windowID = CGWindowID(window.windowNumber)
