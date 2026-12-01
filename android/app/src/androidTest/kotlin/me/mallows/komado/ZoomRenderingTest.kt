@@ -175,10 +175,12 @@ class ZoomRenderingTest {
                 }
                 instrumentation.waitForIdleSync()
                 var before = sample(origin[0] + side / 4, origin[1] + side / 2)
+                var stripe = sample(origin[0] + side * 2 / 5, origin[1] + side / 2)
                 for (i in 0 until 20) {
-                    if (Color.red(before) < 80) break
+                    if (Color.red(before) < 80 && Color.red(stripe) > 180) break
                     Thread.sleep(50)
                     before = sample(origin[0] + side / 4, origin[1] + side / 2)
+                    stripe = sample(origin[0] + side * 2 / 5, origin[1] + side / 2)
                 }
                 scenario.onActivity { viewport!!.zoomBy(2.0) }
                 instrumentation.waitForIdleSync()
@@ -189,7 +191,7 @@ class ZoomRenderingTest {
                     Thread.sleep(50)
                 }
                 val outside = sample(origin[0] - 20, origin[1] + side / 2)
-                assertTrue("Synthetic dark stripe was not rendered (red=${Color.red(before)})", Color.red(before) < 80)
+                assertTrue("Original stripes were not visible", Color.red(before) < 80 && Color.red(stripe) > 180)
                 assertTrue("Zoom did not expose the bright stripe", Color.red(after) > 180)
                 assertTrue("Video escaped the viewport", Color.red(outside) > 180 && Color.green(outside) < 50)
                 val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
