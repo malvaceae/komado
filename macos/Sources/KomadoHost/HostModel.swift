@@ -612,13 +612,6 @@ final class HostModel: ObservableObject {
                         guard CaptureGeometry(revision: 1, bounds: bounds) != nil else { throw HostMediaSession.SessionError.creationFailed }
                         self.controlDisplayID = displayID
                         self.controlBounds = bounds
-                        self.pointerDispatcher = PointerClickDispatcher()
-                        self.textDispatcher = KeyboardTextDispatcher()
-                        self.keyDispatcher = KeyboardKeyDispatcher()
-                        self.scrollDispatcher = PointerScrollDispatcher()
-                        self.dragDispatcher = PointerDragDispatcher()
-                        self.moveDispatcher = PointerMoveDispatcher()
-                        self.controllingScreen = true
                     }
                     captured = try await DisplayCapture.start(display: display, source: session.videoSource, route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
@@ -641,13 +634,6 @@ final class HostModel: ObservableObject {
                         self.controlBounds = bounds
                         self.controlApplication = (application.processID, bundleIdentifier)
                         _ = NSRunningApplication(processIdentifier: application.processID)?.activate(options: [])
-                        self.pointerDispatcher = PointerClickDispatcher()
-                        self.textDispatcher = KeyboardTextDispatcher()
-                        self.keyDispatcher = KeyboardKeyDispatcher()
-                        self.scrollDispatcher = PointerScrollDispatcher()
-                        self.dragDispatcher = PointerDragDispatcher()
-                        self.moveDispatcher = PointerMoveDispatcher()
-                        self.controllingScreen = true
                     }
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
                                                               route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
@@ -668,13 +654,6 @@ final class HostModel: ObservableObject {
                             throw HostMediaSession.SessionError.creationFailed
                         }
                         self.controlWindow = WindowControlSafety(target: snapshot)
-                        self.pointerDispatcher = PointerClickDispatcher()
-                        self.textDispatcher = KeyboardTextDispatcher()
-                        self.keyDispatcher = KeyboardKeyDispatcher()
-                        self.scrollDispatcher = PointerScrollDispatcher()
-                        self.dragDispatcher = PointerDragDispatcher()
-                        self.moveDispatcher = PointerMoveDispatcher()
-                        self.controllingScreen = true
                     }
                     self.sharingDisplayName = "\(info.application) — \(info.title)"
                     self.sharingWindow = true
@@ -684,6 +663,15 @@ final class HostModel: ObservableObject {
                 }
                 guard self.mediaID == id, !Task.isCancelled else { try? await captured.stop(); return }
                 self.capture = captured
+                if target.isControl {
+                    self.pointerDispatcher = PointerClickDispatcher()
+                    self.textDispatcher = KeyboardTextDispatcher()
+                    self.keyDispatcher = KeyboardKeyDispatcher()
+                    self.scrollDispatcher = PointerScrollDispatcher()
+                    self.dragDispatcher = PointerDragDispatcher()
+                    self.moveDispatcher = PointerMoveDispatcher()
+                    self.controllingScreen = true
+                }
                 self.updateAudioCapture()
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
