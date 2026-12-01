@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,17 +195,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 item { MoreAction(R.string.trackpad_sensitivity, state.trackpadEnabled && state.trackpadAvailable) { more = false; actions.editTrackpadSettings() } }
                 item { MoreAction(R.string.clipboard_send, state.clipboardAvailable) { more = false; actions.sendClipboard() } }
                 item { MoreAction(R.string.clipboard_receive, state.clipboardAvailable) { more = false; actions.receiveClipboard() } }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.clipboard_automatic), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = state.automaticClipboard, onCheckedChange = actions.automaticClipboard, enabled = state.available)
-                    }
-                }
+                item { MoreSwitch(R.string.clipboard_automatic, state.automaticClipboard, state.available, actions.automaticClipboard) }
                 if (state.windowSelected) item {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.resize_window_automatically), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = state.resizeWindow, onCheckedChange = actions.resizeWindow, enabled = state.available)
-                    }
+                    MoreSwitch(R.string.resize_window_automatically, state.resizeWindow, state.available, actions.resizeWindow)
                 }
             }
             item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
@@ -266,6 +260,15 @@ private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick
             Icon(painterResource(icon), contentDescription = null)
             Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun MoreSwitch(label: Int, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+        .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
