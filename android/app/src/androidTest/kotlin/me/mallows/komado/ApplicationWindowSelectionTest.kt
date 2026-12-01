@@ -182,9 +182,9 @@ class ApplicationWindowSelectionTest {
                 val secondBounds = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
                 assertTrue(secondBounds.left > firstBounds.left && secondBounds.top == firstBounds.top)
                 compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
-                val searchBottom = compose.onNodeWithText(context.getString(R.string.application_search)).getUnclippedBoundsInRoot().bottom
-                val headingTop = compose.onNodeWithText(context.getString(R.string.applications)).getUnclippedBoundsInRoot().top
-                assertTrue(headingTop >= searchBottom)
+                val search = compose.onNodeWithText(context.getString(R.string.application_search)).getUnclippedBoundsInRoot()
+                val heading = compose.onNodeWithText(context.getString(R.string.applications)).getUnclippedBoundsInRoot()
+                assertTrue(heading.top >= search.bottom || heading.right <= search.left)
                 compose.onNodeWithText("Resident").assertDoesNotExist()
                 compose.onNodeWithText(context.getString(R.string.application_search)).performTextInput("Second")
                 compose.onNodeWithText("First").assertDoesNotExist()
@@ -193,6 +193,9 @@ class ApplicationWindowSelectionTest {
                 update.countDown()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Third").fetchSemanticsNodes().isNotEmpty() }
                 assertTrue(watchingAfterUpdate.await(10, TimeUnit.SECONDS))
+                val thirdBounds = compose.onNodeWithText("Third").getUnclippedBoundsInRoot()
+                val secondAfterUpdate = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
+                assertTrue(thirdBounds.left > secondAfterUpdate.left && thirdBounds.top == secondAfterUpdate.top)
                 compose.onNodeWithText("Second").performClick()
                 assertTrue(watchingAfterSelection.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithText("Second").assertDoesNotExist()

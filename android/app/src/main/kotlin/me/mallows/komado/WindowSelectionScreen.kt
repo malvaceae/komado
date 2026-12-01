@@ -12,10 +12,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -39,13 +41,20 @@ internal fun WindowSelectionScreen(
     onWindow: (WindowInfo) -> Unit,
     onWindowAction: (WindowInfo, WindowAction) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    val configuration = LocalConfiguration.current
+    val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+    var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
     }
     Scaffold(topBar = {
-        TopAppBar(title = { Text(hostName) }, navigationIcon = {
+        TopAppBar(title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(hostName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (shortLandscape) ConnectedStatus()
+            }
+        }, navigationIcon = {
             IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
             }
@@ -64,31 +73,29 @@ internal fun WindowSelectionScreen(
         })
     }, bottomBar = {
         TextButton(onClick = onDesktop, enabled = !loading,
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
                 Text(stringResource(R.string.open_desktop))
             }
         }
     }) { padding ->
-        LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+        LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding).wrapContentWidth().widthIn(max = 720.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (shortLandscape) 4.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
-                        Text(stringResource(R.string.host_connected), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (shortLandscape) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium)
+                            ApplicationSearch(query, onChange = { query = it }, modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        ConnectedStatus()
+                        ApplicationSearch(query, onChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                        Text(stringResource(R.string.applications), modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.titleMedium)
                     }
-                    TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                        singleLine = true, label = { Text(stringResource(R.string.application_search)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-                        shape = MaterialTheme.shapes.large,
-                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
-                    Text(stringResource(R.string.applications), modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.titleMedium)
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
@@ -98,11 +105,12 @@ internal fun WindowSelectionScreen(
             }
             items(visible, key = { it.id }) { window ->
                 Box(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = 138.dp).clickable(enabled = !loading) { onWindow(window) }
-                        .padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = if (shortLandscape) 92.dp else 138.dp).clickable(enabled = !loading) { onWindow(window) }
+                        .padding(horizontal = 4.dp, vertical = if (shortLandscape) 4.dp else 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val icon = icons[window.applicationId]
-                        if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(50.dp))
-                        else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(50.dp),
+                        val iconSize = if (shortLandscape) 40.dp else 50.dp
+                        if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(iconSize))
+                        else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(iconSize),
                             tint = MaterialTheme.colorScheme.primary)
                         Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -133,4 +141,23 @@ internal fun WindowSelectionScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ConnectedStatus() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
+        Text(stringResource(R.string.host_connected), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifier: Modifier) {
+    TextField(value = query, onValueChange = onChange, modifier = modifier,
+        singleLine = true, label = { Text(stringResource(R.string.application_search)) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+        shape = MaterialTheme.shapes.large,
+        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
 }
