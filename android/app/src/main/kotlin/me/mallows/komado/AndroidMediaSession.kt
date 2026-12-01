@@ -6,6 +6,8 @@ import android.os.Looper
 import me.mallows.komado.protocol.CaptureReadyCodec
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerClickCodec
+import me.mallows.komado.protocol.PointerMove
+import me.mallows.komado.protocol.PointerMoveCodec
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextPostedCodec
@@ -66,8 +68,8 @@ internal class AndroidMediaSession(
     private var lastSentSequence = 0L
     private var channel: DataChannel? = null
     private val timeout = Runnable { fail() }
-    private var pendingMove: me.mallows.komado.protocol.PointerMove? = null
-    private val retryMove = Runnable { flushMove() }
+    private data class PendingMove(val sequence: Long, val frame: ByteArray)
+    @Volatile private var pendingMove: PendingMove? = null
     private enum class ClipboardExpected { GET, PREPARE, SET, AUTO_START, AUTO_POLL, AUTO_PREPARE, AUTO_SET }
     private data class PendingClipboard(val sequence: Long, val expected: ClipboardExpected)
     private var pendingClipboard: PendingClipboard? = null
@@ -272,32 +274,19 @@ internal class AndroidMediaSession(
         listener.onClipboardResponse(response)
     }
 
-    fun sendMove(move: me.mallows.komado.protocol.PointerMove): Boolean {
+    fun sendMove(move: PointerMove): Boolean {
         checkMainThread()
-        if (state != State.ANSWER_READY || captureRevision != move.captureRevision || move.sequence <= lastSentSequence ||
-            (pendingMove != null && move.sequence <= pendingMove!!.sequence) || !connected) return false
-        val current = channel ?: return false
-        if (current.state() != DataChannel.State.OPEN || runCatching { me.mallows.komado.protocol.PointerMoveCodec.encode(move) }.isFailure) return false
-        if (current.bufferedAmount() >= 65_536) {
-            if (pendingMove == null || move.sequence > pendingMove!!.sequence) pendingMove = move
-            handler.removeCallbacks(retryMove)
-            handler.postDelayed(retryMove, 50)
-            return true
-        }
-        pendingMove = null
-        handler.removeCallbacks(retryMove)
-        return sendInput(move.sequence, move.captureRevision) { me.mallows.komado.protocol.PointerMoveCodec.encode(move) }
+        val current = inputChannel(move.sequence, move.captureRevision) ?: return false
+        if (move.sequence <= (pendingMove?.sequence ?: 0L)) return false
+        val frame = try { PointerMoveCodec.encode(move) } catch (_: PointerMoveCodec.MessageException) { return false }
+        // バッファの減少通知を取り逃がさないよう、残量を読む前に移動を保留する。
+        pendingMove = PendingMove(move.sequence, frame)
+        return flushMove(current)
     }
 
-    private fun flushMove() {
-        val move = pendingMove ?: return
-        if (move.sequence <= lastSentSequence) { pendingMove = null; return }
-        val current = channel
-        if (state != State.ANSWER_READY || captureRevision != move.captureRevision || !connected ||
-            current == null || current.state() != DataChannel.State.OPEN) { pendingMove = null; fail(); return }
-        if (current.bufferedAmount() >= 65_536) { handler.postDelayed(retryMove, 50); return }
-        pendingMove = null
-        if (!sendInput(move.sequence, move.captureRevision) { me.mallows.komado.protocol.PointerMoveCodec.encode(move) }) fail()
+    private fun flushMove(current: DataChannel): Boolean {
+        val move = pendingMove ?: return true
+        return current.bufferedAmount() > 0 || sendFrame(current, move.sequence, move.frame)
     }
 
     private fun inputChannel(sequence: Long, revision: Long): DataChannel? {
@@ -312,8 +301,12 @@ internal class AndroidMediaSession(
         return sendFrame(current, sequence, data)
     }
 
-    private fun sendFrame(current: DataChannel, sequence: Long, data: ByteArray): Boolean =
-        current.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)).also { if (it) lastSentSequence = sequence }
+    private fun sendFrame(current: DataChannel, sequence: Long, data: ByteArray): Boolean {
+        if (!current.send(DataChannel.Buffer(ByteBuffer.wrap(data), false))) return false
+        lastSentSequence = sequence
+        if (pendingMove?.let { it.sequence <= sequence } == true) pendingMove = null
+        return true
+    }
 
     private fun fail(transport: Boolean = false) {
         if (state == State.CLOSED) return
@@ -328,7 +321,6 @@ internal class AndroidMediaSession(
         if (state == State.CLOSED) return
         state = State.CLOSED
         handler.removeCallbacks(timeout)
-        handler.removeCallbacks(retryMove)
         handler.removeCallbacks(clipboardTimeout)
         handler.removeCallbacks(textTimeout)
         pendingMove = null
@@ -394,7 +386,13 @@ internal class AndroidMediaSession(
                     }
                 }
                 dataChannel.registerObserver(object : DataChannel.Observer {
-                    override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                    override fun onBufferedAmountChange(previousAmount: Long) {
+                        if (pendingMove != null) postIfOpen {
+                            if (channel === dataChannel && dataChannel.state() == DataChannel.State.OPEN && !flushMove(dataChannel)) {
+                                fail()
+                            }
+                        }
+                    }
                     override fun onStateChange() = checkChannelState()
                     override fun onMessage(buffer: DataChannel.Buffer) {
                         if (buffer.binary || buffer.data.remaining() !in 1..ClipboardCodec.MAX_MESSAGE_BYTES) {
