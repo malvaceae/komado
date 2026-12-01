@@ -27,7 +27,7 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 @MainActor
 final class DisplayCapture {
     enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable }
-    enum StopReason: Sendable { case sourceUnavailable, userStopped, failed }
+    enum StopReason: Sendable { case sourceUnavailable, audioUnavailable, userStopped, failed }
 
     private let stream: SCStream
     private let bridge: DisplayFrameBridge
@@ -111,9 +111,14 @@ final class DisplayCapture {
     }
 
     func setAudioEnabled(_ value: Bool) async throws {
-        guard !stopped else { return }
+        guard !stopped, configuration.capturesAudio != value else { return }
+        let previous = configuration.capturesAudio
         configuration.capturesAudio = value
-        try await stream.updateConfiguration(configuration)
+        do { try await stream.updateConfiguration(configuration) }
+        catch {
+            configuration.capturesAudio = previous
+            throw error
+        }
     }
 
     static func dimensions(width: Int, height: Int, scale: Double = 1, resolution: CaptureResolution = .standard) throws -> (width: Int, height: Int) {
@@ -187,6 +192,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         switch (error as? SCStreamError)?.code {
         case .noCaptureSource, .noDisplayList, .noWindowList: captureFailed(.sourceUnavailable)
+        case .failedToStartAudioCapture, .failedToStopAudioCapture: captureFailed(.audioUnavailable)
         case .userStopped, .userDeclined: captureFailed(.userStopped)
         default: captureFailed()
         }

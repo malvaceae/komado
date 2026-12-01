@@ -65,9 +65,11 @@ final class HostModel: ObservableObject {
     @Published var allowClipboardAutomatic = false {
         didSet { if !allowClipboardAutomatic { clipboardTransfer.stopAutomatic() } }
     }
+    @Published private(set) var audioSharingFailed = false
     @Published var allowAudioSharing = false {
         didSet {
-            if !allowAudioSharing { mediaSession?.audioCapture.setEnabled(false) }
+            if allowAudioSharing { audioSharingFailed = false }
+            else { mediaSession?.audioCapture.setEnabled(false) }
             updateAudioCapture()
         }
     }
@@ -447,6 +449,7 @@ final class HostModel: ObservableObject {
                 resizedWindow = nil
                 allowClipboardSharing = false
                 allowAudioSharing = false
+                audioSharingFailed = false
                 connectedSession = nil
                 connectedDevice = nil
             }
@@ -709,6 +712,11 @@ final class HostModel: ObservableObject {
         guard mediaID == id else { return }
         if stopped == .userStopped { mediaFailed(id: id); return }
         guard !captureInvalidated else { return }
+        if stopped == .audioUnavailable {
+            audioCaptureFailed()
+            await invalidateCapture(id: id, unavailable: false)
+            return
+        }
         if let display = captureDisplay {
             let current = CaptureDisplay.current(display.id)
             if current != display {
@@ -759,20 +767,27 @@ final class HostModel: ObservableObject {
         audioUpdate = Task { [weak self] in
             guard let self else { return }
             defer { if self.mediaID == id { self.audioUpdate = nil } }
-            do {
-                while !Task.isCancelled && self.mediaID == id {
-                    let enabled = self.allowAudioSharing
-                    try await captured.setAudioEnabled(enabled)
+            while !Task.isCancelled && self.mediaID == id && !self.captureInvalidated {
+                let enabled = self.allowAudioSharing
+                do { try await captured.setAudioEnabled(enabled) }
+                catch {
                     guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                    if enabled == self.allowAudioSharing {
-                        session.audioCapture.setEnabled(enabled)
-                        return
-                    }
+                    self.audioCaptureFailed()
+                    if !enabled { await self.invalidateCapture(id: id, unavailable: false) }
+                    return
                 }
-            } catch {
-                if !Task.isCancelled, !self.captureInvalidated { self.mediaFailed(id: id) }
+                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
+                if enabled == self.allowAudioSharing {
+                    session.audioCapture.setEnabled(enabled)
+                    return
+                }
             }
         }
+    }
+
+    private func audioCaptureFailed() {
+        allowAudioSharing = false
+        audioSharingFailed = true
     }
 
     private func stopInactiveSession(id: UUID) {
@@ -1011,7 +1026,10 @@ final class HostModel: ObservableObject {
         sleepActivity = nil
         let current = capture
         capture = nil
-        if !preserveControl { allowAudioSharing = false }
+        if !preserveControl {
+            allowAudioSharing = false
+            audioSharingFailed = false
+        }
         let priorCleanup = mediaCleanup
         if previousTask != nil || current != nil || resize != nil {
             let cleanup = Task {

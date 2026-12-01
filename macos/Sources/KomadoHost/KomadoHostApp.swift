@@ -158,7 +158,15 @@ private struct HostView: View {
                     }
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
-                            switchRow("音声を共有", isOn: $model.allowAudioSharing)
+                            switchRow(audioSharingTitle, isOn: $model.allowAudioSharing)
+                            if model.sharingWindow {
+                                Text("同じアプリのほかのウインドウの音声も含みます。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if model.audioSharingFailed {
+                                Text("音声を共有できませんでした。オンにすると再試行できます。")
+                                    .font(.caption).foregroundStyle(.red)
+                            }
                             switchRow("クリップボードを共有", isOn: $model.allowClipboardSharing)
                             switchRow("クリップボードを自動同期", isOn: $model.allowClipboardAutomatic)
                                 .disabled(!model.allowClipboardSharing)
@@ -284,6 +292,11 @@ private struct HostView: View {
                     .disabled(model.busy)
             }
         }
+    }
+
+    private var audioSharingTitle: String {
+        guard model.sharingScreen else { return "音声を共有" }
+        return model.sharingApplication || model.sharingWindow ? "アプリの音声を共有" : "システム音声を共有"
     }
 
     private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
