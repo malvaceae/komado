@@ -4,7 +4,7 @@ internal class ClipboardChangeGuard(private val initialTimestamp: Long?) {
     var changed = false
         private set
 
-    fun afterRegistration(timestamp: Long?) {
+    fun compareTimestamp(timestamp: Long?) {
         if (timestamp != initialTimestamp) changed = true
     }
 

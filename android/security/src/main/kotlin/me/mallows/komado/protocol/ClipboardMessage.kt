@@ -25,6 +25,7 @@ sealed interface ClipboardResult {
     data object Unchanged : ClipboardResult
     data object Unavailable : ClipboardResult
     data object Busy : ClipboardResult
+    data object Changed : ClipboardResult
     data class Text(val value: String) : ClipboardResult
 }
 data class ClipboardResponse(val sequence: Long, val result: ClipboardResult)
@@ -85,6 +86,7 @@ object ClipboardCodec {
             f[3] == "unchanged" && f.size == 4 -> ClipboardResult.Unchanged
             f[3] == "unavailable" && f.size == 4 -> ClipboardResult.Unavailable
             f[3] == "busy" && f.size == 4 -> ClipboardResult.Busy
+            f[3] == "changed" && f.size == 4 -> ClipboardResult.Changed
             f[3] == "text" && f.size == 5 && validText(f[4]) -> ClipboardResult.Text(f[4])
             else -> throw MessageException()
         }
@@ -102,6 +104,7 @@ object ClipboardCodec {
             ClipboardResult.Unchanged -> fields.add("unchanged")
             ClipboardResult.Unavailable -> fields.add("unavailable")
             ClipboardResult.Busy -> fields.add("busy")
+            ClipboardResult.Changed -> fields.add("changed")
             is ClipboardResult.Text -> { fields.add("text"); fields.add(result.value) }
         }
         return encode(fields).also { if (decodeResponse(it) != value) throw MessageException() }

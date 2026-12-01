@@ -39,6 +39,20 @@ final class ClipboardTransferTests: XCTestCase {
         XCTAssertTrue(pasteboard.writeObjects([NSURL(fileURLWithPath: "/tmp/komado-test-file")]))
         XCTAssertEqual(transfer.execute(.get, allowed: true, busy: false, now: 26), .unavailable)
     }
+
+    @MainActor func testCopyMadeDuringManualTransferIsPreserved() {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("me.mallows.komado.test.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let transfer = ClipboardTransfer(pasteboard: pasteboard)
+        XCTAssertEqual(transfer.execute(.prepare, allowed: true, busy: false, now: 1), .ready)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("Mac copy", forType: .string))
+        XCTAssertEqual(transfer.execute(.set("Android copy"), allowed: true, busy: false, now: 1.1), .changed)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Mac copy")
+        XCTAssertEqual(transfer.execute(.prepare, allowed: true, busy: false, now: 2), .ready)
+        XCTAssertEqual(transfer.execute(.set("Android copy"), allowed: true, busy: false, now: 2.1), .ok)
+    }
+
     @MainActor func testAutomaticSyncRequiresConsentSkipsSensitiveAndAvoidsEcho() {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("me.mallows.komado.test.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
@@ -67,4 +81,32 @@ final class ClipboardTransferTests: XCTestCase {
         XCTAssertEqual(transfer.execute(.autoPoll, allowed: true, busy: false, automaticAllowed: true, now: 11), .unavailable)
     }
 
+    @MainActor func testAutomaticTransferPreservesConcurrentMacCopies() {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("me.mallows.komado.test.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let transfer = ClipboardTransfer(pasteboard: pasteboard)
+        func execute(_ operation: ClipboardRequest.Operation, at now: TimeInterval) -> ClipboardResponse.Result {
+            transfer.execute(operation, allowed: true, busy: false, automaticAllowed: true, now: now)
+        }
+        XCTAssertEqual(execute(.autoStart, at: 1), .started)
+        XCTAssertEqual(execute(.autoPrepare, at: 2), .ready)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("New Mac copy", forType: .string))
+        XCTAssertEqual(execute(.autoSet("Android copy"), at: 2.1), .changed)
+        XCTAssertEqual(pasteboard.string(forType: .string), "New Mac copy")
+        XCTAssertEqual(execute(.autoPoll, at: 3), .unchanged)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("Another Mac copy", forType: .string))
+        XCTAssertEqual(execute(.autoPrepare, at: 4), .changed)
+        XCTAssertEqual(execute(.autoSet("Android copy"), at: 4.1), .unavailable)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Another Mac copy")
+        XCTAssertEqual(execute(.autoPoll, at: 5), .unchanged)
+        XCTAssertEqual(execute(.autoPrepare, at: 6), .ready)
+        XCTAssertEqual(execute(.autoSet("New Android copy"), at: 6.1), .ok)
+        XCTAssertEqual(pasteboard.string(forType: .string), "New Android copy")
+        XCTAssertEqual(execute(.autoPrepare, at: 7), .ready)
+        transfer.stopAutomatic()
+        XCTAssertEqual(execute(.autoSet("Previous session"), at: 7.1), .unavailable)
+        XCTAssertEqual(pasteboard.string(forType: .string), "New Android copy")
+    }
 }

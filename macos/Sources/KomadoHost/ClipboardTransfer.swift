@@ -5,7 +5,7 @@ import KomadoCore
 final class ClipboardTransfer {
     private enum Preparation { case manual, automatic }
     private let pasteboard: NSPasteboard
-    private var prepared: (until: TimeInterval, mode: Preparation)?
+    private var prepared: (until: TimeInterval, mode: Preparation, changeCount: Int)?
     private var lastRequest: TimeInterval?
     private var automatic = false
     private var automaticChangeCount: Int?
@@ -41,9 +41,15 @@ final class ClipboardTransfer {
         }
         if isSet {
             let expected: Preparation = isAutomatic ? .automatic : .manual
-            let valid = prepared.map { now <= $0.until && $0.mode == expected } ?? false
+            let preparation = prepared
             prepared = nil
-            guard valid, !isAutomatic || automatic else { return .unavailable }
+            guard let preparation, now <= preparation.until, preparation.mode == expected,
+                  !isAutomatic || automatic else { return .unavailable }
+            let current = pasteboard.changeCount
+            guard preparation.changeCount == current else {
+                if isAutomatic { automaticChangeCount = current }
+                return .changed
+            }
         } else {
             prepared = nil
         }
@@ -52,7 +58,7 @@ final class ClipboardTransfer {
         guard !busy, !rateLimited else { return .busy }
         switch operation {
         case .prepare:
-            prepared = (now + 10, .manual)
+            prepared = (now + 10, .manual, pasteboard.changeCount)
             return .ready
         case .autoStart:
             automatic = true
@@ -60,7 +66,12 @@ final class ClipboardTransfer {
             return .started
         case .autoPrepare:
             guard automatic else { return .unavailable }
-            prepared = (now + 10, .automatic)
+            let current = pasteboard.changeCount
+            guard automaticChangeCount == current else {
+                automaticChangeCount = current
+                return .changed
+            }
+            prepared = (now + 10, .automatic, current)
             return .ready
         case .get:
             let before = pasteboard.changeCount

@@ -384,7 +384,7 @@
           }
         },
         {
-          "const": "unchanged"
+          "enum": ["unchanged", "changed"]
         }
       ],
       "minItems": 4,

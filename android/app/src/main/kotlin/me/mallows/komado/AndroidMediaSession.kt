@@ -228,6 +228,8 @@ internal class AndroidMediaSession(
         if (response.sequence != pending.sequence) return
         val valid = when (response.result) {
             ClipboardResult.Unavailable, ClipboardResult.Busy -> true
+            ClipboardResult.Changed -> pending.expected == ClipboardExpected.SET ||
+                pending.expected == ClipboardExpected.AUTO_PREPARE || pending.expected == ClipboardExpected.AUTO_SET
             ClipboardResult.Ok -> pending.expected == ClipboardExpected.SET || pending.expected == ClipboardExpected.AUTO_SET
             ClipboardResult.Ready -> pending.expected == ClipboardExpected.PREPARE || pending.expected == ClipboardExpected.AUTO_PREPARE
             ClipboardResult.Started -> pending.expected == ClipboardExpected.AUTO_START
