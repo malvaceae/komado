@@ -25,6 +25,8 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 
+class DeviceAuthenticationRejected : SecurityException("The host rejected device authentication")
+
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 
 /** A host-authenticated TLS connection whose device handshake has succeeded. */
@@ -483,10 +485,13 @@ class AuthenticatedHostConnection private constructor(
             }
         }
 
+        private fun receiveAuthentication(socket: SSLSocket): SignalMessage =
+            receive(socket).also { if (it == SignalMessage.Rejected) throw DeviceAuthenticationRejected() }
+
         private fun completeHandshake(socket: SSLSocket, signingKey: DeviceSigningKey): UUID {
-            val challenge = receive(socket) as? SignalMessage.Challenge ?: throw IOException("Expected authentication challenge")
+            val challenge = receiveAuthentication(socket) as? SignalMessage.Challenge ?: throw IOException("Expected authentication challenge")
             send(socket, SignalMessage.Proof(signingKey.signChallenge(challenge.value)))
-            val accepted = receive(socket) as? SignalMessage.Accepted ?: throw IOException("Authentication rejected")
+            val accepted = receiveAuthentication(socket) as? SignalMessage.Accepted ?: throw IOException("Authentication rejected")
             return accepted.deviceID
         }
 

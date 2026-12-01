@@ -569,6 +569,37 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
+    @Test fun explicitAuthenticationRejectionStopsReconnectBeforeOrAfterProof() {
+        withServer { server, fingerprint ->
+            val executor = Executors.newSingleThreadExecutor()
+            val device = UUID.randomUUID()
+            key.getOrCreatePublicKeyDER()
+            try {
+                val task = executor.submit {
+                    for (challenge in listOf(false, true)) {
+                        (server.accept() as SSLSocket).use { socket ->
+                            socket.soTimeout = 10_000
+                            assertEquals(SignalMessage.Authenticate(device), receive(socket))
+                            if (challenge) {
+                                send(socket, SignalMessage.Challenge(ByteArray(32)))
+                                assertTrue(receive(socket) is SignalMessage.Proof)
+                            }
+                            send(socket, SignalMessage.Rejected)
+                        }
+                    }
+                }
+                repeat(2) {
+                    assertThrows(DeviceAuthenticationRejected::class.java) {
+                        AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, device, key)
+                    }
+                }
+                task.get(20, TimeUnit.SECONDS)
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun mismatchedPinIsRejectedBeforeDeviceKeyCreation() {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()

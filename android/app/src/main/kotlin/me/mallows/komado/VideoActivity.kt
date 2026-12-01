@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import me.mallows.komado.network.DeviceAuthenticationRejected
 import me.mallows.komado.network.HostPermissionException
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.network.AuthenticatedHostConnection
@@ -250,6 +251,8 @@ class VideoActivity : ComponentActivity() {
                     else -> Target.MAIN
                 }
                 prepareTarget(established, target)
+            } catch (_: DeviceAuthenticationRejected) {
+                runOnUiThread { if (active) registrationRejected() }
             } catch (_: Exception) { showFailure() }
         }
     }
@@ -851,7 +854,8 @@ class VideoActivity : ComponentActivity() {
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
                     if (active && reconnecting) {
-                        if (error is SSLHandshakeException || error is SecurityException) stopSession(failed = true)
+                        if (error is DeviceAuthenticationRejected) registrationRejected()
+                        else if (error is SSLHandshakeException || error is SecurityException) stopSession(failed = true)
                         else {
                             remote.status = R.string.screen_reconnecting
                             mainHandler.postDelayed(retryConnection, 8_000)
@@ -887,6 +891,12 @@ class VideoActivity : ComponentActivity() {
         executor.shutdownNow()
         switchExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun registrationRejected() {
+        stopSession(failed = true)
+        remote.retryAvailable = false
+        remote.status = R.string.device_authentication_rejected
     }
 
     private fun showFailure() {
