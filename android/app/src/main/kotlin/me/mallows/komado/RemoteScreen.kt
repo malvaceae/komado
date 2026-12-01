@@ -232,7 +232,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     }
     state.statisticsMessage?.let { message ->
         AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },
-            text = { Text(message) }, confirmButton = { TextButton(onClick = actions.dismissStatistics) { Text(stringResource(R.string.close_screen)) } })
+            text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = actions.dismissStatistics) { Text(stringResource(R.string.close_screen)) } })
     }
     state.trackpadSettings?.let { settings ->
         val cursor = remember(settings) { SliderState(value = settings.cursor.toFloat(), trackRange = 50f..200f) }

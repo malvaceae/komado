@@ -5,7 +5,7 @@ import org.webrtc.RTCStats
 /** Addresses and connection identifiers do not leave this parser. */
 internal data class VideoStatistics(val width: Int?, val height: Int?, val framesPerSecond: Double?,
                                     val roundTripSeconds: Double?, val codec: String?, val decoder: String?,
-                                    val packetLossPercent: Double?, val framesDropped: Double?) {
+                                    val packetLossPercent: Double?, val framesDropped: Double?, val iceState: String?) {
     private data class ReceiveSample(val stream: String, val timestampUs: Double, val bytes: Double)
     private var receiveSample: ReceiveSample? = null
 
@@ -48,7 +48,8 @@ internal data class VideoStatistics(val width: Int?, val height: Int?, val frame
             val lost = count("packetsLost")
             val packetLoss = if (received != null && lost != null && received + lost > 0)
                 lost / (received + lost) * 100 else null
-            return VideoStatistics(width, height, fps, rtt, codec, decoder, packetLoss, count("framesDropped")).also { result ->
+            val iceState = transport?.members?.get("iceState") as? String
+            return VideoStatistics(width, height, fps, rtt, codec, decoder, packetLoss, count("framesDropped"), iceState).also { result ->
                 val bytes = count("bytesReceived")
                 if (inbound != null && bytes != null && inbound.timestampUs.isFinite()) {
                     result.receiveSample = ReceiveSample(inbound.id, inbound.timestampUs, bytes)

@@ -475,6 +475,7 @@ class AndroidMediaSessionTest {
                 }
                 assertEquals(320, snapshot.width)
                 assertEquals(240, snapshot.height)
+                assertTrue("ICE should be connected for the received video", snapshot.iceState in setOf("connected", "completed"))
                 assertTrue("Video codec should be reported", snapshot.codec != null)
                 assertTrue("Video packet loss should be reported", snapshot.packetLossPercent != null)
                 assertTrue("Dropped video frames should be reported", snapshot.framesDropped != null)

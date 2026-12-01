@@ -1180,7 +1180,8 @@ class VideoActivity : ComponentActivity() {
                         val bitrate = previous?.let { snapshot.receiveBitsPerSecond(it) }
                             ?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: unknown
                         remote.statisticsMessage = getString(R.string.statistics_message, size, fps, rtt,
-                            snapshot.codec ?: unknown, snapshot.decoder ?: unknown, packetLoss, dropped, bitrate)
+                            snapshot.codec ?: unknown, snapshot.decoder ?: unknown, packetLoss, dropped, bitrate,
+                            snapshot.iceState ?: unknown)
                         previous = snapshot
                         mainHandler.postDelayed(refresh, 1_000)
                     }

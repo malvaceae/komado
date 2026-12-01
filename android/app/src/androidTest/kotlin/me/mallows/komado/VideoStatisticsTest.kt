@@ -17,12 +17,13 @@ class VideoStatisticsTest {
                 "frameHeight" to 720, "framesPerSecond" to 29.5, "codecId" to "codec", "decoderImplementation" to "ExampleDecoder",
                 "packetsReceived" to 90, "packetsLost" to 10, "framesDropped" to 3)),
             stat("codec", "codec", mapOf("mimeType" to "video/H264")),
-            stat("transport", "transport", mapOf("selectedCandidatePairId" to "selected")),
+            stat("transport", "transport", mapOf("selectedCandidatePairId" to "selected", "iceState" to "completed")),
+            stat("transport", "otherTransport", mapOf("iceState" to "failed")),
             stat("candidate-pair", "selected", mapOf("currentRoundTripTime" to 0.042)),
             stat("candidate-pair", "other", mapOf("currentRoundTripTime" to 9.0)),
             stat("inbound-rtp", "audio", mapOf("kind" to "audio")),
         ).associateBy { it.id }
-        assertEquals(VideoStatistics(1280, 720, 29.5, 0.042, "H264", "ExampleDecoder", 10.0, 3.0), VideoStatistics.from(stats))
+        assertEquals(VideoStatistics(1280, 720, 29.5, 0.042, "H264", "ExampleDecoder", 10.0, 3.0, "completed"), VideoStatistics.from(stats))
     }
 
     @Test fun ignoresMissingMalformedOrAmbiguousValues() {
@@ -36,7 +37,7 @@ class VideoStatisticsTest {
         assertNull(result.codec)
         assertNull(result.decoder)
         val second = stat("inbound-rtp", "second", mapOf("kind" to "video", "frameWidth" to 640))
-        assertEquals(VideoStatistics(null, null, null, null, null, null, null, null), VideoStatistics.from(mapOf(video.id to video, second.id to second)))
+        assertEquals(VideoStatistics(null, null, null, null, null, null, null, null, null), VideoStatistics.from(mapOf(video.id to video, second.id to second)))
     }
 
     @Test fun ignoresAnUnrelatedCodec() {
