@@ -753,10 +753,14 @@ final class HostModel: ObservableObject {
                 return
             }
             // ウインドウを閉じたときに収録の失敗として通知されることがある。
-            if let window = controlWindow, let windows = ControlWindowSnapshot.onScreen(),
-               window.currentTarget(in: windows) == nil {
-                await invalidateCapture(id: id, unavailable: true)
-                return
+            switch mediaTarget {
+            case let .window(info, processID), let .windowControl(info, processID, _):
+                if let windows = ControlWindowSnapshot.onScreen(),
+                   !windows.contains(where: { $0.id == info.id && $0.processID == processID }) {
+                    await invalidateCapture(id: id, unavailable: true)
+                    return
+                }
+            default: break
             }
             error = .capture
             await disconnectDevice()
