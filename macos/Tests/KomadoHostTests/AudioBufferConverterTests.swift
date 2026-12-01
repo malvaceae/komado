@@ -3,6 +3,25 @@ import XCTest
 @testable import KomadoHost
 
 final class AudioBufferConverterTests: XCTestCase {
+    func testMonoOutputIncludesBothStereoChannels() throws {
+        let source = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let destination = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false))
+        let converter = AudioBufferConverter()
+        let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2))
+        input.frameLength = 2
+        let samples = try XCTUnwrap(input.floatChannelData?[0])
+        samples[0] = 0.5
+        samples[1] = 0
+        samples[2] = 0
+        samples[3] = 0.5
+
+        let output = try XCTUnwrap(converter.convert(input, to: destination, generation: 0))
+        XCTAssertEqual(output.frameLength, 2)
+        let channel = try XCTUnwrap(output.floatChannelData?[0])
+        XCTAssertGreaterThan(channel[0], 0)
+        XCTAssertEqual(channel[0], channel[1], accuracy: 0.000_001)
+    }
+
     func testConvertsContinuousAudioWithoutLosingFrames() throws {
         let source = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 2, interleaved: false))
         let destination = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false))

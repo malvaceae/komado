@@ -87,6 +87,7 @@ final class AudioBufferConverter: @unchecked Sendable {
             guard input.format.sampleRate > 0, outputFormat.sampleRate > 0 else { return nil }
             if self.generation != generation || converter?.inputFormat != input.format || converter?.outputFormat != outputFormat {
                 converter = AVAudioConverter(from: input.format, to: outputFormat)
+                converter?.downmix = input.format.channelCount > outputFormat.channelCount
                 self.generation = generation
             }
             let capacity = ceil(Double(input.frameLength) * outputFormat.sampleRate / input.format.sampleRate) + 64
