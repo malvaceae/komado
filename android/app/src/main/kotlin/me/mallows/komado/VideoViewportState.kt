@@ -297,22 +297,22 @@ internal class VideoViewportState(context: Context) {
                 if (released.uptimeMillis - downTime >= ViewConfiguration.getLongPressTimeout()) {
                     previousTapTime = 0
                     onVideoLongPress?.invoke(point.x, point.y)
-                } else tap(point, released.position, released.uptimeMillis)
+                } else tap(point, released.uptimeMillis)
             } else previousTapTime = 0
             primary = null
             twoFingerMode = TwoFingerMode.NONE
         }
     }
 
-    private fun tap(target: Offset, touch: Offset, time: Long) {
+    private fun tap(target: Offset, time: Long) {
         val sinceLast = time - previousTapTime
         if (previousTapTime != 0L && sinceLast in 1..ViewConfiguration.getDoubleTapTimeout().toLong() &&
-            (touch - previousTap).getDistance() <= config.scaledDoubleTapSlop) {
+            (target - previousTap).getDistance() <= config.scaledTouchSlop) {
             previousTapTime = 0
             onVideoDoubleTap?.invoke(target.x, target.y)
         } else {
             previousTapTime = time
-            previousTap = touch
+            previousTap = target
             onVideoTap?.invoke(target.x, target.y)
         }
     }
@@ -403,7 +403,7 @@ internal class VideoViewportState(context: Context) {
             if (dragging) finishDrag(point)
             val button = mouseButton
             if (!moved && button != null && (point - last).getDistance() <= config.scaledTouchSlop) {
-                if (button == PointerClick.Button.LEFT) tap(point, point, change.uptimeMillis)
+                if (button == PointerClick.Button.LEFT) tap(point, change.uptimeMillis)
                 else onMouseClick?.invoke(point.x, point.y, button)
             } else previousTapTime = 0
             mouseButton = null

@@ -120,6 +120,46 @@ class VideoSurfaceInputTest {
         compose.runOnIdle { assertEquals(listOf("single"), calls) }
     }
 
+    @Test fun quickTapsOnDifferentVideoTargetsAreSeparateClicks() = withSurface { viewport ->
+        val clicks = mutableListOf<Int>()
+        compose.runOnIdle {
+            viewport.onVideoTap = { _, _ -> clicks.add(1) }
+            viewport.onVideoDoubleTap = { _, _ -> clicks.add(2) }
+        }
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center)
+            up()
+            advanceEventTime(60)
+            down(center + Offset(40 * density, 0f))
+            up()
+            advanceEventTime(60)
+            down(center + Offset(43 * density, 0f))
+            up()
+        }
+        compose.runOnIdle { assertEquals(listOf(1, 1, 2), clicks) }
+    }
+
+    @Test fun trackpadDoubleClickUsesTheCursorPosition() = withSurface { viewport ->
+        val clicks = mutableListOf<Pair<Int, Offset>>()
+        compose.runOnIdle {
+            viewport.onVideoTap = { x, y -> clicks.add(1 to Offset(x, y)) }
+            viewport.onVideoDoubleTap = { x, y -> clicks.add(2 to Offset(x, y)) }
+            viewport.setTrackpadMode(true)
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(center - Offset(width / 4f, 0f))
+            up()
+            advanceEventTime(60)
+            down(center + Offset(width / 4f, 0f))
+            up()
+        }
+        compose.runOnIdle {
+            val cursor = requireNotNull(viewport.cursor)
+            assertEquals(listOf(1 to cursor, 2 to cursor), clicks)
+        }
+    }
+
     @Test fun resizingTheViewportCancelsInputStartedInItsPreviousSize() {
         val height = mutableStateOf(300.dp)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
