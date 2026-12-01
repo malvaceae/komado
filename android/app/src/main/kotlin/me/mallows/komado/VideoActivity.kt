@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.network.DeviceAuthenticationRejected
 import me.mallows.komado.network.HostPermissionException
+import me.mallows.komado.network.HostSessionInactiveException
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.DisplayInfo
@@ -741,10 +742,13 @@ class VideoActivity : ComponentActivity() {
     private fun isCurrent(established: AuthenticatedHostConnection): Boolean =
         synchronized(lock) { active && connection === established }
 
-    private fun failureStatus(error: Throwable, fallback: Int): Int = when ((error as? HostPermissionException)?.permission) {
-        HostPermission.SCREEN_RECORDING -> R.string.mac_screen_recording_required
-        HostPermission.ACCESSIBILITY -> R.string.mac_accessibility_required
-        null -> fallback
+    private fun failureStatus(error: Throwable, fallback: Int): Int = when (error) {
+        is HostSessionInactiveException -> R.string.mac_session_inactive
+        is HostPermissionException -> when (error.permission) {
+            HostPermission.SCREEN_RECORDING -> R.string.mac_screen_recording_required
+            HostPermission.ACCESSIBILITY -> R.string.mac_accessibility_required
+        }
+        else -> fallback
     }
 
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Exception) {

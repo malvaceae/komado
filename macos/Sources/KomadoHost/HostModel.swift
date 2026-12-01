@@ -27,8 +27,7 @@ enum HostError: String {
     case invitation = "ペアリング情報を作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
     case throttled = "接続試行が多いため、一時的に新しい接続を待機しています。"
-    case consoleUnavailable = "このユーザーの画面セッションが使用中でないため、画面転送を開始できません。"
-    case protectedDataUnavailable = "保護データが利用できないため、画面転送を開始できません。"
+    case sessionInactive = "共有するには、Komadoを起動したユーザーでMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
     case windowUnavailable = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
 }
@@ -201,6 +200,7 @@ final class HostModel: ObservableObject {
         accessibilityPermission = accessibilityStatus()
         if screenPermission && error == .screenPermission { error = nil }
         if accessibilityPermission && error == .accessibilityPermission { error = nil }
+        if error == .sessionInactive && consoleStatus() && NSApplication.shared.isProtectedDataAvailable { error = nil }
     }
 
     func requestAccessibilityPermission() {
@@ -509,19 +509,14 @@ final class HostModel: ObservableObject {
         refreshPermissions()
         guard screenPermission else {
             error = .screenPermission
-            await server.disconnect(sessionID: connection, missingPermission: .screenRecording)
+            await server.disconnect(sessionID: connection, notifying: .permissionRequired(.screenRecording))
             return
         }
         if target.isControl && !accessibilityPermission {
             error = .accessibilityPermission
-            await server.disconnect(sessionID: connection, missingPermission: .accessibility)
+            await server.disconnect(sessionID: connection, notifying: .permissionRequired(.accessibility))
             return
         }
-        resumeDeviceID = device.id
-        settings.set(device.id.uuidString, forKey: Self.resumeDeviceKey)
-        await server.setResumeDeviceID(device.id)
-        guard await server.isActive(sessionID: connection), self.server === server, running,
-              resumeDeviceID == device.id else { return }
         let id = UUID()
         mediaID = id
         mediaConnection = connection
@@ -530,6 +525,18 @@ final class HostModel: ObservableObject {
             Task { @MainActor [weak self] in self?.mediaFailed(id: id) }
         }
         let route = MediaSessionGate()
+        mediaGate = route
+        screenMonitor = ScreenEnvironmentMonitor {
+            route.close()
+            failed()
+        }
+        // 通知では購読前から続くロックやユーザー切り替えを検知できない。
+        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+            stopMedia()
+            error = .sessionInactive
+            await server.disconnect(sessionID: connection, notifying: .sessionInactive)
+            return
+        }
         do {
             let onControl: (@Sendable (ControlInput) -> Void)?
             if target.isControl {
@@ -540,23 +547,12 @@ final class HostModel: ObservableObject {
                 onControl = nil
             }
             let session = try HostMediaSession(route: route, onControl: onControl, onFailure: failed)
-            mediaGate = route
             mediaSession = session
-            screenMonitor = ScreenEnvironmentMonitor {
-                route.close()
-                failed()
-            }
-            guard consoleStatus() else {
-                mediaFailed(id: id)
-                error = .consoleUnavailable
-                return
-            }
-            // 通知では購読前から続くロックやユーザー切り替えを検知できない。
-            guard NSApplication.shared.isProtectedDataAvailable else {
-                mediaFailed(id: id)
-                error = .protectedDataUnavailable
-                return
-            }
+            resumeDeviceID = device.id
+            settings.set(device.id.uuidString, forKey: Self.resumeDeviceKey)
+            await server.setResumeDeviceID(device.id)
+            guard await server.isActive(sessionID: connection), mediaID == id, self.server === server, running,
+                  resumeDeviceID == device.id else { return }
             mediaTask = Task { [weak self] in
                 do {
                     let offer = try await session.makeOffer()

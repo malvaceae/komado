@@ -89,6 +89,7 @@ public enum SignalMessage: Equatable, Sendable {
     case targetUnavailable
     case windowResized
     case permissionRequired(HostPermission)
+    case sessionInactive
     case resumeCheck
     case resumeAllowed
     case resumeDenied
@@ -234,6 +235,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "permission.required":
             guard fields.count == 3, let permission = HostPermission(rawValue: fields[2]) else { throw MessageError.invalid }
             return .permissionRequired(permission)
+        case "session.inactive":
+            guard fields.count == 2 else { throw MessageError.invalid }
+            return .sessionInactive
         case "target.unavailable":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .targetUnavailable
@@ -332,6 +336,7 @@ public enum SignalMessage: Equatable, Sendable {
             fields = ["1", "window.action.result", String(id), success ? "1" : "0"]
         case .stopMedia: fields = ["1", "media.stop"]
         case let .permissionRequired(permission): fields = ["1", "permission.required", permission.rawValue]
+        case .sessionInactive: fields = ["1", "session.inactive"]
         case .targetUnavailable: fields = ["1", "target.unavailable"]
         case .mediaStopped: fields = ["1", "media.stopped"]
         case .windowResized: fields = ["1", "window.resized"]

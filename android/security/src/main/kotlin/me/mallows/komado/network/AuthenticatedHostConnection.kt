@@ -27,6 +27,7 @@ import javax.net.ssl.TrustManager
 
 class DeviceAuthenticationRejected : SecurityException("The host rejected device authentication")
 
+class HostSessionInactiveException : IOException("Host user session is inactive")
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 
 class AuthenticatedHostConnection private constructor(
@@ -530,6 +531,7 @@ class AuthenticatedHostConnection private constructor(
             val payload = readExact(socket.inputStream, length.toInt())
             return SignalMessageCodec.decode(payload).also {
                 if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
+                if (it == SignalMessage.SessionInactive) throw HostSessionInactiveException()
             }
         }
 

@@ -58,6 +58,7 @@ sealed interface SignalMessage {
     data class WindowActionResult(val id: Long, val success: Boolean) : SignalMessage
     data object StopMedia : SignalMessage
     data class PermissionRequired(val permission: HostPermission) : SignalMessage
+    data object SessionInactive : SignalMessage
     data object TargetUnavailable : SignalMessage
     data object MediaStopped : SignalMessage
     data object WindowResized : SignalMessage
@@ -235,6 +236,10 @@ object SignalMessageCodec {
                     val permission = HostPermission.entries.firstOrNull { it.wireName == fields[2] } ?: throw MessageException()
                     SignalMessage.PermissionRequired(permission)
                 }
+                "session.inactive" -> {
+                    if (fields.size != 2) throw MessageException()
+                    SignalMessage.SessionInactive
+                }
                 "target.unavailable" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.TargetUnavailable
@@ -336,6 +341,7 @@ object SignalMessageCodec {
             is SignalMessage.WindowActionResult -> listOf("1", "window.action.result", message.id.toString(), if (message.success) "1" else "0")
             SignalMessage.StopMedia -> listOf("1", "media.stop")
             is SignalMessage.PermissionRequired -> listOf("1", "permission.required", message.permission.wireName)
+            SignalMessage.SessionInactive -> listOf("1", "session.inactive")
             SignalMessage.TargetUnavailable -> listOf("1", "target.unavailable")
             SignalMessage.MediaStopped -> listOf("1", "media.stopped")
             SignalMessage.WindowResized -> listOf("1", "window.resized")

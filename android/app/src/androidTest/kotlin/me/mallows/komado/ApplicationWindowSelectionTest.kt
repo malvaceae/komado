@@ -38,7 +38,13 @@ import javax.net.ssl.SSLSocket
 class ApplicationWindowSelectionTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun failedConnectionCanReturnToApplicationSelection() {
+    @Test fun missingPermissionCanReturnToApplicationSelection() =
+        checkRetryAfter(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
+
+    @Test fun inactiveMacCanReturnToApplicationSelection() =
+        checkRetryAfter(SignalMessage.SessionInactive, R.string.mac_session_inactive)
+
+    private fun checkRetryAfter(reason: SignalMessage, message: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val hostId = UUID.randomUUID().toString()
         val deviceId = UUID.randomUUID()
@@ -52,16 +58,10 @@ class ApplicationWindowSelectionTest {
             key.getOrCreatePublicKeyDER()
             val task = executor.submit {
                 repeat(2) { attempt ->
-                    (server.listener.accept() as SSLSocket).use { socket ->
-                        socket.soTimeout = 20_000
-                        socket.startHandshake()
-                        assertEquals(SignalMessage.Authenticate(deviceId), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
-                        receiveSignal(socket) as SignalMessage.Proof
-                        sendSignal(socket, SignalMessage.Accepted(deviceId))
+                    server.acceptAuthenticated(deviceId).use { socket ->
                         if (attempt == 0) {
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING))
+                            sendSignal(socket, reason)
                         } else {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, listOf(WindowInfo(1, 300, 200, "Editor", "First", true, 123))))
@@ -80,7 +80,7 @@ class ApplicationWindowSelectionTest {
                 .putExtra(VideoActivity.CONTROL_MODE, true)
             ActivityScenario.launch<VideoActivity>(intent).use {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.retry_application_selection)).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText(context.getString(R.string.mac_screen_recording_required)).assertIsDisplayed()
+                compose.onNodeWithText(context.getString(message)).assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
                 assertTrue(watching.await(15, TimeUnit.SECONDS))
                 compose.onNodeWithText("First").assertIsDisplayed()

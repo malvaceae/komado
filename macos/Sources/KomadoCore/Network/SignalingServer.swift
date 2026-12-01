@@ -123,9 +123,9 @@ public actor SignalingServer {
         onEvent(.stopped)
     }
 
-    public func disconnect(sessionID: UUID, missingPermission: HostPermission? = nil) async {
+    public func disconnect(sessionID: UUID, notifying notice: SignalMessage? = nil) async {
         guard let current = active, current.id == sessionID else { return }
-        if let missingPermission { await current.session.endForMissingPermission(missingPermission) }
+        if let notice { await current.session.end(with: notice) }
         else { await current.session.close() }
     }
 

@@ -99,9 +99,9 @@ actor SignalingSession {
         await onClosed()
     }
 
-    func endForMissingPermission(_ permission: HostPermission) async {
+    func end(with notice: SignalMessage) async {
         guard !closed, device != nil,
-              let data = try? SignalFrame.encode(SignalMessage.permissionRequired(permission).encode()) else {
+              let data = try? SignalFrame.encode(notice.encode()) else {
             await close()
             return
         }
@@ -503,7 +503,7 @@ actor SignalingSession {
                 connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
                     Task { await self?.sent(response: response, error: error) }
                 })
-            } catch let permission as HostPermission { await endForMissingPermission(permission) }
+            } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
             catch { await close() }
         } else if complete {
             _ = try? decoder.finish()
@@ -577,7 +577,7 @@ actor SignalingSession {
             guard !closed, windowWatchID == watchID, windowSnapshot == snapshot, current != snapshot else { return }
             changedWindows = current
             if windowWatchReady { try notifyWindowsChanged() }
-        } catch let permission as HostPermission { await endForMissingPermission(permission) }
+        } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
         catch { await close() }
     }
 
