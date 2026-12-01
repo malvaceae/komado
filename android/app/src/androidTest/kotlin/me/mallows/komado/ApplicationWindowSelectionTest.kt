@@ -106,6 +106,7 @@ class ApplicationWindowSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val watching = CountDownLatch(1)
         val watchingAfterUpdate = CountDownLatch(1)
+        val watchingAfterSelection = CountDownLatch(1)
         val update = CountDownLatch(1)
         val first = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
         val second = WindowInfo(2, 300, 200, "Editor", "Second", true, 123)
@@ -147,8 +148,22 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(first, second, third)))
-                    assertEquals(SignalMessage.StartWindow(2), receiveSignal(socket))
+                    // The second window closes between the tap and the refreshed list.
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
+                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(123, "Editor"))))
+                    assertEquals(SignalMessage.ApplicationIcon(123), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.ApplicationIconResult(123, ByteArray(0)))
+                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
+                    assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.WindowsWatching)
+                    watchingAfterSelection.countDown()
+                    assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
+                    assertEquals(SignalMessage.StartWindow(1), receiveSignal(socket))
                 }
             }
             val fingerprint = server.fingerprint.joinToString("") { "%02X".format(it) }
@@ -176,6 +191,9 @@ class ApplicationWindowSelectionTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Third").fetchSemanticsNodes().isNotEmpty() }
                 assertTrue(watchingAfterUpdate.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithText("Second").performClick()
+                assertTrue(watchingAfterSelection.await(10, TimeUnit.SECONDS))
+                compose.onNodeWithText("Second").assertDoesNotExist()
+                compose.onNodeWithText("First").performClick()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {

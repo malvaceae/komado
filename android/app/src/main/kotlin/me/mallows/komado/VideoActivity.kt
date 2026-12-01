@@ -299,7 +299,19 @@ class VideoActivity : ComponentActivity() {
                 val window = windows.firstOrNull {
                     it.id == reload && (expectedApplication == null || it.application == expectedApplication) &&
                         (expectedApplicationId == null || it.applicationId == expectedApplicationId)
-                } ?: run { showFailure(); return }
+                }
+                if (window == null) {
+                    runOnUiThread {
+                        if (isCurrent(established)) {
+                            selected = null
+                            currentWindowId = null
+                            remote.windowSelected = false
+                            Toast.makeText(this, R.string.window_no_longer_available, Toast.LENGTH_SHORT).show()
+                            chooseWindows(established, emptyList(), windows)
+                        }
+                    }
+                    return
+                }
                 selected = Selection.Window(window)
                 startMedia(established, null, window.id, size)
 
