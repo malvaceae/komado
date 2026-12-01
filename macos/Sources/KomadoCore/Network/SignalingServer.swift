@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Security
+import dnssd
 
 public struct ListenerBinding: Sendable {
     public let scope: ListenerAccess.Scope
@@ -41,14 +42,33 @@ public actor SignalingServer {
     private struct Slot: Sendable {
         let key: String
         let interfaceName: String
+        let discoveryInterface: UInt32?
         let address: String
         let port: UInt16
         let listener: NWListener
         var ready = false
     }
 
+    private final class Advertisement {
+        let port: UInt16
+        private let service: DNSServiceRef
+
+        init?(name: String, interface: UInt32, port: UInt16) {
+            var reference: DNSServiceRef?
+            guard DNSServiceRegister(&reference, 0, `interface`, name, "_komado._tcp", "local.", nil,
+                                     port.bigEndian, 0, nil, nil, nil) == kDNSServiceErr_NoError,
+                  let reference else { return nil }
+            self.port = port
+            self.service = reference
+        }
+
+        deinit { DNSServiceRefDeallocate(service) }
+    }
+
     private var listeners: [UUID: Slot]
+    private var advertisements: [UInt32: Advertisement] = [:]
     private let identity: Identity
+    private let discoveryName: String
     private let port: NWEndpoint.Port
     private var listenerRevision: UInt64 = 0
     private let pairing: PairingCoordinator
@@ -65,7 +85,7 @@ public actor SignalingServer {
     private var stopped = false
     private var removing = false
 
-    public nonisolated static func create(identity: SecIdentity, bindings: [ListenerBinding], port: NWEndpoint.Port,
+    public nonisolated static func create(identity: HostTLSIdentity, bindings: [ListenerBinding], port: NWEndpoint.Port,
                                          pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator,
                                          resumeDeviceID: UUID? = nil,
                                          onEvent: @escaping @Sendable (Event) -> Void) throws -> SignalingServer {
@@ -73,8 +93,10 @@ public actor SignalingServer {
               Set(bindings.map { "\($0.interface.index)|\($0.address)" }).count == bindings.count else {
             throw ServerError.invalidBindings
         }
-        let listeners = try Dictionary(uniqueKeysWithValues: bindings.map { (UUID(), try makeSlot(identity: identity, binding: $0, port: port)) })
-        return SignalingServer(identity: Identity(value: identity), port: port, listeners: listeners, pairing: pairing, authentication: authentication,
+        let listeners = try Dictionary(uniqueKeysWithValues: bindings.map { (UUID(), try makeSlot(identity: identity.identity, binding: $0, port: port)) })
+        let discoveryName = "Komado-" + identity.fingerprintSHA256.prefix(20).map { String(format: "%02x", $0) }.joined()
+        return SignalingServer(identity: Identity(value: identity.identity), discoveryName: discoveryName,
+                               port: port, listeners: listeners, pairing: pairing, authentication: authentication,
                                resumeDeviceID: resumeDeviceID, onEvent: onEvent)
     }
 
@@ -87,14 +109,19 @@ public actor SignalingServer {
         if case let .ipv6(address) = binding.address, let unscoped = IPv6Address(address.rawValue) {
             displayedAddress = "\(unscoped)"
         } else { displayedAddress = "\(binding.address)" }
-        return Slot(key: "\(binding.interface.index)|\(binding.address)", interfaceName: binding.interface.name, address: displayedAddress,
+        let discoveryInterface = binding.scope == .localLink && binding.interface.type != .loopback
+            ? UInt32(exactly: binding.interface.index) : nil
+        return Slot(key: "\(binding.interface.index)|\(binding.address)", interfaceName: binding.interface.name,
+                    discoveryInterface: discoveryInterface, address: displayedAddress,
                     port: (binding.port ?? port).rawValue, listener: listener)
     }
 
-    private init(identity: Identity, port: NWEndpoint.Port, listeners: [UUID: Slot], pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator,
+    private init(identity: Identity, discoveryName: String, port: NWEndpoint.Port, listeners: [UUID: Slot],
+                 pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator,
                  resumeDeviceID: UUID?,
                  onEvent: @escaping @Sendable (Event) -> Void) {
         self.identity = identity
+        self.discoveryName = discoveryName
         self.port = port
         self.listeners = listeners
         self.pairing = pairing
@@ -115,6 +142,7 @@ public actor SignalingServer {
         stopped = true
         retry?.cancel()
         retry = nil
+        advertisements.removeAll()
         for slot in listeners.values { slot.listener.cancel() }
         listeners.removeAll()
         let current = active
@@ -232,11 +260,25 @@ public actor SignalingServer {
     }
 
     private func publishListeners(failed: Bool = false) {
+        updateDiscovery()
         listenerRevision += 1
         let endpoints = listeners.values.filter(\.ready).map {
             Endpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.listener.port?.rawValue ?? $0.port)
         }.sorted { ($0.interfaceName, $0.address, $0.port) < ($1.interfaceName, $1.address, $1.port) }
         onEvent(.listenersChanged(revision: listenerRevision, endpoints: endpoints, failed: failed))
+    }
+
+    private func updateDiscovery() {
+        var ports: [UInt32: Set<UInt16>] = [:]
+        for slot in listeners.values where slot.ready {
+            guard let index = slot.discoveryInterface, let port = slot.listener.port?.rawValue else { continue }
+            ports[index, default: []].insert(port)
+        }
+        advertisements = advertisements.filter { ports[$0.key]?.contains($0.value.port) == true }
+        for (index, available) in ports where advertisements[index] == nil {
+            guard let port = available.min() else { continue }
+            advertisements[index] = Advertisement(name: discoveryName, interface: index, port: port)
+        }
     }
 
     private func accept(_ connection: NWConnection, listenerID: UUID) async {

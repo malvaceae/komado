@@ -23,7 +23,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509KeyManager
 import javax.security.auth.x500.X500Principal
 
-internal class TestTlsServer : Closeable {
+internal class TestTlsServer(bindAddress: InetAddress = InetAddress.getByName("127.0.0.1")) : Closeable {
     private val alias = "me.mallows.komado.test.server.${UUID.randomUUID()}"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val listener: SSLServerSocket
@@ -46,7 +46,7 @@ internal class TestTlsServer : Closeable {
             override fun getPrivateKey(candidate: String?) = if (candidate == alias) privateKey else null
         }
         val context = SSLContext.getInstance("TLS").apply { init(arrayOf<KeyManager>(manager), null, null) }
-        listener = context.serverSocketFactory.createServerSocket(0, 2, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+        listener = context.serverSocketFactory.createServerSocket(0, 2, bindAddress) as SSLServerSocket
         listener.soTimeout = 10_000
         fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
     }

@@ -44,14 +44,12 @@ import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.ClipboardOperation
-import me.mallows.komado.security.DeviceSigningKey
 import org.webrtc.RendererCommon
 import org.webrtc.VideoTrack
 import java.io.EOFException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
-import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
@@ -121,6 +119,7 @@ class VideoActivity : ComponentActivity() {
         data class Window(val info: WindowInfo) : Selection
     }
     private var sessionHost: Host? = null
+    private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
     private val retryConnection = Runnable { reconnect() }
     private enum class TargetPhase { STOPPING, OPENING, RECONNECTING, SHARING }
     private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase)
@@ -221,8 +220,7 @@ class VideoActivity : ComponentActivity() {
         if (target is Selection) targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
-                val established = AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
-                    UUID.fromString(pairing.deviceID), DeviceSigningKey(pairing.keyAlias))
+                val established = hostConnector.connect(host, pairing)
                 val keep = synchronized(lock) {
                     if (!active) false else { connection = established; true }
                 }
@@ -836,8 +834,7 @@ class VideoActivity : ComponentActivity() {
         val pairing = host.pairing ?: return stopSession(failed = true)
         executor.execute {
             try {
-                val established = AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
-                    UUID.fromString(pairing.deviceID), DeviceSigningKey(pairing.keyAlias))
+                val established = hostConnector.connect(host, pairing)
                 val keep = synchronized(lock) {
                     if (!active || targetState !== attempt || connection != null) false else { connection = established; true }
                 }
@@ -1314,8 +1311,6 @@ class VideoActivity : ComponentActivity() {
         remote.status = if (textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
             else if (wasSharing) R.string.screen_disconnected else R.string.screen_failed
     }
-
-    private fun hexBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     companion object {
         const val HOST_ID = "me.mallows.komado.host_id"

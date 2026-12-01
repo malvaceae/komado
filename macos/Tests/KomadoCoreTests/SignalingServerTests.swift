@@ -12,6 +12,7 @@ private final class ServerTestBox: @unchecked Sendable {
     private var pathObserved = false
     private var port: UInt16?
     private var endpoints: [SignalingServer.Endpoint] = []
+    private var serviceFound = false
     private var authenticationCount = 0
     private var lastAuthenticated: UUID?
     private var answer: String?
@@ -34,6 +35,8 @@ private final class ServerTestBox: @unchecked Sendable {
     func getPort() -> UInt16? { lock.withLock { port } }
     func setEndpoints(_ value: [SignalingServer.Endpoint]) { lock.withLock { endpoints = value } }
     func getEndpoints() -> [SignalingServer.Endpoint] { lock.withLock { endpoints } }
+    func setServiceFound(_ value: Bool) { lock.withLock { serviceFound = value } }
+    func hasService() -> Bool { lock.withLock { serviceFound } }
     func nextAuthentication() -> Int { lock.withLock { authenticationCount += 1; return authenticationCount } }
     func setLastAuthenticated(_ value: UUID) { lock.withLock { lastAuthenticated = value } }
     func getLastAuthenticated() -> UUID? { lock.withLock { lastAuthenticated } }
@@ -181,7 +184,7 @@ final class SignalingServerTests: XCTestCase {
         let invitation = try await pairing.issueInvitation()
         let identity = try HostTLSIdentityStore(service: service).create()
         let listening = expectation(description: "listening")
-        let server = try SignalingServer.create(identity: identity.identity,
+        let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
             port: .any, pairing: pairing, authentication: auth) { event in
                 switch event {
@@ -251,7 +254,19 @@ final class SignalingServerTests: XCTestCase {
         let registry = PairedDeviceRegistry(service: "\(service).devices")
         let first = ListenerBinding(scope: .localLink, interface: interface, address: ipv4)
         let second = ListenerBinding(scope: .localLink, interface: interface, address: ipv6)
-        let server = try SignalingServer.create(identity: identity.identity,
+        let discoveryName = "Komado-" + identity.fingerprintSHA256.prefix(20).map { String(format: "%02x", $0) }.joined()
+        let parameters = NWParameters.tcp
+        parameters.requiredInterface = interface
+        let browser = NWBrowser(for: .bonjour(type: "_komado._tcp", domain: "local."), using: parameters)
+        browser.browseResultsChangedHandler = { results, _ in
+            box.setServiceFound(results.contains {
+                if case let .service(name, _, _, _) = $0.endpoint { return name == discoveryName }
+                return false
+            })
+        }
+        browser.start(queue: DispatchQueue.global())
+        defer { browser.cancel() }
+        let server = try SignalingServer.create(identity: identity,
             bindings: [first, second], port: .any,
             pairing: PairingCoordinator(registry: registry, now: { .zero }),
             authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero })) { event in
@@ -259,19 +274,23 @@ final class SignalingServerTests: XCTestCase {
             }
         try await server.start()
         try await waitForEndpoints(box, count: 2)
+        try await waitForService(box, found: true)
         let firstPort = try XCTUnwrap(box.getEndpoints().first { $0.address == "\(ipv4)" }?.port)
         let peer = ServerTestPeer(host: ipv4, port: try firstPort.asPort(), fingerprint: identity.fingerprintSHA256)
         try await peer.start()
         await server.updateListeners([first])
         try await waitForEndpoints(box, count: 1)
+        try await waitForService(box, found: true)
         try await peer.send(.startMedia)
         let response = try await peer.receive()
         XCTAssertEqual(response, .rejected)
         peer.connection.cancel()
         await server.updateListeners([])
         try await waitForEndpoints(box, count: 0)
+        try await waitForService(box, found: false)
         await server.updateListeners([first, second])
         try await waitForEndpoints(box, count: 2)
+        try await waitForService(box, found: true)
         let restoredPort = try XCTUnwrap(box.getEndpoints().first { $0.address == "\(ipv4)" }?.port)
         let restored = ServerTestPeer(host: ipv4, port: try restoredPort.asPort(), fingerprint: identity.fingerprintSHA256)
         try await restored.start()
@@ -288,6 +307,14 @@ final class SignalingServerTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(box.getEndpoints().count, count)
+    }
+
+    private func waitForService(_ box: ServerTestBox, found: Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while box.hasService() != found && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(box.hasService(), found)
     }
 
     @MainActor func testLocalServerPairsAndAuthenticatesAgain() async throws {
@@ -333,7 +360,7 @@ final class SignalingServerTests: XCTestCase {
         let answerReceived = expectation(description: "SDP answer")
         let disconnected = expectation(description: "ten disconnections")
         disconnected.expectedFulfillmentCount = 10
-        let server = try SignalingServer.create(identity: identity.identity,
+        let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
             port: .any, pairing: pairing, authentication: auth) { event in
                 switch event {

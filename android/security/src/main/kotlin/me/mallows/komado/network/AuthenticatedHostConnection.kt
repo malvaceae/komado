@@ -461,20 +461,22 @@ class AuthenticatedHostConnection private constructor(
         }
 
         fun reconnect(host: String, port: Int, fingerprint: ByteArray, deviceID: UUID,
-                      signingKey: DeviceSigningKey): AuthenticatedHostConnection = connect(host, port, fingerprint) { socket ->
-            send(socket, SignalMessage.Authenticate(deviceID))
-            val acceptedID = completeHandshake(socket, signingKey)
-            if (acceptedID != deviceID) throw IOException("Host returned an unexpected device ID")
-            acceptedID
-        }
+                      signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection =
+            connect(host, port, fingerprint, createSocket) { socket ->
+                send(socket, SignalMessage.Authenticate(deviceID))
+                val acceptedID = completeHandshake(socket, signingKey)
+                if (acceptedID != deviceID) throw IOException("Host returned an unexpected device ID")
+                acceptedID
+            }
 
         private inline fun connect(host: String, port: Int, fingerprint: ByteArray,
+                                   createSocket: () -> Socket = { Socket() },
                                    handshake: (SSLSocket) -> UUID): AuthenticatedHostConnection {
             require(host.isNotBlank() && host.length <= 253 && host.none { it.isWhitespace() || it.isISOControl() })
             require(port in 1..65535)
             val trust = HostCertificateTrustManager(fingerprint)
             val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), null) }
-            val transport = Socket()
+            val transport = createSocket()
             val timeout = timeouts.schedule({ runCatching { transport.close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             try {
                 transport.connect(InetSocketAddress(host, port), TIMEOUT_MILLIS)

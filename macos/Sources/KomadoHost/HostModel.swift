@@ -260,7 +260,7 @@ final class HostModel: ObservableObject {
                 return
             }
             let run = UUID()
-            let newServer = try SignalingServer.create(identity: identity.identity, bindings: selected, port: Self.port,
+            let newServer = try SignalingServer.create(identity: identity, bindings: selected, port: Self.port,
                                                 pairing: pairing, authentication: authentication,
                                                 resumeDeviceID: resumeDeviceID) { [weak self] event in
                 Task { @MainActor [weak self] in self?.handle(event, generation: run) }
