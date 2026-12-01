@@ -105,6 +105,7 @@ final class HostModel: ObservableObject {
     private var mediaConnection: UUID?
     private var mediaTarget: MediaTarget?
     private var windowResize: WindowResize?
+    private var manuallyResizedWindow: ControlWindowSnapshot?
     private var mediaSession: HostMediaSession?
     private var mediaGate: MediaSessionGate?
     private var screenMonitor: ScreenEnvironmentMonitor?
@@ -447,7 +448,7 @@ final class HostModel: ObservableObject {
         case let .answer(id, _, sdp):
             if mediaConnection == id { applyAnswer(sdp) }
         case let .disconnected(id):
-            if mediaConnection == id { stopMedia() }
+            if mediaConnection == id { stopMedia(rememberManualResize: true) }
             if connectedSession == id {
                 resizedWindow = nil
                 allowClipboardSharing = false
@@ -501,7 +502,7 @@ final class HostModel: ObservableObject {
             mediaCleanup = nil
         }
         if mediaConnection != nil && mediaConnection != connection {
-            let cleanup = stopMedia()
+            let cleanup = stopMedia(rememberManualResize: resuming)
             _ = await cleanup?.value
             guard await server.isActive(sessionID: connection), self.server === server, running else { return }
             mediaCleanup = nil
@@ -526,7 +527,15 @@ final class HostModel: ObservableObject {
         let id = UUID()
         mediaID = id
         mediaConnection = connection
-        mediaTarget = target
+        if resuming, let resized = manuallyResizedWindow,
+           case let .windowControl(info, processID, _) = target,
+           resized.id == info.id, resized.processID == processID {
+            // サイズ変更の通知が届く前に切断すると、端末は以前の調整サイズを再送する。
+            mediaTarget = .windowControl(info: info, processID: processID, size: nil)
+        } else {
+            manuallyResizedWindow = nil
+            mediaTarget = target
+        }
         let route = MediaSessionGate()
         let failed: @Sendable () -> Void = { [weak self] in
             Task { @MainActor [weak self] in
@@ -842,7 +851,7 @@ final class HostModel: ObservableObject {
             return
         }
         let connection = mediaConnection
-        stopMedia()
+        stopMedia(rememberManualResize: true)
         error = .capture
         let current = server
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
@@ -1016,11 +1025,13 @@ final class HostModel: ObservableObject {
     }
 
     @discardableResult
-    private func stopMedia(preserveControl: Bool = false) -> Task<Bool, Never>? {
+    private func stopMedia(preserveControl: Bool = false, rememberManualResize: Bool = false) -> Task<Bool, Never>? {
         let wasControl = mediaTarget?.isControl == true
-        mediaID = UUID()
+        let stoppedID = UUID()
+        mediaID = stoppedID
         mediaConnection = nil
         mediaTarget = nil
+        if !rememberManualResize { manuallyResizedWindow = nil }
         if wasControl && !preserveControl { allowClipboardSharing = false }
         pointerDispatcher?.close()
         textDispatcher?.close()
@@ -1077,7 +1088,10 @@ final class HostModel: ObservableObject {
                 await previousAudioUpdate?.value
                 var stopped = true
                 if let current { do { try await current.stop() } catch { stopped = false } }
-                resize?.restore()
+                if let resize {
+                    let changed = resize.restore()
+                    if rememberManualResize && mediaID == stoppedID { manuallyResizedWindow = changed }
+                }
                 return stopped
             }
             mediaCleanup = cleanup

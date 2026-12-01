@@ -65,7 +65,7 @@ final class WindowResizeTests: XCTestCase {
         XCTAssertNotEqual(changed.bounds.size, target.bounds.size)
         XCTAssertGreaterThanOrEqual(changed.bounds.width, 300)
         XCTAssertGreaterThanOrEqual(changed.bounds.height, 240)
-        resize.restore()
+        XCTAssertNil(resize.restore())
         var restored: ControlWindowSnapshot?
         for _ in 0..<50 {
             restored = ControlWindowSnapshot.onScreen()?.first { $0.id == target.id && $0.processID == target.processID }
@@ -78,7 +78,21 @@ final class WindowResizeTests: XCTestCase {
         var manualSize = CGSize(width: 640, height: 360)
         let encoded = try XCTUnwrap(AXValueCreate(.cgSize, &manualSize))
         XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, encoded), .success)
-        firstResize.restore()
+        let manualResize = firstResize.restore()
+        XCTAssertEqual(manualResize?.id, target.id)
+        XCTAssertEqual(manualResize?.bounds.size, manualSize)
         XCTAssertEqual(FocusedWindow.bounds(of: window)?.size, manualSize)
+
+        let manuallyResized = try XCTUnwrap(manualResize)
+        for _ in 0..<50 {
+            if ControlWindowSnapshot.onScreen()?.contains(manuallyResized) == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let secondResize = try XCTUnwrap(WindowResize.start(target: manuallyResized, desired: WindowSize(width: 400, height: 900)))
+        var originalSize = manuallyResized.bounds.size
+        let originalEncoded = try XCTUnwrap(AXValueCreate(.cgSize, &originalSize))
+        XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, originalEncoded), .success)
+        XCTAssertEqual(secondResize.restore()?.bounds.size, originalSize)
+        XCTAssertEqual(FocusedWindow.bounds(of: window)?.size, originalSize)
     }
 }
