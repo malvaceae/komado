@@ -201,7 +201,12 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
         let timestamp = CMTimeConvertScale(sampleBuffer.presentationTimeStamp, timescale: 1_000_000_000, method: .default)
         switch CaptureFrameStatusPolicy.action(for: status) {
-        case .ignore: return
+        case .reset:
+            lock.withLock {
+                lastFrame = nil
+                mapping = nil
+            }
+            return
         case .repeatIfIdle:
             // A static window still needs a frame to answer the peer's keyframe requests.
             lock.withLock {
@@ -258,12 +263,12 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
 }
 
 enum CaptureFrameStatusPolicy {
-    enum Action { case deliver, repeatIfIdle, ignore, stop }
+    enum Action { case deliver, repeatIfIdle, reset, stop }
     static func action(for status: SCFrameStatus) -> Action {
         switch status {
         case .complete: return .deliver
         case .idle: return .repeatIfIdle
-        case .started: return .ignore
+        case .started: return .reset
         case .blank, .suspended, .stopped: return .stop
         @unknown default: return .stop
         }
