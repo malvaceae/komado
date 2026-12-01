@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -117,6 +118,9 @@ internal class RemoteScreenActions(
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
+    BackHandler(enabled = state.fullscreen || state.available) {
+        if (state.fullscreen) actions.fullscreen(false) else actions.back()
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         Scaffold(modifier = Modifier.imePadding(), topBar = {
@@ -221,6 +225,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    if (displays.isEmpty()) item { Text(stringResource(R.string.screen_list_waiting)) }
                     items(displays.size) { index ->
                         val display = displays[index]
                         TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {

@@ -235,9 +235,9 @@ actor SignalingSession {
                         await onMediaStopRequested(device)
                         return
                     }
-                    if message == .listDisplays && mediaState == .idle && displaySnapshot == nil {
+                    if message == .listDisplays && (mediaState == .idle || mediaState == .complete) {
                         let displays = try await DisplayCatalog.active()
-                        guard !closed, mediaState == .idle, displaySnapshot == nil else { return }
+                        guard !closed else { return }
                         let response = try SignalFrame.encode(SignalMessage.displays(displays).encode())
                         displaySnapshot = displays
                         connection.send(content: response, completion: .contentProcessed { [weak self] error in

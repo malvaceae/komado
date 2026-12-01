@@ -689,33 +689,33 @@ class AndroidMediaSessionTest {
             egl.release()
         }
     }
+}
 
-    private class DescriptionObserver(
-        private val created: CompletableFuture<SessionDescription>? = null,
-        private val set: CompletableFuture<Unit>? = null,
-    ) : SdpObserver {
-        override fun onCreateSuccess(description: SessionDescription) { created?.complete(description) }
-        override fun onSetSuccess() { set?.complete(Unit) }
-        override fun onCreateFailure(error: String) { created?.completeExceptionally(IllegalStateException("Offer failed")) }
-        override fun onSetFailure(error: String) { set?.completeExceptionally(IllegalStateException("Description failed")) }
-    }
+internal class DescriptionObserver(
+    private val created: CompletableFuture<SessionDescription>? = null,
+    private val set: CompletableFuture<Unit>? = null,
+) : SdpObserver {
+    override fun onCreateSuccess(description: SessionDescription) { created?.complete(description) }
+    override fun onSetSuccess() { set?.complete(Unit) }
+    override fun onCreateFailure(error: String) { created?.completeExceptionally(IllegalStateException("Offer failed")) }
+    override fun onSetFailure(error: String) { set?.completeExceptionally(IllegalStateException("Description failed")) }
+}
 
-    private class SenderObserver(private val gathered: CountDownLatch, private val failed: CountDownLatch? = null) : PeerConnection.Observer {
-        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-            if (state == PeerConnection.PeerConnectionState.FAILED) failed?.countDown()
-        }
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-            if (state == PeerConnection.IceGatheringState.COMPLETE) gathered.countDown()
-        }
-        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
-        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-        override fun onIceCandidate(candidate: IceCandidate) = Unit
-        override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
-        override fun onAddStream(stream: MediaStream) = Unit
-        override fun onRemoveStream(stream: MediaStream) = Unit
-        override fun onDataChannel(channel: DataChannel) = Unit
-        override fun onRenegotiationNeeded() = Unit
-        override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) = Unit
+internal class SenderObserver(private val gathered: CountDownLatch, private val failed: CountDownLatch? = null) : PeerConnection.Observer {
+    override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+        if (state == PeerConnection.PeerConnectionState.FAILED) failed?.countDown()
     }
+    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+        if (state == PeerConnection.IceGatheringState.COMPLETE) gathered.countDown()
+    }
+    override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
+    override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+    override fun onIceCandidate(candidate: IceCandidate) = Unit
+    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
+    override fun onAddStream(stream: MediaStream) = Unit
+    override fun onRemoveStream(stream: MediaStream) = Unit
+    override fun onDataChannel(channel: DataChannel) = Unit
+    override fun onRenegotiationNeeded() = Unit
+    override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) = Unit
 }

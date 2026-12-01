@@ -36,7 +36,7 @@ class AuthenticatedHostConnection private constructor(
     private enum class MediaState { IDLE, EXPECTING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED }
     private val mediaLock = Any()
     private var mediaState = MediaState.IDLE
-    private var displaysRequested = false
+    private var awaitingDisplays = false
     private var windowsRequested = false
     private var applicationsRequested = false
     private var launchableApplicationsRequested = false
@@ -325,9 +325,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun listDisplays(): List<DisplayInfo> = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE || displaysRequested) throw IOException("Unexpected signaling state")
+        if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
         try {
-            displaysRequested = true
             send(socket, SignalMessage.ListDisplays)
             (receive(socket) as? SignalMessage.Displays)?.values ?: throw IOException("Expected display list")
         } catch (error: Exception) {
@@ -359,10 +358,18 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
+    fun requestStreamingDisplays() = synchronized(mediaLock) {
+        if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Media is not streaming")
+        if (!awaitingDisplays) {
+            send(socket, SignalMessage.ListDisplays)
+            awaitingDisplays = true
+        }
+    }
+
     fun requestMediaStop() = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
         try {
-            send(socket, SignalMessage.StopMedia)
+            if (!awaitingDisplays) send(socket, SignalMessage.StopMedia)
             mediaState = MediaState.STOP_REQUESTED
             stopTimeout = timeouts.schedule({ runCatching { close() } }, 20, TimeUnit.SECONDS)
         } catch (error: Exception) {
@@ -371,28 +378,37 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun awaitClosure(): Boolean {
+    fun awaitClosure(onDisplays: (List<DisplayInfo>) -> Unit): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
             val timeout = socket.soTimeout
             socket.soTimeout = 0
             timeout
         }
-        val first = socket.inputStream.read()
-        if (first == -1) return false
-        val header = byteArrayOf(first.toByte()) + readExact(socket.inputStream, 3)
-        val length = header.fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
-        if (length !in 1..SignalFrame.MAXIMUM_PAYLOAD.toLong()) throw IOException("Invalid signaling frame")
-        val message = SignalMessageCodec.decode(readExact(socket.inputStream, length.toInt()))
+        while (true) {
+            val first = socket.inputStream.read()
+            if (first == -1) return false
+            when (val message = receiveFrame(socket, first)) {
+                is SignalMessage.Displays -> {
+                    synchronized(mediaLock) {
+                        if (!awaitingDisplays) throw IOException("Unexpected display list")
+                        awaitingDisplays = false
+                        if (mediaState == MediaState.STOP_REQUESTED) send(socket, SignalMessage.StopMedia)
+                    }
+                    onDisplays(message.values)
+                }
+                SignalMessage.MediaStopped -> break
+                else -> throw IOException("Unexpected signaling data")
+            }
+        }
         synchronized(mediaLock) {
-            if (closed || mediaState != MediaState.STOP_REQUESTED || message != SignalMessage.MediaStopped) {
+            if (closed || mediaState != MediaState.STOP_REQUESTED || awaitingDisplays) {
                 throw IOException("Unexpected signaling data")
             }
             stopTimeout?.cancel(false)
             stopTimeout = null
             socket.soTimeout = previousTimeout
             mediaState = MediaState.IDLE
-            displaysRequested = false
             windowsRequested = false
             applicationsRequested = false
             launchableApplicationsRequested = false
@@ -483,7 +499,13 @@ class AuthenticatedHostConnection private constructor(
         }
 
         private fun receive(socket: SSLSocket): SignalMessage {
-            val header = readExact(socket.inputStream, 4)
+            val first = socket.inputStream.read()
+            if (first == -1) throw EOFException("Signaling connection closed")
+            return receiveFrame(socket, first)
+        }
+
+        private fun receiveFrame(socket: SSLSocket, first: Int): SignalMessage {
+            val header = byteArrayOf(first.toByte()) + readExact(socket.inputStream, 3)
             val length = header.fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
             if (length !in 1..SignalFrame.MAXIMUM_PAYLOAD.toLong()) throw IOException("Invalid signaling frame")
             val payload = readExact(socket.inputStream, length.toInt())

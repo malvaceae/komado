@@ -445,12 +445,15 @@ final class SignalingServerTests: XCTestCase {
         let watchStarted = try await first.receive()
         XCTAssertEqual(watchStarted, .windowsWatching)
         let testTitle = "komado-window-watch-\(UUID().uuidString)"
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        app.setActivationPolicy(.accessory)
+        defer { app.setActivationPolicy(previousPolicy) }
         var testWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 320, height: 240),
                                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
         testWindow?.isReleasedWhenClosed = false
         testWindow?.title = testTitle
-        testWindow?.orderFront(nil)
+        testWindow?.orderBack(nil)
         defer { testWindow?.close() }
         let testWindowID = CGWindowID(try XCTUnwrap(testWindow?.windowNumber))
         let watchTimeout = Task {
@@ -513,6 +516,11 @@ final class SignalingServerTests: XCTestCase {
             try await server.sendOffer(offer)
             XCTFail("A second offer must not be accepted")
         } catch { }
+        for _ in 0..<2 {
+            try await first.send(.listDisplays)
+            guard case let .displays(current) = try await first.receive() else { return XCTFail("Expected displays while streaming") }
+            XCTAssertTrue(current.contains { $0.id == display.id })
+        }
         try await first.send(.stopMedia)
         await fulfillment(of: [mediaStopRequested], timeout: 10)
         try await server.sendMediaStopped(sessionID: currentConnection)

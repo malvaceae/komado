@@ -82,7 +82,6 @@
     <string name="application_search">アプリを検索</string>
     <string name="application_search_empty">一致するアプリがありません。</string>
     <string name="application_list_waiting">アプリ一覧を取得中…</string>
-    <string name="application_choosing">アプリを選択してください。</string>
     <string name="launch_application">アプリを起動</string>
     <string name="launch_picker_title">起動するアプリを選択</string>
     <string name="launch_list_waiting">起動できるアプリを検索中…</string>
@@ -97,12 +96,10 @@
     <string name="window_close">閉じる</string>
     <string name="window_action_sent">Macに操作を要求しました。</string>
     <string name="window_action_failed">操作できませんでした。Macのアクセシビリティ権限とウインドウの状態を確認してください。</string>
-    <string name="window_no_longer_available">選んだウインドウは一覧からなくなりました。別の項目を選んでください。</string>
     <string name="window_selection_failed">ウインドウ一覧を取得できませんでした。Macの画面収録の許可とアプリのバージョンを確認してください。</string>
     <string name="screen_authenticating">Macを認証中…</string>
     <string name="screen_list_waiting">画面一覧を取得中…</string>
     <string name="window_list_waiting">ウインドウ一覧を取得中…</string>
-    <string name="screen_choosing">画面を選択してください。</string>
     <string name="screen_waiting">画面を接続中…</string>
     <string name="screen_connected">画面を表示中</string>
     <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
@@ -114,7 +111,7 @@
     <string name="retry_application_selection">アプリを選び直す</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
-    <string name="reconnect_target_unavailable">共有していた対象が見つかりません。表示対象を選び直してください。</string>
+    <string name="target_unavailable">選んだ対象が見つかりません。別の項目を選んでください。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>
     <string name="text_delivery_unconfirmed">文字入力を確認できず接続を終了しました。一部だけ反映された可能性があります。接続先から再接続してください。</string>
     <string name="screen_closed">接続を終了しました。</string>

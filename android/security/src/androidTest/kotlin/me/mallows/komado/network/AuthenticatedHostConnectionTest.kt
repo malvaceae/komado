@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.mallows.komado.protocol.SignalFrame
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SignalMessageCodec
+import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.WindowSize
 import me.mallows.komado.protocol.WindowInfo
@@ -339,6 +340,8 @@ class AuthenticatedHostConnectionTest {
                                 "a=candidate:1 1 udp 1 127.0.0.1 54321 typ host\r\n" +
                                 "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n"
                             assertEquals(expected, (receive(socket) as SignalMessage.Answer).sdp)
+                            assertEquals(SignalMessage.ListDisplays, receive(socket))
+                            send(socket, SignalMessage.Displays(listOf(DisplayInfo(1, 1920, 1080, "Display"))))
                             assertEquals(SignalMessage.StopMedia, receive(socket))
                             send(socket, SignalMessage.MediaStopped)
                             assertEquals(SignalMessage.ListApplications(0), receive(socket))
@@ -366,14 +369,21 @@ class AuthenticatedHostConnectionTest {
                     "a=candidate:1 1 udp 1 127.0.0.1 54321 typ host\r\n" +
                     "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n")
                 assertThrows(IOException::class.java) { paired.sendAnswer("v=0\r\ns=answer\r\n") }
+                paired.requestStreamingDisplays()
+                paired.requestStreamingDisplays()
                 paired.requestMediaStop()
                 assertThrows(IOException::class.java) { paired.requestMedia() }
-                assertTrue(paired.awaitClosure())
+                var displayLists = 0
+                assertTrue(paired.awaitClosure { displays ->
+                    assertEquals(listOf(DisplayInfo(1, 1920, 1080, "Display")), displays)
+                    displayLists++
+                })
+                assertEquals(1, displayLists)
                 assertEquals(listOf(ApplicationInfo(123, "Test application")), paired.listApplications())
                 paired.requestMedia(applicationId = 123)
                 assertEquals("v=0\r\ns=second offer\r\n", paired.receiveOffer())
                 paired.sendAnswer("v=0\r\ns=second answer\r\n")
-                assertFalse(paired.awaitClosure())
+                assertFalse(paired.awaitClosure { error("Unexpected display list") })
                 paired.close()
                 val reconnected = AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, id, key)
                 assertEquals(id, reconnected.deviceID)
@@ -423,7 +433,7 @@ class AuthenticatedHostConnectionTest {
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
                 connection.requestMediaStop()
-                assertTrue(connection.awaitClosure())
+                assertTrue(connection.awaitClosure { error("Unexpected display list") })
                 assertThrows(SocketTimeoutException::class.java) { connection.listDisplays() }
                 task.get(10, TimeUnit.SECONDS)
             } finally {
