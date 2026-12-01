@@ -8,6 +8,14 @@ import XCTest
 
 final class DeviceDisconnectTests: XCTestCase {
     @MainActor func testDisconnectKeepsListeningAndRejectsAutomaticResume() async throws {
+        try await checkDisconnect(notice: nil)
+    }
+
+    @MainActor func testScreenRecordingPermissionNoticeAndDeniedResume() async throws {
+        try await checkDisconnect(notice: .permissionRequired(.screenRecording))
+    }
+
+    @MainActor private func checkDisconnect(notice: SignalMessage?) async throws {
         let service = "me.mallows.komado.test.disconnect.\(UUID().uuidString)"
         let registryService = "\(service).devices"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
@@ -59,7 +67,11 @@ final class DeviceDisconnectTests: XCTestCase {
         let allowed = try await first.receive()
         XCTAssertEqual(allowed, .resumeAllowed)
         model.allowClipboardSharing = true
-        await model.disconnectDevice()
+        await model.disconnectDevice(notifying: notice)
+        if let notice {
+            let received = try await first.receive()
+            XCTAssertEqual(received, notice)
+        }
         for _ in 0..<100 {
             if model.connectedDevice == nil { break }
             try await Task.sleep(for: .milliseconds(50))

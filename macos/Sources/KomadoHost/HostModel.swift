@@ -313,14 +313,18 @@ final class HostModel: ObservableObject {
         refresh()
     }
 
-    func disconnectDevice() async {
+    func disconnectDevice(notifying notice: SignalMessage? = nil) async {
         guard let connection = connectedSession, let current = server else { return }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
+        let peer = mediaSession
+        peer?.audioCapture.setEnabled(false)
+        mediaSession = nil
         let cleanup = stopMedia()
         allowClipboardSharing = false
         await current.setResumeDeviceID(nil)
-        await current.disconnect(sessionID: connection)
+        await current.disconnect(sessionID: connection, notifying: notice)
+        peer?.close()
         _ = await cleanup?.value
     }
 
@@ -576,6 +580,9 @@ final class HostModel: ObservableObject {
     private func applyAnswer(_ sdp: String) {
         guard let session = mediaSession, let route = mediaGate else { return }
         let id = mediaID
+        let onStopped: @Sendable (DisplayCapture.StopReason) -> Void = { [weak self] reason in
+            Task { @MainActor [weak self] in await self?.screenConfigurationChanged(id: id, stopped: reason) }
+        }
         mediaTask = Task { [weak self] in
             do {
                 try await session.applyAnswer(sdp)
@@ -594,9 +601,6 @@ final class HostModel: ObservableObject {
                 }
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
                 guard self.mediaID == id, !Task.isCancelled else { return }
-                let onStopped: @Sendable (DisplayCapture.StopReason) -> Void = { [weak self] reason in
-                    Task { @MainActor [weak self] in await self?.screenConfigurationChanged(id: id, stopped: reason) }
-                }
                 let captured: DisplayCapture
                 switch target {
                 case .mainDisplay, .mainDisplayControl, .display, .displayControl:
@@ -702,19 +706,42 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
-            } catch DisplayCapture.CaptureError.targetUnavailable {
-                await self?.invalidateCapture(id: id, unavailable: true)
-            } catch let error as SCStreamError where error.code == .noCaptureSource {
-                await self?.invalidateCapture(id: id, unavailable: true)
             } catch {
-                if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
+                let reason = DisplayCapture.StopReason(error: error)
+                switch reason {
+                case .sourceUnavailable:
+                    await self?.invalidateCapture(id: id, unavailable: true)
+                case .userStopped, .permissionRequired:
+                    route.endCapture()
+                    onStopped(reason)
+                case .audioUnavailable, .failed:
+                    if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
+                }
             }
         }
     }
 
     private func screenConfigurationChanged(id: UUID, stopped: DisplayCapture.StopReason? = nil) async {
         guard mediaID == id else { return }
-        if stopped == .userStopped { mediaFailed(id: id); return }
+        switch stopped {
+        case .userStopped:
+            await disconnectDevice()
+            return
+        case .permissionRequired:
+            screenPermission = false
+            error = .screenPermission
+            await disconnectDevice(notifying: .permissionRequired(.screenRecording))
+            return
+        case .failed:
+            guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+                stopInactiveSession(id: id)
+                return
+            }
+            error = .capture
+            await disconnectDevice()
+            return
+        case .sourceUnavailable, .audioUnavailable, nil: break
+        }
         guard !captureInvalidated else { return }
         if stopped == .audioUnavailable {
             audioCaptureFailed()
@@ -729,7 +756,6 @@ final class HostModel: ObservableObject {
             }
         }
         if stopped == .sourceUnavailable { await invalidateCapture(id: id, unavailable: true) }
-        else if stopped != nil { mediaFailed(id: id) }
     }
 
     private func invalidateCapture(id: UUID, unavailable: Bool) async {

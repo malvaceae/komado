@@ -20,6 +20,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -100,11 +101,19 @@ class VideoActivityFullscreenTest {
     }
 
     @Test fun macBecomingInactiveEndsSharingAndPromptsForUnlock() {
-        withVideoSession(endNotice = SignalMessage.SessionInactive) { _, disconnect ->
+        checkSharingEndsWithNotice(SignalMessage.SessionInactive, R.string.mac_session_inactive)
+    }
+
+    @Test fun screenRecordingPermissionLossEndsSharingAndShowsSettingsInstructions() {
+        checkSharingEndsWithNotice(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
+    }
+
+    private fun checkSharingEndsWithNotice(notice: SignalMessage, message: Int) {
+        withVideoSession(endNotice = notice) { _, disconnect ->
             enterFullscreen()
             textNode(R.string.exit_fullscreen).assertIsDisplayed()
             disconnect.countDown()
-            val prompt = hasText(context.getString(R.string.mac_session_inactive))
+            val prompt = hasText(context.getString(message))
             compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(prompt).assertIsDisplayed()
             textNode(R.string.exit_fullscreen).assertDoesNotExist()

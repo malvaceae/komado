@@ -28,7 +28,24 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 @MainActor
 final class DisplayCapture {
     enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable }
-    enum StopReason: Sendable { case sourceUnavailable, audioUnavailable, userStopped, failed }
+    enum StopReason: Sendable {
+        case sourceUnavailable, audioUnavailable, userStopped, permissionRequired, failed
+
+        init(error: Error) {
+            switch error {
+            case CaptureError.targetUnavailable: self = .sourceUnavailable
+            case CaptureError.permissionRequired: self = .permissionRequired
+            default:
+                switch (error as? SCStreamError)?.code {
+                case .noCaptureSource, .noDisplayList, .noWindowList: self = .sourceUnavailable
+                case .failedToStartAudioCapture, .failedToStopAudioCapture: self = .audioUnavailable
+                case .userStopped: self = .userStopped
+                case .userDeclined: self = .permissionRequired
+                default: self = .failed
+                }
+            }
+        }
+    }
 
     private let stream: SCStream
     private let bridge: DisplayFrameBridge
@@ -193,12 +210,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     var frameMapping: CaptureFrameMapping? { lock.withLock { active ? mapping : nil } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        switch (error as? SCStreamError)?.code {
-        case .noCaptureSource, .noDisplayList, .noWindowList: captureFailed(.sourceUnavailable)
-        case .failedToStartAudioCapture, .failedToStopAudioCapture: captureFailed(.audioUnavailable)
-        case .userStopped, .userDeclined: captureFailed(.userStopped)
-        default: captureFailed()
-        }
+        captureFailed(.init(error: error))
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

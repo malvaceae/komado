@@ -3,6 +3,17 @@ import XCTest
 @testable import KomadoHost
 
 final class CaptureFrameStatusPolicyTests: XCTestCase {
+    func testStreamStopDistinguishesUserActionFromPermissionDenial() {
+        func reason(_ code: SCStreamError.Code) -> DisplayCapture.StopReason {
+            .init(error: NSError(domain: SCStreamError.errorDomain, code: code.rawValue))
+        }
+        XCTAssertEqual(reason(.userStopped), .userStopped)
+        XCTAssertEqual(reason(.userDeclined), .permissionRequired)
+        XCTAssertEqual(reason(.noCaptureSource), .sourceUnavailable)
+        XCTAssertEqual(reason(.failedToStopAudioCapture), .audioUnavailable)
+        XCTAssertEqual(.init(error: DisplayCapture.CaptureError.permissionRequired), DisplayCapture.StopReason.permissionRequired)
+    }
+
     func testBlankSuspendedOrStoppedFramesEndCapture() {
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .complete), .deliver)
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .idle), .repeatIfIdle)
