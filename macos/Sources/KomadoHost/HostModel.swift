@@ -702,9 +702,15 @@ final class HostModel: ObservableObject {
                 guard self.mediaID == id, !Task.isCancelled, !self.captureInvalidated else { try? await captured.stop(); return }
                 self.capture = captured
                 if target.isControl {
+                    let keyboardProcessID = self.controlWindow?.target.processID ?? self.controlApplication?.id
+                    // フォーカス確認後にアプリが切り替わっても、共有先以外にはキーを送らない。
+                    let postKey: (CGEvent) -> Void = { event in
+                        if let keyboardProcessID { event.postToPid(keyboardProcessID) }
+                        else { event.post(tap: .cghidEventTap) }
+                    }
                     self.pointerDispatcher = PointerClickDispatcher()
-                    self.textDispatcher = KeyboardTextDispatcher()
-                    self.keyDispatcher = KeyboardKeyDispatcher()
+                    self.textDispatcher = KeyboardTextDispatcher(post: postKey)
+                    self.keyDispatcher = KeyboardKeyDispatcher(post: postKey)
                     self.scrollDispatcher = PointerScrollDispatcher()
                     self.dragDispatcher = PointerDragDispatcher()
                     self.moveDispatcher = PointerMoveDispatcher()

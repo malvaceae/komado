@@ -55,7 +55,8 @@ enum FocusedWindow {
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &focused) == .success,
               let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
-        guard let bounds = bounds(of: focused as! AXUIElement) else { return nil }
+        guard let bounds = bounds(of: focused as! AXUIElement),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
         return (app.processIdentifier, bounds)
     }
 
