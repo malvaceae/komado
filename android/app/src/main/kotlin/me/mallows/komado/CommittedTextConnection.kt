@@ -12,6 +12,7 @@ import androidx.annotation.RequiresApi
 import me.mallows.komado.protocol.SpecialKey
 
 internal class CommittedTextConnection(view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
+                                       private val onTextTooLarge: () -> Unit = {},
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }
     private var closed = false
@@ -20,16 +21,15 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     override fun getEditable(): Editable = content
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        if (closed || text == null || text.length > MAX_COMMITTED_TEXT_BYTES || !validLocalText(text.toString())) return false
+        if (closed || text == null || validateText(text) == null) return false
         rawText.reset()
         return super.setComposingText(text, newCursorPosition)
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        if (closed || text == null || text.length > MAX_COMMITTED_TEXT_BYTES) return false
+        if (closed || text == null) return false
         rawText.reset()
-        val value = text.toString()
-        if (!validLocalText(value)) return false
+        val value = validateText(text) ?: return false
         if (value.isNotEmpty() && !send(value)) return false
         if (!super.commitText(text, newCursorPosition)) return false
         clearLocalText()
@@ -38,9 +38,13 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
-        if (closed || start !in 0..content.length || end !in 0..content.length || text.length > MAX_COMMITTED_TEXT_BYTES) return false
+        if (closed || start !in 0..content.length || end !in 0..content.length) return false
         val from = minOf(start, end)
         val to = maxOf(start, end)
+        if (text.length > MAX_COMMITTED_TEXT_BYTES - (content.length - (to - from))) {
+            onTextTooLarge()
+            return false
+        }
         val replaced = content.toString().replaceRange(from, to, text)
         return commitText(replaced, newCursorPosition)
     }
@@ -102,8 +106,17 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
         Selection.setSelection(content, 0)
     }
 
-    private fun validLocalText(value: String): Boolean {
+    private fun validateText(text: CharSequence): String? {
+        if (text.length > MAX_COMMITTED_TEXT_BYTES) {
+            onTextTooLarge()
+            return null
+        }
+        val value = text.toString()
         val bytes = value.toByteArray(Charsets.UTF_8)
-        return bytes.size <= MAX_COMMITTED_TEXT_BYTES && String(bytes, Charsets.UTF_8) == value
+        if (bytes.size > MAX_COMMITTED_TEXT_BYTES) {
+            onTextTooLarge()
+            return null
+        }
+        return value.takeIf { String(bytes, Charsets.UTF_8) == value }
     }
 }

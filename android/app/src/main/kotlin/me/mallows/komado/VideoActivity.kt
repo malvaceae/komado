@@ -217,11 +217,8 @@ class VideoActivity : ComponentActivity() {
             }
         } catch (_: Exception) { active = false; remote.status = R.string.screen_failed }
         if (controlMode) {
-            keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = { text ->
-                if (!active || !firstFrameShown) false else
-                    textMapper.send(text, captureRevision, { media?.sendText(it) == true },
-                        { if (active) { textDeliveryUnconfirmed = true; stopSession(failed = true) } })
-            })
+            keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
+                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
         if (intent.getBooleanExtra(CHOOSE_APPLICATION, false)) {
             showingApplicationPicker = true
@@ -964,6 +961,25 @@ class VideoActivity : ComponentActivity() {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
         scheduleWindowResize()
+    }
+
+    private fun sendCommittedText(text: String): Boolean {
+        if (!active) return false
+        val revision = captureRevision
+        val session = media
+        val result = if (!firstFrameShown || revision == null || session == null) AndroidMediaSession.TextSubmission.UNAVAILABLE
+        else {
+            val batch = textMapper.messages(text, revision)
+            if (batch == null) AndroidMediaSession.TextSubmission.INVALID else session.sendText(batch)
+        }
+        val message = when (result) {
+            AndroidMediaSession.TextSubmission.ACCEPTED -> return true
+            AndroidMediaSession.TextSubmission.INVALID -> R.string.text_input_invalid
+            AndroidMediaSession.TextSubmission.BUSY -> R.string.text_input_busy
+            AndroidMediaSession.TextSubmission.UNAVAILABLE -> R.string.text_input_unavailable
+        }
+        if (active) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        return false
     }
 
     private fun sendRemoteKey(key: SpecialKey, modifiers: Int): Boolean {

@@ -364,9 +364,10 @@ class AndroidMediaSessionTest {
                 assertTrue(!current.sendClick(click.copy(captureRevision = 2)))
                 assertTrue(current.sendClick(click))
                 assertTrue(!current.sendClick(click))
-                assertTrue(!current.sendText(text.copy(captureRevision = 2)))
-                assertTrue(current.sendText(text))
-                assertTrue(!current.sendText(text))
+                assertEquals(AndroidMediaSession.TextSubmission.UNAVAILABLE, current.sendText(listOf(text.copy(captureRevision = 2))))
+                assertEquals(AndroidMediaSession.TextSubmission.INVALID, current.sendText(listOf(text, text.copy(sequence = 3, text = "不正\u0001"))))
+                assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, current.sendText(listOf(text)))
+                assertEquals(AndroidMediaSession.TextSubmission.UNAVAILABLE, current.sendText(listOf(text)))
                 assertTrue(!current.sendKey(key.copy(captureRevision = 2)))
                 assertTrue(current.sendKey(key))
                 assertTrue(!current.sendKey(key))
@@ -536,7 +537,9 @@ class AndroidMediaSessionTest {
             }
             if (!duplicateCapture) {
                 val laterText = KeyboardText(21, 1, "sample")
-                instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendText(laterText)) }
+                instrumentation.runOnMainSync {
+                    assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, requireNotNull(receiver).sendText(listOf(laterText)))
+                }
                 assertEquals(laterText, laterTextReceived.get(5, TimeUnit.SECONDS))
                 if (closeLocally) {
                     instrumentation.runOnMainSync {

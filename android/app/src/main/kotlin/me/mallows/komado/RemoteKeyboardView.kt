@@ -11,7 +11,7 @@ import android.view.inputmethod.InputMethodManager
 import me.mallows.komado.protocol.SpecialKey
 
 internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
-                                  private val sendText: (String) -> Boolean) : View(context) {
+                                  private val sendText: (String) -> Boolean, private val onTextTooLarge: () -> Unit = {}) : View(context) {
     private var current: CommittedTextConnection? = null
     private var closed = false
     private val handledKeys = mutableSetOf<Int>()
@@ -43,7 +43,7 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return CommittedTextConnection(this, sendKey, sendText).also { current = it }
+        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { current = it }
     }
 
     fun showKeyboard() {

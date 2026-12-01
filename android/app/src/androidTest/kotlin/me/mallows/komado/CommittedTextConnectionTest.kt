@@ -157,7 +157,7 @@ class CommittedTextConnectionTest {
             }
             assertTrue(connection.setComposingText("変換中", 1))
             assertFalse(connection.setComposingText("\ud800", 1))
-            assertFalse(connection.setComposingText("a".repeat(8193), 1))
+            assertFalse(connection.setComposingText("a".repeat(MAX_COMMITTED_TEXT_BYTES + 1), 1))
             assertFalse(connection.commitText("確定", 1))
             assertEquals("変換中", connection.editable.toString())
             assertFalse(connection.finishComposingText())
@@ -166,6 +166,21 @@ class CommittedTextConnectionTest {
             assertTrue(sent.isEmpty())
             assertFalse(connection.commitText("送信しない", 1))
             assertFalse(connection.deleteSurroundingText(1, 0))
+        }
+    }
+
+    @Test fun reportsOversizedTextAndKeepsLocalComposition() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            var reported = false
+            val connection = CommittedTextConnection(View(instrument.targetContext), onTextTooLarge = { reported = true }) {
+                throw AssertionError("Oversized text must not be sent")
+            }
+            assertTrue(connection.setComposingText("変換中", 1))
+            assertFalse(connection.commitText("あ".repeat(MAX_COMMITTED_TEXT_BYTES / 3 + 1), 1))
+            assertTrue(reported)
+            assertEquals("変換中", connection.editable.toString())
+            connection.closeConnection()
         }
     }
 }

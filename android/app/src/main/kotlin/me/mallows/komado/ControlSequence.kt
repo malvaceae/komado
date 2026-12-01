@@ -6,7 +6,7 @@ import me.mallows.komado.protocol.PointerClickCodec
 import java.text.BreakIterator
 import java.util.Locale
 
-internal const val MAX_COMMITTED_TEXT_BYTES = 8192
+internal const val MAX_COMMITTED_TEXT_BYTES = 1024 * 1024
 
 internal class ControlSequence(initial: Long = 0) {
     private var last = initial
@@ -23,23 +23,13 @@ internal class ControlSequence(initial: Long = 0) {
 }
 
 internal class CommittedTextMapper(private val sequence: ControlSequence) {
-    fun send(text: String, captureRevision: Long?, sendMessage: (KeyboardText) -> Boolean, onFailure: () -> Unit): Boolean {
-        val batch = messages(text, captureRevision) ?: return false
-        for (message in batch) {
-            val delivered = try { sendMessage(message) } catch (_: RuntimeException) { false }
-            if (!delivered) {
-                onFailure()
-                return false
-            }
-        }
-        return true
-    }
-
     fun messages(text: String, captureRevision: Long?): List<KeyboardText>? {
-        val revision = captureRevision ?: return null
+        val revision = captureRevision?.takeIf { it in 1..PointerClickCodec.MAX_SEQUENCE } ?: return null
+        if (text.length !in 1..MAX_COMMITTED_TEXT_BYTES) return null
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
         val bytes = normalized.toByteArray(Charsets.UTF_8)
-        if (bytes.size !in 1..MAX_COMMITTED_TEXT_BYTES || String(bytes, Charsets.UTF_8) != normalized) return null
+        if (bytes.size !in 1..MAX_COMMITTED_TEXT_BYTES || String(bytes, Charsets.UTF_8) != normalized ||
+            KeyboardTextCodec.hasUnsupportedCharacters(normalized)) return null
         val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(normalized) }
         val chunks = mutableListOf<String>()
         var start = boundaries.first()
@@ -48,7 +38,7 @@ internal class CommittedTextMapper(private val sequence: ControlSequence) {
         while (true) {
             val next = boundaries.next()
             if (next == BreakIterator.DONE) break
-            val length = normalized.substring(end, next).toByteArray(Charsets.UTF_8).size
+            val length = utf8Length(normalized, end, next)
             if (length > KeyboardTextCodec.MAX_TEXT_BYTES) return null
             if (size + length > KeyboardTextCodec.MAX_TEXT_BYTES) {
                 chunks.add(normalized.substring(start, end))
@@ -59,8 +49,24 @@ internal class CommittedTextMapper(private val sequence: ControlSequence) {
             end = next
         }
         if (end > start) chunks.add(normalized.substring(start, end))
-        if (chunks.isEmpty() || chunks.any { runCatching { KeyboardTextCodec.encode(KeyboardText(1, revision, it)) }.isFailure }) return null
+        if (chunks.isEmpty()) return null
         val numbers = sequence.reserve(chunks.size) ?: return null
         return chunks.mapIndexed { index, chunk -> KeyboardText(numbers.first + index, revision, chunk) }
+    }
+
+    private fun utf8Length(text: String, start: Int, end: Int): Int {
+        var length = 0
+        var offset = start
+        while (offset < end) {
+            val codePoint = text.codePointAt(offset)
+            length += when {
+                codePoint <= 0x7f -> 1
+                codePoint <= 0x7ff -> 2
+                codePoint <= 0xffff -> 3
+                else -> 4
+            }
+            offset += Character.charCount(codePoint)
+        }
+        return length
     }
 }

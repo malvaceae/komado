@@ -5,7 +5,6 @@ import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.PointerClickCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,26 +35,11 @@ class ControlSequenceTest {
         assertEquals(messages.size.toLong() + 1, sequence.next())
     }
 
-    @Test fun stopsSendingAndReportsDeliveryFailure() {
-        val mapper = CommittedTextMapper(ControlSequence())
-        val attempted = mutableListOf<KeyboardText>()
-        var failures = 0
-        assertFalse(mapper.send("a".repeat(1400), 1, { attempted.add(it); attempted.size != 2 }, { failures++ }))
-        assertEquals(2, attempted.size)
-        assertEquals(listOf(1L, 2L), attempted.map { it.sequence })
-        assertEquals(1, failures)
-        assertFalse(mapper.send("bad\u0001", 1, { attempted.add(it); true }, { failures++ }))
-        assertEquals(2, attempted.size)
-        assertEquals(1, failures)
-        assertFalse(mapper.send("ok", 1, { throw IllegalStateException("send failed") }, { failures++ }))
-        assertEquals(2, failures)
-    }
-
     @Test fun rejectsWholeBatchBeforeUsingSequenceNumbers() {
         val sequence = ControlSequence()
         val mapper = CommittedTextMapper(sequence)
         assertNull(mapper.messages("a".repeat(512) + "\u0001", 1))
-        assertNull(mapper.messages("a".repeat(8193), 1))
+        assertNull(mapper.messages("a".repeat(MAX_COMMITTED_TEXT_BYTES + 1), 1))
         assertNull(mapper.messages("a" + "\u0301".repeat(300), 1))
         assertNull(mapper.messages("\ud800", 1))
         assertEquals(1L, sequence.next())
@@ -67,10 +51,11 @@ class ControlSequenceTest {
 
     @Test fun acceptsMaximumLengthText() {
         val sequence = ControlSequence()
-        val messages = requireNotNull(CommittedTextMapper(sequence).messages("x".repeat(8192), 1))
-        assertEquals(16, messages.size)
-        assertEquals("x".repeat(8192), messages.joinToString("") { it.text })
-        assertEquals(17L, sequence.next())
+        val text = "x".repeat(MAX_COMMITTED_TEXT_BYTES)
+        val messages = requireNotNull(CommittedTextMapper(sequence).messages(text, 1))
+        assertEquals(MAX_COMMITTED_TEXT_BYTES / 512, messages.size)
+        assertEquals(text, messages.joinToString("") { it.text })
+        assertEquals(messages.size + 1L, sequence.next())
     }
 
     @Test fun keepsLineBreaksFromWindowsText() {

@@ -32,6 +32,9 @@ import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
 
+// JSONのエスケープ分を含めて制限し、WebRTCの送信キューに操作用の余裕を残す。
+private const val MAX_PENDING_TEXT_BYTES = 4 * MAX_COMMITTED_TEXT_BYTES
+
 internal class AndroidMediaSession(
     context: Context,
     private val listener: Listener,
@@ -73,7 +76,10 @@ internal class AndroidMediaSession(
         pendingClipboard = null
         if (pending != null) listener.onClipboardResponse(ClipboardResponse(pending.sequence, ClipboardResult.Unavailable))
     }
-    private val pendingText = ArrayDeque<Long>()
+    enum class TextSubmission { ACCEPTED, INVALID, BUSY, UNAVAILABLE }
+    private data class PendingText(val sequence: Long, val bytes: Int)
+    private val pendingText = ArrayDeque<PendingText>()
+    private var pendingTextBytes = 0
     private val textTimeout = Runnable { fail() }
 
     init {
@@ -169,13 +175,37 @@ internal class AndroidMediaSession(
         return sendInput(click.sequence, click.captureRevision) { PointerClickCodec.encode(click) }
     }
 
-    fun sendText(text: KeyboardText): Boolean {
+    fun sendText(batch: List<KeyboardText>): TextSubmission {
         checkMainThread()
-        if (pendingText.size >= 64) return false
-        if (!sendInput(text.sequence, text.captureRevision) { KeyboardTextCodec.encode(text) }) return false
-        pendingText.addLast(text.sequence)
-        if (pendingText.size == 1) handler.postDelayed(textTimeout, 10_000)
-        return true
+        val first = batch.firstOrNull() ?: return TextSubmission.INVALID
+        val current = inputChannel(first.sequence, first.captureRevision) ?: return TextSubmission.UNAVAILABLE
+        var previous = lastSentSequence
+        val frames = ArrayList<ByteArray>(batch.size)
+        var bytes = 0
+        for (text in batch) {
+            if (text.captureRevision != first.captureRevision || text.sequence <= previous) return TextSubmission.INVALID
+            val frame = try { KeyboardTextCodec.encode(text) } catch (_: KeyboardTextCodec.MessageException) {
+                return TextSubmission.INVALID
+            }
+            if (frame.size > MAX_PENDING_TEXT_BYTES - bytes) return TextSubmission.INVALID
+            bytes += frame.size
+            frames.add(frame)
+            previous = text.sequence
+        }
+        if (bytes + maxOf(pendingTextBytes.toLong(), current.bufferedAmount()) > MAX_PENDING_TEXT_BYTES) return TextSubmission.BUSY
+        val alreadyPending = pendingText.isNotEmpty()
+        for ((index, frame) in frames.withIndex()) {
+            val sequence = batch[index].sequence
+            val accepted = try { sendFrame(current, sequence, frame) } catch (_: RuntimeException) { false }
+            if (!accepted) {
+                if (pendingText.isNotEmpty()) fail()
+                return TextSubmission.UNAVAILABLE
+            }
+            pendingText.addLast(PendingText(sequence, frame.size))
+            pendingTextBytes += frame.size
+        }
+        if (!alreadyPending) handler.postDelayed(textTimeout, 10_000)
+        return TextSubmission.ACCEPTED
     }
 
     fun hasUnconfirmedText(): Boolean {
@@ -185,8 +215,8 @@ internal class AndroidMediaSession(
 
     private fun receiveTextPosted(data: ByteArray): Boolean {
         val sequence = try { KeyboardTextPostedCodec.decode(data) } catch (_: Exception) { return false }
-        if (pendingText.peekFirst() != sequence) { fail(); return true }
-        pendingText.removeFirst()
+        if (pendingText.peekFirst()?.sequence != sequence) { fail(); return true }
+        pendingTextBytes -= pendingText.removeFirst().bytes
         handler.removeCallbacks(textTimeout)
         if (pendingText.isNotEmpty()) handler.postDelayed(textTimeout, 10_000)
         return true
@@ -270,14 +300,20 @@ internal class AndroidMediaSession(
         if (!sendInput(move.sequence, move.captureRevision) { me.mallows.komado.protocol.PointerMoveCodec.encode(move) }) fail()
     }
 
+    private fun inputChannel(sequence: Long, revision: Long): DataChannel? {
+        if (state != State.ANSWER_READY || captureRevision != revision || sequence <= lastSentSequence || !connected) return null
+        return channel?.takeIf { it.state() == DataChannel.State.OPEN }
+    }
+
     private fun sendInput(sequence: Long, revision: Long, encode: () -> ByteArray): Boolean {
         checkMainThread()
-        if (state != State.ANSWER_READY || captureRevision != revision || sequence <= lastSentSequence || !connected) return false
-        val current = channel ?: return false
-        if (current.state() != DataChannel.State.OPEN) return false
+        val current = inputChannel(sequence, revision) ?: return false
         val data = try { encode() } catch (_: Exception) { return false }
-        return current.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)).also { if (it) lastSentSequence = sequence }
+        return sendFrame(current, sequence, data)
     }
+
+    private fun sendFrame(current: DataChannel, sequence: Long, data: ByteArray): Boolean =
+        current.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)).also { if (it) lastSentSequence = sequence }
 
     private fun fail(transport: Boolean = false) {
         if (state == State.CLOSED) return
@@ -298,6 +334,7 @@ internal class AndroidMediaSession(
         pendingMove = null
         pendingClipboard = null
         pendingText.clear()
+        pendingTextBytes = 0
         try {
             if (trackShown) listener.onVideo(null)
         } finally {

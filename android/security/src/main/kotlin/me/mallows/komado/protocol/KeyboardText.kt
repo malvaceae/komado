@@ -52,9 +52,10 @@ object KeyboardTextCodec {
 
     private fun validText(value: String): Boolean {
         val bytes = value.toByteArray(Charsets.UTF_8)
-        return bytes.size in 1..MAX_TEXT_BYTES && String(bytes, Charsets.UTF_8) == value &&
-            value.none { it.isISOControl() && it != '\t' && it != '\n' }
+        return bytes.size in 1..MAX_TEXT_BYTES && String(bytes, Charsets.UTF_8) == value && !hasUnsupportedCharacters(value)
     }
+
+    fun hasUnsupportedCharacters(value: String): Boolean = value.any { it.isISOControl() && it != '\t' && it != '\n' }
 
     private fun positiveInteger(value: String): Long {
         if (value.isEmpty() || value.length > 16 || value.startsWith('0') || value.any { it !in '0'..'9' }) throw MessageException()
