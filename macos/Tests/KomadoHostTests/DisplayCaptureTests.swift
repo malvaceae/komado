@@ -181,7 +181,7 @@ final class DisplayCaptureTests: XCTestCase {
     }
 }
 
-private final class FrameCounter: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
+final class FrameCounter: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     private var lastFrameSize: CGSize?

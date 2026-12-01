@@ -1,25 +1,42 @@
 import AppKit
 import ApplicationServices
 import KomadoCore
+import ScreenCaptureKit
 
 /// Refuse keyboard input if the foreground application's focused window is
 /// unknown or centered on a display other than the one being shared.
 @MainActor
 enum FocusedWindow {
-    /// Request focus only when the selected window has one unambiguous AX match.
-    static func activate(_ target: ControlWindowSnapshot) {
-        guard let windows = ControlWindowSnapshot.onScreen(),
-              WindowControlSafety(target: target).currentTarget(in: windows) == target,
-              windows.filter({ $0.processID == target.processID && $0.bounds == target.bounds }).count == 1,
-              let app = NSRunningApplication(processIdentifier: target.processID) else { return }
-        let element = AXUIElementCreateApplication(target.processID)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-              let axWindows = value as? [AXUIElement] else { return }
-        let matches = axWindows.filter { bounds(of: $0) == target.bounds }
-        guard matches.count == 1,
-              AXUIElementPerformAction(matches[0], kAXRaiseAction as CFString) == .success else { return }
-        _ = app.activate(options: [])
+    /// Wait for the selected Window Server ID to appear on the active desktop before accepting input.
+    static func bringOnScreen(_ window: SCWindow, windows: [SCWindow]) async throws -> SCWindow? {
+        guard let pid = window.owningApplication?.processID else { return nil }
+        guard let element = WindowActions.element(for: window, among: windows) else {
+            return window.isOnScreen ? window : nil
+        }
+        if !window.isOnScreen {
+            var minimized: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimized) == .success,
+               minimized as? Bool == true,
+               AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) != .success { return nil }
+        }
+        let raised = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        if raised == .success || !window.isOnScreen {
+            let app = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        if window.isOnScreen { return window }
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            try Task.checkCancellation()
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            if let visible = content.windows.first(where: { $0.windowID == window.windowID && $0.owningApplication?.processID == pid }),
+               let focused = snapshot(), focused.processID == pid, focused.bounds == visible.frame {
+                return visible
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     static func isOnDisplay(_ bounds: CGRect) -> Bool {

@@ -30,7 +30,7 @@ public enum WindowCatalog {
             } else {
                 application = NSRunningApplication(processIdentifier: processID).map {
                     let selectable = $0.activationPolicy != .prohibited
-                    return (selectable, selectable ? accessibleWindows(for: $0, canInspectWindows: canInspectWindows) : nil,
+                    return (selectable, selectable ? windowGeometry(for: $0, canInspectWindows: canInspectWindows) : nil,
                             $0.activationPolicy == .accessory)
                 } ?? (false, nil, false)
                 applications[processID] = application
@@ -61,20 +61,15 @@ public enum WindowCatalog {
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
     }
 
-    private static func accessibleWindows(for application: NSRunningApplication, canInspectWindows: Bool) -> [(CGRect, String?)]? {
+    private static func windowGeometry(for application: NSRunningApplication, canInspectWindows: Bool) -> [(CGRect, String?)]? {
         guard canInspectWindows else { return nil }
         let element = AXUIElementCreateApplication(application.processIdentifier)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AXUIElement] else { return nil }
-        var result: [(CGRect, String?)] = []
-        for window in windows {
+        return accessibleWindows(of: element)?.compactMap { window in
             guard let bounds = accessibleWindowBounds(of: window) else { return nil }
-            var value: CFTypeRef?
-            _ = AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &value)
-            result.append((bounds, value as? String))
+            var subrole: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole)
+            return (bounds, subrole as? String)
         }
-        return result
     }
 
     public static func matches(window: SCWindow, info: WindowInfo, processID: Int32) -> Bool {

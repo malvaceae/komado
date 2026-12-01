@@ -634,10 +634,15 @@ final class HostModel: ObservableObject {
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
                                                               route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
                 case let .window(info, processID), let .windowControl(info, processID, _):
-                    guard let window = content.windows.first(where: {
+                    guard var window = content.windows.first(where: {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
                     }) else { throw HostMediaSession.SessionError.creationFailed }
                     if target.isControl {
+                        guard let visible = try await FocusedWindow.bringOnScreen(window, windows: content.windows) else {
+                            throw HostMediaSession.SessionError.creationFailed
+                        }
+                        guard self.mediaID == id, !Task.isCancelled else { return }
+                        window = visible
                         let snapshot = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
                         guard window.isOnScreen, let windows = ControlWindowSnapshot.onScreen(),
                               windows.first(where: { $0.id == info.id }) == snapshot,
@@ -645,7 +650,6 @@ final class HostModel: ObservableObject {
                             throw HostMediaSession.SessionError.creationFailed
                         }
                         self.controlWindow = WindowControlSafety(target: snapshot)
-                        FocusedWindow.activate(snapshot)
                         self.pointerDispatcher = PointerClickDispatcher()
                         self.textDispatcher = KeyboardTextDispatcher()
                         self.keyDispatcher = KeyboardKeyDispatcher()
