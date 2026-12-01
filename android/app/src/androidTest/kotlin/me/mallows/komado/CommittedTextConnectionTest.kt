@@ -4,6 +4,7 @@ import android.view.View
 import android.view.KeyEvent
 import android.os.Build
 import android.view.inputmethod.TextAttribute
+import androidx.test.filters.SdkSuppress
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -122,6 +123,25 @@ class CommittedTextConnectionTest {
             assertTrue(connection.commitText(value, 1))
             assertEquals(value, sent.joinToString(""))
             assertTrue(sent.size > 1)
+            assertEquals(0, connection.editable.length)
+            connection.closeConnection()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 34)
+    fun replacesLocalCompositionAndSendsOnlyTheResult() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val sent = mutableListOf<String>()
+            val connection = CommittedTextConnection(View(instrument.targetContext)) { sent.add(it); true }
+            val attributes = TextAttribute.Builder().build()
+            assertTrue(connection.setComposingText("日本のことば", 1))
+            assertTrue(connection.replaceText(6, 3, "言葉😀", 1, attributes))
+            assertEquals(listOf("日本の言葉😀"), sent)
+            assertTrue(connection.finishComposingText())
+            assertFalse(connection.replaceText(0, 1, "送信済み", 1, attributes))
+            assertEquals(1, sent.size)
             assertEquals(0, connection.editable.length)
             connection.closeConnection()
         }

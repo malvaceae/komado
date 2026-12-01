@@ -73,6 +73,14 @@ class ControlSequenceTest {
         assertEquals(17L, sequence.next())
     }
 
+    @Test fun keepsLineBreaksFromWindowsText() {
+        val mapper = CommittedTextMapper(ControlSequence())
+        val text = "見出し\r\n" + "あ".repeat(200) + "\r\n末尾😀\r"
+        val messages = requireNotNull(mapper.messages(text, 1))
+        assertEquals("見出し\n" + "あ".repeat(200) + "\n末尾😀\n", messages.joinToString("") { it.text })
+        assertTrue(messages.size > 1)
+    }
+
     @Test fun refusesSequenceOverflow() {
         val sequence = ControlSequence(PointerClickCodec.MAX_SEQUENCE - 1)
         assertEquals(PointerClickCodec.MAX_SEQUENCE, sequence.next())
