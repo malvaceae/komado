@@ -10,26 +10,18 @@ enum DisplayCatalog {
     }
 
     @MainActor static func active() throws -> [DisplayInfo] {
-        var count: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &count) == .success, (1...64).contains(count) else {
-            throw CatalogError.unavailable
-        }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        let maximumDisplays = 64
+        var ids = [CGDirectDisplayID](repeating: 0, count: maximumDisplays + 1)
         var written: UInt32 = 0
-        guard CGGetActiveDisplayList(count, &ids, &written) == .success, written == count else {
-            throw CatalogError.unavailable
-        }
-        var currentCount: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &currentCount) == .success, currentCount == count else {
-            throw CatalogError.unavailable
-        }
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &written) == .success,
+              written <= maximumDisplays else { throw CatalogError.unavailable }
         var names: [CGDirectDisplayID: String] = [:]
         for screen in NSScreen.screens {
             if let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value {
                 names[id] = catalogLabel(screen.localizedName, fallback: "ディスプレイ")
             }
         }
-        return try ids.map { id in
+        return try ids.prefix(Int(written)).map { id in
             let width = CGDisplayPixelsWide(id), height = CGDisplayPixelsHigh(id)
             guard id > 0, (1...65_535).contains(width), (1...65_535).contains(height) else {
                 throw CatalogError.unavailable

@@ -136,7 +136,7 @@ public enum SignalMessage: Equatable, Sendable {
             guard fields.count == 2 else { throw MessageError.invalid }
             return .listDisplays
         case "display.listed":
-            guard fields.count >= 6, fields.count <= 258, (fields.count - 2).isMultiple(of: 4) else { throw MessageError.invalid }
+            guard fields.count <= 258, (fields.count - 2).isMultiple(of: 4) else { throw MessageError.invalid }
             var displays: [DisplayInfo] = []
             var ids = Set<UInt32>()
             for i in stride(from: 2, to: fields.count, by: 4) {
@@ -284,7 +284,7 @@ public enum SignalMessage: Equatable, Sendable {
             fields = ["1", "start", String(id)]
         case .listDisplays: fields = ["1", "display.list"]
         case let .displays(displays):
-            guard (1...64).contains(displays.count) else { throw MessageError.invalid }
+            guard displays.count <= 64 else { throw MessageError.invalid }
             fields = ["1", "display.listed"] + displays.flatMap { [String($0.id), String($0.width), String($0.height), $0.name] }
         case let .listWindows(offset):
             fields = ["1", "window.list", String(offset)]

@@ -70,9 +70,9 @@ class TargetSelectionTest {
                     accept(server, device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         stream(socket) {
-                            if (displayTarget) repeat(2) {
+                            if (displayTarget) repeat(2) { attempt ->
                                 assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                                sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                                sendSignal(socket, SignalMessage.Displays(if (attempt == 0) emptyList() else listOf(display)))
                             }
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
@@ -101,7 +101,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display.copy(id = 8))))
+                            sendSignal(socket, SignalMessage.Displays(emptyList()))
                         } else {
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Applications(0, emptyList()))
@@ -139,7 +139,9 @@ class TargetSelectionTest {
                         fun waitForDisplay() = compose.waitUntil(10_000) {
                             compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty()
                         }
-                        waitForDisplay()
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodes(hasText(context.getString(R.string.no_available_screens))).fetchSemanticsNodes().isNotEmpty()
+                        }
                         click(R.string.cancel)
                         waitForControls()
                         choices()

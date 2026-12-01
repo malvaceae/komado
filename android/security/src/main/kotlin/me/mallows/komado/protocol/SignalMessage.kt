@@ -131,7 +131,7 @@ object SignalMessageCodec {
                     SignalMessage.ListDisplays
                 }
                 "display.listed" -> {
-                    if (fields.size !in 6..258 || (fields.size - 2) % 4 != 0) throw MessageException()
+                    if (fields.size > 258 || (fields.size - 2) % 4 != 0) throw MessageException()
                     val values = (2 until fields.size step 4).map { i ->
                         if (!validCatalogLabel(fields[i + 3])) throw MessageException()
                         DisplayInfo(positiveInteger(fields[i], 4_294_967_295L),
@@ -295,7 +295,7 @@ object SignalMessageCodec {
             is SignalMessage.StartDisplayControl -> listOf("1", "display.control", message.id.toString())
             SignalMessage.ListDisplays -> listOf("1", "display.list")
             is SignalMessage.Displays -> {
-                if (message.values.size !in 1..64) throw MessageException()
+                if (message.values.size > 64) throw MessageException()
                 listOf("1", "display.listed") + message.values.flatMap { listOf(it.id.toString(), it.width.toString(), it.height.toString(), it.name) }
             }
             is SignalMessage.ListWindows -> listOf("1", "window.list", message.offset.toString())

@@ -42,7 +42,6 @@ class SignalMessageTest {
         val values = (1..64).map { DisplayInfo(it.toLong(), 1920, 1080, "\"".repeat(96)) }
         val message = SignalMessage.Displays(values)
         assertEquals(message, SignalMessageCodec.decode(SignalMessageCodec.encode(message)))
-        assertThrows(SignalMessageCodec.MessageException::class.java) { SignalMessageCodec.encode(SignalMessage.Displays(emptyList())) }
         assertThrows(SignalMessageCodec.MessageException::class.java) {
             SignalMessageCodec.encode(SignalMessage.Displays(values + DisplayInfo(65, 1, 1, "画面")))
         }

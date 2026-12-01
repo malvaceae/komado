@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -67,6 +68,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
+internal class DisplayPicker(val displays: List<DisplayInfo>? = null)
+
 internal class RemoteScreenState {
     var hostName by mutableStateOf("")
     var title by mutableStateOf("")
@@ -87,7 +90,7 @@ internal class RemoteScreenState {
     var statisticsMessage by mutableStateOf<String?>(null)
     var trackpadSettings by mutableStateOf<TrackpadSettings.Values?>(null)
     var choosingTarget by mutableStateOf(false)
-    var displays by mutableStateOf<List<DisplayInfo>?>(null)
+    var displayPicker by mutableStateOf<DisplayPicker?>(null)
 }
 
 internal class RemoteScreenActions(
@@ -215,13 +218,15 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
             }
         }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } })
-    state.displays?.let { displays ->
+    state.displayPicker?.let { picker ->
+        val displays = picker.displays
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    if (displays.isEmpty()) item { Text(stringResource(R.string.screen_list_waiting)) }
-                    items(displays.size) { index ->
-                        val display = displays[index]
+                    if (displays.isNullOrEmpty()) item {
+                        Text(stringResource(if (displays == null) R.string.screen_list_waiting else R.string.no_available_screens))
+                    }
+                    itemsIndexed(displays.orEmpty()) { index, display ->
                         TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height),
                                 modifier = Modifier.fillMaxWidth())

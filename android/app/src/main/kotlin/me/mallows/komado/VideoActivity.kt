@@ -134,7 +134,7 @@ class VideoActivity : ComponentActivity() {
     private val resizeForLayout = object : Runnable {
         override fun run() {
             if (!active || !remote.windowSelected || !remote.resizeWindow) return
-            if (switching || !firstFrameShown || remote.choosingTarget || remote.displays != null ||
+            if (switching || !firstFrameShown || remote.choosingTarget || remote.displayPicker != null ||
                 clipboardAction != null || media?.hasUnconfirmedText() != false) {
                 mainHandler.postDelayed(this, 500)
                 return
@@ -330,7 +330,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
         if (clipboardAction != null || media?.hasUnconfirmedText() != false ||
-            (preserveWindowSize && (remote.choosingTarget || remote.displays != null))) {
+            (preserveWindowSize && (remote.choosingTarget || remote.displayPicker != null))) {
             if (preserveWindowSize) mainHandler.postDelayed(refreshResizedWindow, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
             else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
@@ -339,7 +339,7 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshResizedWindow)
         nextTarget = TargetSwitch(target, if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null)
-        remote.displays = null
+        remote.displayPicker = null
         rendererGeneration++
         firstFrameShown = false
         captureRevision = null
@@ -383,7 +383,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun showDisplays() {
         val established = synchronized(lock) { connection } ?: return
-        remote.displays = emptyList()
+        remote.displayPicker = DisplayPicker()
         switchExecutor.execute {
             try { established.requestStreamingDisplays() }
             catch (error: Exception) { signalingFailed(established, error) }
@@ -610,10 +610,10 @@ class VideoActivity : ComponentActivity() {
             },
             dismissTarget = { remote.choosingTarget = false },
             chooseDisplay = { display ->
-                remote.displays = null
+                remote.displayPicker = null
                 beginTargetSwitch(Selection.Display(display))
             },
-            dismissDisplays = { remote.displays = null },
+            dismissDisplays = { remote.displayPicker = null },
             sendClipboard = { requestClipboard(get = false) },
             receiveClipboard = { requestClipboard(get = true) },
             automaticClipboard = { enabled ->
@@ -694,7 +694,7 @@ class VideoActivity : ComponentActivity() {
                                         }
                                     }) { displays ->
                                         runOnUiThread {
-                                            if (isCurrent(established) && remote.displays != null && !switching) remote.displays = displays
+                                            if (isCurrent(established) && remote.displayPicker != null && !switching) remote.displayPicker = DisplayPicker(displays)
                                         }
                                     }
                                     if (stopped) runOnUiThread { finishTargetSwitch(established) }
@@ -767,7 +767,7 @@ class VideoActivity : ComponentActivity() {
             }
             val retryDelay = if (reconnecting) 8_000L else 1_000L
             reconnecting = true
-            remote.displays = null
+            remote.displayPicker = null
             remote.choosingTarget = false
             setFullscreen(false)
             rendererGeneration++
@@ -1217,7 +1217,7 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(refreshResizedWindow)
         runCatching { current?.close() }
         remote.choosingTarget = false
-        remote.displays = null
+        remote.displayPicker = null
         remote.trackpadSettings = null
         dismissVideoStatistics()
         runCatching { media?.close() }
