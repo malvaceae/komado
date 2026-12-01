@@ -18,25 +18,29 @@ public enum WindowCatalog {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let canInspectWindows = AXIsProcessTrusted()
+        let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
         var policies: [Int32: NSApplication.ActivationPolicy] = [:]
-        var inspected = Set<Int32>()
-        var geometry: [Int32: [(CGRect, String?)]] = [:]
+        var geometry: [Int32: [(bounds: CGRect, element: AXUIElement)]] = [:]
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
         for window in content.windows {
-            guard let selection = selection(window) else { continue }
+            let title = catalogLabel(window.title ?? "", fallback: "")
+            guard let selection = selection(window, title: title) else { continue }
             let processID = selection.processID
             let policy = policies[processID] ?? NSRunningApplication(processIdentifier: processID)?.activationPolicy ?? .prohibited
             policies[processID] = policy
             guard policy != .prohibited else { continue }
-            let needsStandardWindow = policy == .accessory && window.windowLayer != 0
-            if !window.isOnScreen || needsStandardWindow {
-                if canInspectWindows && inspected.insert(processID).inserted {
-                    geometry[processID] = windowGeometry(for: processID, includeSubrole: policy == .accessory)
-                }
-                let matching = geometry[processID]?.filter { $0.0 == window.frame }
-                if needsStandardWindow && matching?.contains(where: { $0.1 == kAXStandardWindowSubrole as String }) != true { continue }
-                if !window.isOnScreen && (matching?.isEmpty ?? (policy == .accessory)) { continue }
+            let hasNormalLayer = window.windowLayer == normalLayer
+            let needsStandardWindow = policy == .accessory && !hasNormalLayer
+            if title.isEmpty || needsStandardWindow || (!window.isOnScreen && (!hasNormalLayer || policy == .accessory)) {
+                guard canInspectWindows else { continue }
+                if geometry[processID] == nil { geometry[processID] = windowGeometry(for: processID) }
+                guard geometry[processID]?.contains(where: { entry in
+                    guard entry.bounds == window.frame else { return false }
+                    let subrole = windowSubrole(entry.element)
+                    return subrole == kAXStandardWindowSubrole as String || (!needsStandardWindow &&
+                        (subrole == kAXDialogSubrole as String || subrole == kAXFloatingWindowSubrole as String))
+                }) == true else { continue }
             }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)
@@ -56,21 +60,25 @@ public enum WindowCatalog {
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
     }
 
-    private static func windowGeometry(for processID: Int32, includeSubrole: Bool) -> [(CGRect, String?)]? {
+    private static func windowGeometry(for processID: Int32) -> [(bounds: CGRect, element: AXUIElement)] {
         let element = AXUIElementCreateApplication(processID)
-        return accessibleWindows(of: element)?.compactMap { window in
+        return (accessibleWindows(of: element) ?? []).compactMap { window in
             guard let bounds = accessibleWindowBounds(of: window) else { return nil }
-            var subrole: CFTypeRef?
-            if includeSubrole { _ = AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole) }
-            return (bounds, subrole as? String)
+            return (bounds, window)
         }
+    }
+
+    private static func windowSubrole(_ window: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &value) == .success else { return nil }
+        return value as? String
     }
 
     public static func matches(window: SCWindow, info: WindowInfo, processID: Int32) -> Bool {
         window.windowID == info.id && window.owningApplication?.processID == processID
     }
 
-    private static func selection(_ window: SCWindow) -> WindowSelection? {
+    private static func selection(_ window: SCWindow, title: String) -> WindowSelection? {
         guard let owner = window.owningApplication, owner.processID > 0, window.windowID > 0,
               window.frame.width.isFinite, window.frame.height.isFinite,
               window.frame.width >= 2, window.frame.height >= 2,
@@ -78,11 +86,10 @@ public enum WindowCatalog {
         let info = WindowInfo(id: window.windowID, width: UInt32(window.frame.width.rounded(.up)),
                               height: UInt32(window.frame.height.rounded(.up)),
                               application: catalogLabel(owner.applicationName, fallback: "アプリ"),
-                              title: catalogLabel(window.title ?? "", fallback: "タイトルなし"), onScreen: window.isOnScreen,
+                              title: title.isEmpty ? "タイトルなし" : title, onScreen: window.isOnScreen,
                               applicationID: UInt32(owner.processID))
         return WindowSelection(info: info, bundleIdentifier: owner.bundleIdentifier)
     }
-
 }
 
 func catalogLabel(_ input: String, fallback: String) -> String {

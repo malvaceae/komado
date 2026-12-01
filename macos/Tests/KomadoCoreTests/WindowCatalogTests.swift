@@ -1,10 +1,51 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import ScreenCaptureKit
 import XCTest
 @testable import KomadoCore
 
 final class WindowCatalogTests: XCTestCase {
+    @MainActor
+    func testUntitledStandardWindowIsListedButOverlayIsHidden() async throws {
+        guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
+            throw XCTSkip("Screen capture, accessibility and an active display are required")
+        }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.arguments = ["-e", """
+            import AppKit
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let standard = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 320, height: 240),
+                                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let overlay = NSWindow(contentRect: NSRect(x: 140, y: 140, width: 100, height: 100),
+                                   styleMask: .borderless, backing: .buffered, defer: false)
+            for window in [standard, overlay] {
+                window.title = ""
+                window.animationBehavior = .none
+                window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                window.orderBack(nil)
+                window.display()
+            }
+            app.run()
+            """]
+        try helper.run()
+        defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
+        var windows: [SCWindow] = []
+        for _ in 0..<100 {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            windows = content.windows.filter { $0.owningApplication?.processID == helper.processIdentifier }
+            if windows.contains(where: { $0.frame.width == 320 }) && windows.contains(where: { $0.frame.width == 100 }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let standardID = try XCTUnwrap(windows.first { $0.frame.width == 320 }).windowID
+        let overlayID = try XCTUnwrap(windows.first { $0.frame.width == 100 }).windowID
+        let catalog = try await WindowCatalog.all()
+        XCTAssertEqual(catalog.first { $0.info.id == standardID }?.info.title, "タイトルなし")
+        XCTAssertFalse(catalog.contains { $0.info.id == overlayID })
+    }
+
     @MainActor
     func testSelectedWindowRemainsValidAfterTitleAndSizeChange() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable") }
