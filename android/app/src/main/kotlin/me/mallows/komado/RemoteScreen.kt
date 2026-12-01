@@ -93,6 +93,8 @@ internal class RemoteScreenState {
     var displayPicker by mutableStateOf<DisplayPicker?>(null)
 }
 
+internal enum class TargetOption { DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLICATIONS }
+
 internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
@@ -101,7 +103,7 @@ internal class RemoteScreenActions(
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
     val target: () -> Unit,
-    val chooseTarget: (Int) -> Unit,
+    val chooseTarget: (TargetOption) -> Unit,
     val dismissTarget: () -> Unit,
     val chooseDisplay: (DisplayInfo) -> Unit,
     val dismissDisplays: () -> Unit,
@@ -212,10 +214,12 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         title = { Text(stringResource(R.string.change_target)) },
         text = {
             Column {
-                listOf(if (state.controlMode) R.string.control_screen else R.string.view_screen,
-                    R.string.select_screen, R.string.select_whole_application).forEachIndexed { index, label ->
-                    MoreAction(label, true) { actions.chooseTarget(index) }
+                MoreAction(R.string.open_desktop, true) { actions.chooseTarget(TargetOption.DESKTOP) }
+                MoreAction(R.string.select_screen, true) { actions.chooseTarget(TargetOption.DISPLAY) }
+                if (state.windowSelected) {
+                    MoreAction(R.string.show_current_application, true) { actions.chooseTarget(TargetOption.CURRENT_APPLICATION) }
                 }
+                MoreAction(R.string.select_whole_application, true) { actions.chooseTarget(TargetOption.APPLICATIONS) }
             }
         }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } })
     state.displayPicker?.let { picker ->

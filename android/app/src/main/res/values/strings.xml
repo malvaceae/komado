@@ -26,8 +26,6 @@
     <string name="save_error">接続先を保存できませんでした。</string>
     <string name="not_paired">未ペアリング</string>
     <string name="paired">ペアリング済み</string>
-    <string name="view_screen">画面を見る</string>
-    <string name="control_screen">メイン画面を操作</string>
     <string name="keyboard">キーボード</string>
     <string name="trackpad">トラックパッド</string>
     <string name="more">その他</string>
@@ -75,7 +73,8 @@
     <string name="select_screen">画面を選択</string>
     <string name="screen_option">画面%1$d：%2$s (%3$d × %4$d px)</string>
     <string name="screen_selection_failed">画面一覧を取得できませんでした。Macの状態とアプリのバージョンを確認してください。</string>
-    <string name="select_whole_application">アプリ全体を表示</string>
+    <string name="show_current_application">このアプリ全体を表示</string>
+    <string name="select_whole_application">アプリを選んで全体を表示</string>
     <string name="applications">アプリ</string>
     <string name="host_connected">接続中</string>
     <string name="connection_menu">接続メニュー</string>

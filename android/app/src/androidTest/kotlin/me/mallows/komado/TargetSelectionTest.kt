@@ -53,6 +53,69 @@ class TargetSelectionTest {
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
 
+    @Test fun opensWholeApplicationForCurrentWindowOnSameConnection() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val watching = CountDownLatch(1)
+        val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        watching.countDown()
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(49, "Other App"), app)))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    assertTrue(watching.await(15, TimeUnit.SECONDS))
+                    compose.onNodeWithText(window.title).performClick()
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.show_current_application)).performClick()
+                    waitForControls()
+                    compose.onNodeWithText(window.title).assertDoesNotExist()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     private fun reconnectDuringFirstWindow(afterAnswer: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"

@@ -365,7 +365,7 @@ class VideoActivity : ComponentActivity() {
         media = null
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
         targetState = request.copy(phase = TargetPhase.OPENING)
-        remote.windowSelected = controlMode && request.target is Selection.Window
+        remote.windowSelected = request.target is Selection.Window
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
         remote.zoomAvailable = false
         if (automaticWanted && hasWindowFocus()) beginAutomaticClipboard()
@@ -384,8 +384,8 @@ class VideoActivity : ComponentActivity() {
     private fun openSelection(established: AuthenticatedHostConnection, selection: Selection) {
         if (!isCurrent(established) || !showingApplicationPicker) return
         showRemoteView()
-        remote.windowSelected = controlMode && selection is Selection.Window
-        val size = if (remote.windowSelected) desiredWindowSize() else null
+        remote.windowSelected = selection is Selection.Window
+        val size = if (controlMode && selection is Selection.Window) desiredWindowSize() else null
         targetState = TargetState(selection, size, TargetPhase.OPENING)
         executor.execute {
             if (selection is Selection.Application) startMedia(established, selection)
@@ -592,12 +592,15 @@ class VideoActivity : ComponentActivity() {
                 updateControlAvailability()
             },
             target = { showTargetChoices() },
-            chooseTarget = { index ->
+            chooseTarget = { option ->
                 remote.choosingTarget = false
-                when (index) {
-                    0 -> beginTargetSwitch(Selection.Main)
-                    1 -> showDisplays()
-                    2 -> beginTargetSwitch(Picker.APPLICATIONS)
+                when (option) {
+                    TargetOption.DESKTOP -> beginTargetSwitch(Selection.Main)
+                    TargetOption.DISPLAY -> showDisplays()
+                    TargetOption.CURRENT_APPLICATION -> (selected as? Selection.Window)?.info?.let { window ->
+                        beginTargetSwitch(Selection.Application(ApplicationInfo(window.applicationId, window.application)))
+                    }
+                    TargetOption.APPLICATIONS -> beginTargetSwitch(Picker.APPLICATIONS)
                 }
             },
             dismissTarget = { remote.choosingTarget = false },
@@ -793,7 +796,7 @@ class VideoActivity : ComponentActivity() {
             val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
             val size = if (pendingCaptureTarget != null) null else current?.size
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
-            remote.windowSelected = controlMode && target is Selection.Window
+            remote.windowSelected = target is Selection.Window
             remote.displayPicker = null
             remote.choosingTarget = false
             setFullscreen(false)
