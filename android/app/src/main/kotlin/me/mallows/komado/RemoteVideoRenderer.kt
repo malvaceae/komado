@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import android.os.Handler
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.getValue
@@ -15,6 +16,7 @@ internal class RemoteVideoRenderer(
     private val events: RendererCommon.RendererEvents? = null,
 ) : AutoCloseable {
     private val egl: EglBase
+    private val main = Handler(Looper.getMainLooper())
     val eglContext: EglBase.Context get() = egl.eglBaseContext
     var track by mutableStateOf<VideoTrack?>(null)
         private set
@@ -22,8 +24,7 @@ internal class RemoteVideoRenderer(
         private set
     private var view: VideoTextureViewRenderer? = null
     private val views = mutableSetOf<VideoTextureViewRenderer>()
-    @Volatile private var closed = false
-    @Volatile private var epoch = 0
+    private var closed = false
     private var eglReleased = false
 
     init {
@@ -57,13 +58,20 @@ internal class RemoteVideoRenderer(
 
     fun eventsFor(expectedGeneration: Int) = object : RendererCommon.RendererEvents {
         override fun onFirstFrameRendered() {
-            if (!closed && epoch == expectedGeneration) events?.onFirstFrameRendered()
+            deliver(expectedGeneration) { it.onFirstFrameRendered() }
         }
         override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
-            if (!closed && epoch == expectedGeneration) {
+            deliver(expectedGeneration) {
                 val rotated = rotation == 90 || rotation == 270
-                events?.onFrameResolutionChanged(if (rotated) height else width, if (rotated) width else height, rotation)
+                it.onFrameResolutionChanged(if (rotated) height else width, if (rotated) width else height, rotation)
             }
+        }
+    }
+
+    private fun deliver(expectedGeneration: Int, event: (RendererCommon.RendererEvents) -> Unit) {
+        // 通知を待っている間に共有先が変わるため、画面に反映する直前に確認する。
+        main.post {
+            if (!closed && generation == expectedGeneration) events?.let(event)
         }
     }
 
@@ -72,7 +80,6 @@ internal class RemoteVideoRenderer(
         show(null)
         view = null
         generation++
-        epoch = generation
     }
 
     override fun close() {
@@ -81,7 +88,6 @@ internal class RemoteVideoRenderer(
         show(null)
         closed = true
         generation++
-        epoch = generation
         view = null
         if (views.isEmpty()) releaseEgl()
     }

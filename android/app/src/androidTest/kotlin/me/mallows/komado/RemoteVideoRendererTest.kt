@@ -1,13 +1,16 @@
 package me.mallows.komado
 
-import androidx.test.core.app.ActivityScenario
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
@@ -16,12 +19,56 @@ import org.webrtc.JavaI420Buffer
 import org.webrtc.RendererCommon
 import org.webrtc.VideoFrame
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class RemoteVideoRendererTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test
+    fun queuedEventsFromPreviousVideoAreDiscarded() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val main = Handler(Looper.getMainLooper())
+        val received = mutableListOf<String>()
+        lateinit var renderer: RemoteVideoRenderer
+        fun record(event: String) {
+            if (Looper.myLooper() == main.looper) received.add(event)
+            else main.post { received.add(event) }
+        }
+        instrumentation.runOnMainSync {
+            renderer = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
+                override fun onFirstFrameRendered() = record("first frame")
+                override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) =
+                    record("$width×$height at $rotation")
+            })
+        }
+        val videoThread = Executors.newSingleThreadExecutor()
+        try {
+            instrumentation.runOnMainSync {
+                val previous = renderer.eventsFor(renderer.generation)
+                videoThread.submit {
+                    previous.onFirstFrameRendered()
+                    previous.onFrameResolutionChanged(320, 240, 0)
+                }.get(5, TimeUnit.SECONDS)
+                renderer.reset()
+                val current = renderer.eventsFor(renderer.generation)
+                videoThread.submit {
+                    current.onFirstFrameRendered()
+                    current.onFrameResolutionChanged(480, 640, 90)
+                }.get(5, TimeUnit.SECONDS)
+            }
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                assertEquals(listOf("first frame", "640×480 at 90"), received)
+            }
+        } finally {
+            videoThread.shutdownNow()
+            instrumentation.runOnMainSync { renderer.close() }
+        }
+    }
+
     @Test
     fun rendersGeneratedFrameAndReleasesResources() {
         val firstFrame = CountDownLatch(1)

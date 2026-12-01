@@ -129,7 +129,6 @@ class VideoActivity : ComponentActivity() {
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
-    @Volatile private var rendererGeneration = 0
     private var textDeliveryUnconfirmed = false
     private var lastVideoTapSent = false
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
@@ -155,36 +154,25 @@ class VideoActivity : ComponentActivity() {
         try {
             val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() {
-                    if (switching) return
-                    val generation = rendererGeneration
-                    runOnUiThread {
-                        val current = targetState
-                        if (active && !switching && generation == rendererGeneration && current?.target is Selection) {
-                            viewport?.cancelGesture()
-                            targetState = current.copy(phase = TargetPhase.SHARING)
-                            mainHandler.removeCallbacks(retryConnection)
-                            firstFrameDeadline.finish()
-                            remote.status = R.string.screen_connected
-                            updateControlAvailability()
-                        }
-                    }
+                    val current = targetState
+                    if (!active || switching || current?.target !is Selection) return
+                    viewport?.cancelGesture()
+                    targetState = current.copy(phase = TargetPhase.SHARING)
+                    mainHandler.removeCallbacks(retryConnection)
+                    firstFrameDeadline.finish()
+                    remote.status = R.string.screen_connected
+                    updateControlAvailability()
                 }
                 override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
-                    if (switching) return
-                    val generation = rendererGeneration
-                    runOnUiThread {
-                        if (active && !switching && generation == rendererGeneration) {
-                            viewport?.setFrameSize(width, height, rotation)
-                            val valid = width > 0 && height > 0 && rotation in listOf(0, 90, 180, 270)
-                            remote.zoomAvailable = valid
-                            if (trackpadEnabled && viewport?.supportsTrackpad() != true) {
-                                viewport?.setTrackpadMode(false)
-                                trackpadEnabled = false
-                                configureControlFeatures()
-                            }
-                            updateControlAvailability()
-                        }
+                    if (!active || switching) return
+                    viewport?.setFrameSize(width, height, rotation)
+                    remote.zoomAvailable = width > 0 && height > 0 && rotation in listOf(0, 90, 180, 270)
+                    if (trackpadEnabled && viewport?.supportsTrackpad() != true) {
+                        viewport?.setTrackpadMode(false)
+                        trackpadEnabled = false
+                        configureControlFeatures()
                     }
+                    updateControlAvailability()
                 }
             })
             renderer = video
@@ -343,7 +331,6 @@ class VideoActivity : ComponentActivity() {
         val selectionChanged = target != selected
         targetState = TargetState(target, size, TargetPhase.STOPPING)
         remote.displayPicker = null
-        rendererGeneration++
         captureRevision = null
         firstFrameDeadline.finish()
         viewport?.clearFrame()
@@ -810,7 +797,6 @@ class VideoActivity : ComponentActivity() {
             remote.displayPicker = null
             remote.choosingTarget = false
             setFullscreen(false)
-            rendererGeneration++
             lastVideoTapSent = false
             captureRevision = null
             firstFrameDeadline.finish()
