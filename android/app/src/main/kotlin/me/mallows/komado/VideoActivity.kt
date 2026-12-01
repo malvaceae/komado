@@ -50,6 +50,7 @@ import org.webrtc.VideoTrack
 import java.io.EOFException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.security.cert.CertificateException
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -251,9 +252,9 @@ class VideoActivity : ComponentActivity() {
                     else -> Target.MAIN
                 }
                 prepareTarget(established, target)
-            } catch (_: DeviceAuthenticationRejected) {
-                runOnUiThread { if (active) registrationRejected() }
-            } catch (_: Exception) { showFailure() }
+            } catch (error: Exception) {
+                runOnUiThread { if (active) stopAfterAuthenticationFailure(registrationError(error)) }
+            }
         }
     }
 
@@ -863,9 +864,10 @@ class VideoActivity : ComponentActivity() {
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
                     if (active && reconnecting) {
-                        if (error is DeviceAuthenticationRejected) registrationRejected()
-                        else if (error is SSLHandshakeException || error is SecurityException) stopSession(failed = true)
-                        else {
+                        val message = registrationError(error)
+                        if (message != null || error is SSLHandshakeException || error is SecurityException) {
+                            stopAfterAuthenticationFailure(message)
+                        } else {
                             remote.status = R.string.screen_reconnecting
                             mainHandler.postDelayed(retryConnection, 8_000)
                         }
@@ -902,10 +904,19 @@ class VideoActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun registrationRejected() {
+    private fun registrationError(error: Exception): Int? = when {
+        error is DeviceAuthenticationRejected -> R.string.device_authentication_rejected
+        error is SSLHandshakeException && generateSequence<Throwable>(error) { it.cause }.any { it is CertificateException } ->
+            R.string.host_certificate_untrusted
+        else -> null
+    }
+
+    private fun stopAfterAuthenticationFailure(message: Int?) {
         stopSession(failed = true)
-        remote.retryAvailable = false
-        remote.status = R.string.device_authentication_rejected
+        if (message != null) {
+            remote.retryAvailable = false
+            remote.status = message
+        }
     }
 
     private fun showFailure() {

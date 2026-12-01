@@ -120,6 +120,7 @@
     <string name="mac_screen_recording_required">Macのシステム設定で、komadoに画面収録を許可してください。</string>
     <string name="mac_accessibility_required">Macのシステム設定で、komadoにアクセシビリティを許可してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。ホームに戻り、MacのQRコードで登録し直してください。</string>
+    <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、古い登録を削除し、新しいQRコードを読み取ってください。</string>
     <string name="screen_failed">画面に接続できませんでした。</string>
     <string name="retry_application_selection">アプリを選び直す</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>

@@ -85,6 +85,11 @@ public struct PairedDeviceRegistry: Sendable {
         return true
     }
 
+    public func removeAll() throws {
+        let status = SecItemDelete(baseQuery() as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw RegistryError.keychain(status) }
+    }
+
     private func baseQuery(id: UUID? = nil) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

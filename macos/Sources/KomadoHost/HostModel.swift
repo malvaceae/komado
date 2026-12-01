@@ -21,6 +21,7 @@ enum HostError: String {
     case screenPermission = "画面収録の許可が必要です。システム設定で許可してから接続し直してください。"
     case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
     case identityMissing = "先にこのMacの確認情報を作成してください。"
+    case pairingReset = "ペアリングをリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
     case noAddress = "利用できるネットワークアドレスがありません。"
     case listener = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
     case invitation = "ペアリング情報を作成できませんでした。"
@@ -191,6 +192,7 @@ final class HostModel: ObservableObject {
             devices = []
             devicesError = true
         }
+        if fingerprint == nil && (!devices.isEmpty || devicesError) { identityError = true }
     }
 
     func refreshPermissions() {
@@ -213,13 +215,30 @@ final class HostModel: ObservableObject {
     }
 
     func createIdentity() {
+        guard !busy else { return }
         do {
+            guard try registry.all().isEmpty else { identityError = true; return }
             let identity = try identityStore.create()
             fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             identityError = false
         } catch {
             identityError = true
         }
+    }
+
+    func resetPairing() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        await stop()
+        do {
+            try registry.removeAll()
+            _ = try identityStore.replace()
+            error = nil
+        } catch {
+            self.error = .pairingReset
+        }
+        refresh()
     }
 
     func start() async {

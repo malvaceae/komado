@@ -67,6 +67,63 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
+    func testResetPairingReplacesTheIdentityAndRevokesPriorDevices() async throws {
+        let service = "me.mallows.komado.test.reset.\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: service))
+        let identity = HostTLSIdentityStore(service: service)
+        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let pairing = PairingCoordinator(registry: registry, now: { .zero })
+        let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
+        let keyQuery: [String: Any] = [kSecClass as String: kSecClassKey,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrApplicationTag as String: Data("\(service).private-key".utf8)]
+        defer {
+            settings.removePersistentDomain(forName: service)
+            SecItemDelete(keyQuery as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+            try? registry.removeAll()
+        }
+        let previous = try identity.create()
+        let key = P256.Signing.PrivateKey()
+        let device = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: key.publicKey.derRepresentation)
+        try registry.add(device)
+        settings.set(device.id.uuidString, forKey: "resumeDeviceID")
+        let token = try await pairing.issueInvitation()
+        let session = UUID()
+        let pending = try await auth.issue(sessionID: session, deviceID: device.id)
+        let challenge = try XCTUnwrap(pending)
+        XCTAssertEqual(SecItemDelete(keyQuery as CFDictionary), errSecSuccess)
+        let model = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        model.refresh()
+        XCTAssertTrue(model.identityError)
+
+        await model.resetPairing()
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.identityError)
+        XCTAssertFalse(model.running)
+        XCTAssertFalse(model.restoreListening)
+        XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
+        XCTAssertTrue(try registry.all().isEmpty)
+        let renewed = try XCTUnwrap(identity.load())
+        XCTAssertNotEqual(previous.fingerprintSHA256, renewed.fingerprintSHA256)
+        let proof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge)
+        let accepted = try await auth.authenticate(sessionID: session, signatureDER: proof.derRepresentation)
+        XCTAssertNil(accepted)
+        let expired = try await pairing.begin(sessionID: UUID(), invitation: token, name: "Phone", publicKeyDER: device.publicKeyDER)
+        XCTAssertNil(expired)
+
+        let next = UUID()
+        let nextToken = try await pairing.issueInvitation()
+        let fresh = try await pairing.begin(sessionID: next, invitation: nextToken, name: "Phone", publicKeyDER: device.publicKeyDER)
+        let newProof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + XCTUnwrap(fresh))
+        let newDevice = try await pairing.finish(sessionID: next, signatureDER: newProof.derRepresentation)
+        XCTAssertNotNil(newDevice)
+        await model.resetPairing()
+        XCTAssertTrue(try registry.all().isEmpty)
+        XCTAssertNotEqual(try identity.load()?.fingerprintSHA256, renewed.fingerprintSHA256)
+    }
+
+    @MainActor
     func testAccessibilityPermissionRequestAndRefresh() throws {
         let service = "me.mallows.komado.test.permissions.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))

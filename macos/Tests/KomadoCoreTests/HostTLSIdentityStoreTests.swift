@@ -57,6 +57,7 @@ final class HostTLSIdentityStoreTests: XCTestCase {
             ],
         ]
         XCTAssertNotNil(SecKeyCreateRandomKey(parameters as CFDictionary, nil))
+        XCTAssertThrowsError(try store.load()) { XCTAssertEqual($0 as? HostTLSIdentityStore.StoreError, .incompleteOrInvalid) }
         XCTAssertThrowsError(try store.create()) { XCTAssertEqual($0 as? HostTLSIdentityStore.StoreError, .incompleteOrInvalid) }
         XCTAssertThrowsError(try store.load()) { XCTAssertEqual($0 as? HostTLSIdentityStore.StoreError, .incompleteOrInvalid) }
     }

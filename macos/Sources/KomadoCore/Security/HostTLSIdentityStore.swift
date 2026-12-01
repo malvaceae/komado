@@ -97,7 +97,12 @@ public struct HostTLSIdentityStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound {
+            let keyStatus = SecItemCopyMatching(keyQuery() as CFDictionary, nil)
+            if keyStatus == errSecItemNotFound { return nil }
+            if keyStatus == errSecSuccess { throw StoreError.incompleteOrInvalid }
+            throw StoreError.keychain(keyStatus)
+        }
         guard status == errSecSuccess else { throw StoreError.keychain(status) }
         guard let der = result as? Data, der.count > 1 else { throw StoreError.incompleteOrInvalid }
         var queryForKey = keyQuery()
@@ -109,6 +114,15 @@ public struct HostTLSIdentityStore {
         guard let keyResult, CFGetTypeID(keyResult) == SecKeyGetTypeID() else { throw StoreError.incompleteOrInvalid }
         let key = keyResult as! SecKey
         return try assemble(certificateDER: der, expectedKey: key)
+    }
+
+    /// The caller stops listening and revokes device registrations before replacing the host identity.
+    public func replace() throws -> HostTLSIdentity {
+        for query in [keyQuery(), certificateQuery()] {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw StoreError.keychain(status) }
+        }
+        return try create()
     }
 
     private func assemble(certificateDER: Data, expectedKey: SecKey) throws -> HostTLSIdentity {
@@ -144,7 +158,6 @@ public struct HostTLSIdentityStore {
         [kSecClass as String: kSecClassKey,
          kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
          kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-         kSecAttrApplicationTag as String: keyTag,
-         kSecMatchLimit as String: kSecMatchLimitOne]
+         kSecAttrApplicationTag as String: keyTag]
     }
 }

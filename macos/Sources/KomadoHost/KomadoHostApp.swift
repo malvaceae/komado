@@ -47,6 +47,7 @@ private struct HostView: View {
     @State private var page = Page.overview
     @State private var deviceToRemove: PairedDevice?
     @State private var confirmRemoval = false
+    @State private var confirmPairingReset = false
     @State private var showingPairing = false
     @State private var selectedEndpoint = ""
     @StateObject private var loginItem = LoginItemController()
@@ -89,6 +90,12 @@ private struct HostView: View {
             Button("キャンセル", role: .cancel) { }
         } message: { device in
             Text("\(device.name)の登録を解除し、接続中の場合は切断します。")
+        }
+        .alert("ペアリングをリセットしますか？", isPresented: $confirmPairingReset) {
+            Button("キャンセル", role: .cancel) { }
+            Button("リセット", role: .destructive) { Task { await model.resetPairing() } }
+        } message: {
+            Text("接続を終了し、すべての端末の登録とこのMacの証明書をリセットします。各端末で古いMacの登録を削除し、新しいQRコードを読み取ってください。")
         }
     }
 
@@ -134,7 +141,7 @@ private struct HostView: View {
                 .padding(8)
             }
             if model.identityError {
-                Text("このMacの確認情報を読み込めませんでした。")
+                Text("このMacの確認情報を読み込めませんでした。キーチェーンを確認してください。情報が失われた場合は、設定からペアリングをリセットできます。")
                     .foregroundStyle(.red)
             }
             if model.restoreListening && !model.running {
@@ -271,6 +278,10 @@ private struct HostView: View {
                 }
                 .toggleStyle(.switch)
                 .padding(8)
+            }
+            if model.fingerprint != nil || model.identityError {
+                Button("ペアリングをリセット…") { confirmPairingReset = true }
+                    .disabled(model.busy)
             }
         }
     }
