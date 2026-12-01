@@ -184,7 +184,7 @@
     },
     {
       "type": "array",
-      "prefixItems": [{ "const": "1" }, { "enum": ["media.stopped", "window.resized"] }],
+      "prefixItems": [{ "const": "1" }, { "enum": ["media.stopped", "window.resized", "target.unavailable"] }],
       "minItems": 2, "maxItems": 2, "items": false
     },
     {

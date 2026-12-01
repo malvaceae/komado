@@ -491,6 +491,32 @@ final class SignalingServerTests: XCTestCase {
         while watchResponse == .windowsChanged { watchResponse = try await first.receiveWatchMessage() }
         XCTAssertEqual(watchResponse, .windowsWatchStopped)
         XCTAssertEqual(first.windowIconIDs.filter { $0 == UInt32(ProcessInfo.processInfo.processIdentifier) }.count, 1)
+        watchTimeout.cancel()
+        var closingWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 300, height: 200),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        closingWindow?.isReleasedWhenClosed = false
+        closingWindow?.title = testTitle
+        closingWindow?.orderBack(nil)
+        defer { closingWindow?.close() }
+        let closingID = CGWindowID(try XCTUnwrap(closingWindow?.windowNumber))
+        offset = 0
+        var listed = false
+        repeat {
+            try await first.send(.listWindows(offset))
+            guard case let .windows(next, values) = try await first.receive() else { return XCTFail("Expected window list") }
+            listed = listed || values.contains { $0.id == closingID }
+            offset = next
+        } while offset != 0
+        XCTAssertTrue(listed)
+        closingWindow?.close()
+        closingWindow = nil
+        for _ in 0..<30 {
+            if try await !WindowCatalog.all().contains(where: { $0.info.id == closingID }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await first.send(.startWindow(closingID))
+        let missing = try await first.receive()
+        XCTAssertEqual(missing, .targetUnavailable)
         try await first.send(.listWindows(0))
         guard case .windows = try await first.receive() else { return XCTFail("Expected a refreshed window list") }
         let localCandidate = "a=candidate:1 1 udp 1 \(address) 54321 typ host\r\n"

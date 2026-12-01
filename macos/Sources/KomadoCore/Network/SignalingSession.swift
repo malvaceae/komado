@@ -442,45 +442,35 @@ actor SignalingSession {
                     }
                     guard !watchingWindows else { await close(); return }
                     let target: MediaTarget?
-                    let startsMedia: Bool
                     switch message {
-                    case .startMedia: target = .mainDisplay; startsMedia = true
-                    case .startControl: target = .mainDisplayControl; startsMedia = true
-                    case let .startDisplayControl(id):
-                        let current = try await DisplayCatalog.active()
-                        guard !closed, mediaState == .idle, let snapshot = displaySnapshot,
-                              DisplayCatalog.containsSelected(id, in: snapshot, current: current) else { await close(); return }
-                        target = .displayControl(id); startsMedia = true
-                    case let .startDisplay(id):
-                        let current = try await DisplayCatalog.active()
-                        guard !closed, mediaState == .idle, let snapshot = displaySnapshot,
-                              DisplayCatalog.containsSelected(id, in: snapshot, current: current) else { await close(); return }
-                        target = .display(id); startsMedia = true
+                    case .startMedia: target = .mainDisplay
+                    case .startControl: target = .mainDisplayControl
+                    case let .startDisplayControl(id), let .startDisplay(id):
+                        guard mediaState == .idle, displaySnapshot?.contains(where: { $0.id == id }) == true else { await close(); return }
+                        guard try await DisplayCatalog.active().contains(where: { $0.id == id }) else { try sendTargetUnavailable(); return }
+                        if case .startDisplayControl = message { target = .displayControl(id) } else { target = .display(id) }
                     case let .startApplication(id), let .startApplicationControl(id):
-                        guard let snapshot = applicationSnapshot,
-                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }),
-                              try await ApplicationCatalog.matches(selected), !closed else { await close(); return }
+                        guard mediaState == .idle, let snapshot = applicationSnapshot,
+                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
+                        guard try await ApplicationCatalog.matches(selected) else { try sendTargetUnavailable(); return }
                         if case .startApplicationControl = message {
                             target = .applicationControl(info: selected.info, bundleIdentifier: selected.bundleIdentifier)
                         } else {
                             target = .application(info: selected.info, bundleIdentifier: selected.bundleIdentifier)
                         }
-                        startsMedia = true
-                    case let .startWindowControl(id, size):
-                        guard let snapshot = windowSnapshot,
-                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }),
-                              try await WindowCatalog.matches(selected),
-                              !closed else { await close(); return }
-                        target = .windowControl(info: selected.info, processID: selected.processID, size: size); startsMedia = true
-                    case let .startWindow(id):
-                        guard let snapshot = windowSnapshot,
-                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }),
-                              try await WindowCatalog.matches(selected),
-                              !closed else { await close(); return }
-                        target = .window(info: selected.info, processID: selected.processID); startsMedia = true
-                    default: target = nil; startsMedia = false
+                    case let .startWindowControl(id, _), let .startWindow(id):
+                        guard mediaState == .idle, let snapshot = windowSnapshot,
+                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
+                        guard try await WindowCatalog.matches(selected) else { try sendTargetUnavailable(); return }
+                        if case let .startWindowControl(_, size) = message {
+                            target = .windowControl(info: selected.info, processID: selected.processID, size: size)
+                        } else {
+                            target = .window(info: selected.info, processID: selected.processID)
+                        }
+                    default: target = nil
                     }
-                    if startsMedia && mediaState == .idle, let target {
+                    guard !closed else { return }
+                    if let target, mediaState == .idle {
                         if resuming {
                             guard await canResume(device) else { await close(); return }
                             guard !closed, mediaState == .idle else { return }
@@ -515,6 +505,14 @@ actor SignalingSession {
             _ = try? decoder.finish()
             await close()
         } else { receive() }
+    }
+
+    private func sendTargetUnavailable() throws {
+        guard !closed else { return }
+        let frame = try SignalFrame.encode(SignalMessage.targetUnavailable.encode())
+        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+            Task { await self?.sentCatalog(error: error) }
+        })
     }
 
     private func sentCatalog(error: NWError?) async {

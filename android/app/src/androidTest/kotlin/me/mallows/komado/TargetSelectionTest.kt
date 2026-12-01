@@ -51,9 +51,10 @@ class TargetSelectionTest {
     private val app = ApplicationInfo(42, "Editor")
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
+    @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removedAfterListing = true)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
-    private fun selectAndReconnect(displayTarget: Boolean) {
+    private fun selectAndReconnect(displayTarget: Boolean, removedAfterListing: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -101,7 +102,11 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(emptyList()))
+                            sendSignal(socket, SignalMessage.Displays(if (removedAfterListing) listOf(display) else emptyList()))
+                            if (removedAfterListing) {
+                                assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.TargetUnavailable)
+                            }
                         } else {
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Applications(0, emptyList()))

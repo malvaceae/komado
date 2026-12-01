@@ -5,10 +5,6 @@ import Foundation
 enum DisplayCatalog {
     enum CatalogError: Error { case unavailable }
 
-    static func containsSelected(_ id: UInt32, in sent: [DisplayInfo], current: [DisplayInfo]) -> Bool {
-        sent.contains { $0.id == id } && current.contains { $0.id == id }
-    }
-
     @MainActor static func active() throws -> [DisplayInfo] {
         let maximumDisplays = 64
         var ids = [CGDirectDisplayID](repeating: 0, count: maximumDisplays + 1)

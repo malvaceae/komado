@@ -672,7 +672,7 @@ class VideoActivity : ComponentActivity() {
         if (!reconnecting) showProgress(R.string.screen_waiting)
         try {
             established.requestMedia(displayId, windowId, control = controlMode, windowSize = size, applicationId = applicationId)
-            val offer = established.receiveOffer()
+            val offer = established.receiveOffer() ?: return targetUnavailable(established)
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
                 try {

@@ -143,6 +143,10 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(first, second)))
+                    assertEquals(SignalMessage.StartWindow(second.id), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.TargetUnavailable)
+                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
 
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))

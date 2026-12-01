@@ -344,12 +344,20 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun receiveOffer(): String = synchronized(mediaLock) {
+    fun receiveOffer(): String? = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.EXPECTING_OFFER) throw IOException("Unexpected signaling state")
         try {
-            val offer = receive(socket) as? SignalMessage.Offer ?: throw IOException("Expected SDP offer")
-            mediaState = MediaState.OFFER_RECEIVED
-            offer.sdp
+            when (val response = receive(socket)) {
+                is SignalMessage.Offer -> {
+                    mediaState = MediaState.OFFER_RECEIVED
+                    response.sdp
+                }
+                SignalMessage.TargetUnavailable -> {
+                    mediaState = MediaState.IDLE
+                    null
+                }
+                else -> throw IOException("Expected SDP offer")
+            }
         } catch (error: Exception) {
             runCatching { close() }
             throw error
