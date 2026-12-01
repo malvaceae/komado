@@ -83,23 +83,28 @@ class MainActivityComposeTest {
         val id = UUID.randomUUID().toString()
         val name = "Test Mac ${id.take(8)}"
         val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}")
+        val other = Host(UUID.randomUUID().toString(), "Other Mac", "127.0.0.1", pairing =
+            Pairing(UUID.randomUUID().toString(), "CD".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
+        assertTrue(HostStore(activity).add(other))
+        createdHosts.add(other.id)
         val at = 1_700_000_000_000L
         assertTrue(HostStore(activity).add(Host(id, name, "fd00::1", pairing = pairing, lastConnectedAt = at)))
         createdHosts.add(id)
         compose.activityRule.scenario.recreate()
         compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
-        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        compose.onNodeWithText("[fd00::1]:48365").assertIsDisplayed()
+        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
         val formatted = DateUtils.formatDateTime(activity, at,
             DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
-        compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).assertIsDisplayed()
-        compose.onNode(hasText(activity.getString(R.string.remove_registration)) and
-            androidx.compose.ui.test.hasAnySibling(hasText(name))).performScrollTo().performClick()
+        compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
+            .performScrollTo().performClick()
         compose.waitUntil(5_000) {
             runCatching { compose.onNodeWithText(activity.getString(R.string.delete_host_title)).assertIsDisplayed() }.isSuccess
         }
         compose.onNodeWithText(activity.getString(R.string.delete)).performClick()
         compose.onNodeWithText(name).assertDoesNotExist()
+        assertTrue(HostStore(activity).load().any { it.id == other.id })
     }
 
     @Test fun addsOnlyAfterAuthenticatedQrPairing() {

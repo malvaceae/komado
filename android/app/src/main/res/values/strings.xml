@@ -7,6 +7,7 @@
     <string name="select_mac_hint">Macをタップして接続します。</string>
     <string name="host_settings">接続先の設定</string>
     <string name="last_connected">最終接続：%1$s</string>
+    <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
     <string name="add_host">Macを追加</string>
     <string name="scan_title">QRコードを読み取る</string>

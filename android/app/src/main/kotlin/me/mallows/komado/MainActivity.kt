@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import me.mallows.komado.network.AuthenticatedHostConnection
@@ -194,7 +196,9 @@ class MainActivity : ComponentActivity() {
                                     Text(stringResource(R.string.last_connected, dateTime), style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, modifier = Modifier.align(Alignment.End)) {
+                                val removeLabel = stringResource(R.string.remove_named_registration, host.name)
+                                TextButton(onClick = { dialog = HomeDialog.Delete(host) },
+                                    modifier = Modifier.align(Alignment.End).semantics { contentDescription = removeLabel }) {
                                     Text(stringResource(R.string.remove_registration))
                                 }
                             }
