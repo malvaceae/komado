@@ -125,7 +125,8 @@ final class HostModel: ObservableObject {
     private var scrollDispatcher: PointerScrollDispatcher?
     private var dragDispatcher: PointerDragDispatcher?
     private var moveDispatcher: PointerMoveDispatcher?
-    private var lastExecutedControlSequence: UInt64 = 0
+    private var lastHandledControlSequence: UInt64 = 0
+    private var discardingTextBatch = false
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
@@ -871,7 +872,7 @@ final class HostModel: ObservableObject {
               sharingScreen, NSApplication.shared.isProtectedDataAvailable,
               consoleStatus(),
               let mapping = capture?.frameMapping,
-              input.sequence > lastExecutedControlSequence else {
+              input.sequence > lastHandledControlSequence else {
             if mediaID == id, confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
             return
         }
@@ -888,7 +889,7 @@ final class HostModel: ObservableObject {
         if case let .clipboard(request) = input {
             var delivered = false
             route.whileConnected {
-                lastExecutedControlSequence = request.sequence
+                lastHandledControlSequence = request.sequence
                 let result = clipboardTransfer.execute(request.operation, allowed: allowClipboardSharing,
                                                        busy: dragDispatcher?.isDragging == true,
                                                        automaticAllowed: allowClipboardAutomatic)
@@ -903,10 +904,14 @@ final class HostModel: ObservableObject {
             mediaFailed(id: id)
             return
         }
+        if let confirmedText, discardingTextBatch {
+            rejectText(confirmedText, route: route, id: id)
+            return
+        }
         let geometry: CaptureGeometry
         if let window = controlWindow {
             guard let windows = ControlWindowSnapshot.onScreen() else {
-                if confirmedText != nil { mediaFailed(id: id) }
+                if let confirmedText { rejectText(confirmedText, route: route, id: id) }
                 else { dragDispatcher?.cancel() }
                 return
             }
@@ -940,7 +945,7 @@ final class HostModel: ObservableObject {
             case .clipboard: allowed = false
             }
             guard allowed else {
-                if confirmedText != nil { mediaFailed(id: id) }
+                if let confirmedText { rejectText(confirmedText, route: route, id: id) }
                 else { dragDispatcher?.cancel() }
                 return
             }
@@ -977,7 +982,7 @@ final class HostModel: ObservableObject {
                 case .clipboard: allowed = false
                 }
                 guard allowed else {
-                    if confirmedText != nil { mediaFailed(id: id) }
+                    if let confirmedText { rejectText(confirmedText, route: route, id: id) }
                     else { dragDispatcher?.cancel() }
                     return
                 }
@@ -985,7 +990,7 @@ final class HostModel: ObservableObject {
             switch input {
             case .text, .key:
                 guard controlApplication != nil || FocusedWindow.isOnDisplay(bounds) else {
-                    if confirmedText != nil { mediaFailed(id: id) }
+                    if let confirmedText { rejectText(confirmedText, route: route, id: id) }
                     return
                 }
             case .click, .scroll, .drag, .move, .clipboard: break
@@ -996,7 +1001,7 @@ final class HostModel: ObservableObject {
         var textPosted = false
         route.whileConnected {
             executed = true
-            lastExecutedControlSequence = input.sequence
+            lastHandledControlSequence = input.sequence
             switch input {
             case let .click(click): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let .text(text): textPosted = textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true
@@ -1008,11 +1013,23 @@ final class HostModel: ObservableObject {
             }
         }
         if !executed, route.captureEnded { return }
-        if let confirmedText, (!executed || !textPosted || mediaSession?.sendTextPosted(sequence: confirmedText.sequence) != true) {
+        if let confirmedText, (!executed || !textPosted ||
+                              mediaSession?.sendTextResult(.init(sequence: confirmedText.sequence, status: .posted)) != true) {
             mediaFailed(id: id)
             return
         }
         if invalidDrag || (!executed && dragDispatcher?.isDragging == true) { mediaFailed(id: id) }
+    }
+
+    private func rejectText(_ text: KeyboardText, route: MediaSessionGate, id: UUID) {
+        var sent = false
+        route.whileConnected {
+            // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
+            discardingTextBatch = !text.isLastChunk
+            lastHandledControlSequence = text.sequence
+            sent = mediaSession?.sendTextResult(.init(sequence: text.sequence, status: .rejected)) == true
+        }
+        if !sent, !route.captureEnded { mediaFailed(id: id) }
     }
 
     private func stopMediaForSwitch(connection: UUID) async {
@@ -1051,7 +1068,8 @@ final class HostModel: ObservableObject {
         scrollDispatcher = nil
         dragDispatcher = nil
         moveDispatcher = nil
-        lastExecutedControlSequence = 0
+        lastHandledControlSequence = 0
+        discardingTextBatch = false
         clipboardTransfer.reset()
         captureDisplay = nil
         captureInvalidated = false

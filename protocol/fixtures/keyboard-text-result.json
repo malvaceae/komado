@@ -1,0 +1,19 @@
+{
+  "valid": [
+    "[\"1\",\"keyboard.text.result\",\"1\",\"posted\"]",
+    "[\"1\",\"keyboard.text.result\",\"2\",\"rejected\"]",
+    "[\"1\",\"keyboard.text.result\",\"9007199254740991\",\"posted\"]"
+  ],
+  "invalid": [
+    "[\"1\",\"keyboard.text.result\",\"0\",\"posted\"]",
+    "[\"1\",\"keyboard.text.result\",\"01\",\"posted\"]",
+    "[\"1\",\"keyboard.text.result\",\"9007199254740992\",\"rejected\"]",
+    "[\"1\",\"keyboard.text.result\",1,\"posted\"]",
+    "[\"1\",\"keyboard.text.result\",\"1\",\"rejected\",]",
+    "[\"1\",\"keyboard.text.result\",\"1\",\"posted\",\"extra\"]",
+    "[\"1\",\"keyboard.text.result\",\"1\",\"posted\"] []",
+    "[\"1\",\"keyboard.text.result\",\"1\",\"unknown\"]",
+    "[\"1\",\"keyboard.text.result\",\"1\",false]",
+    "[\"1\",\"keyboard.text.result\",\"1\"]"
+  ]
+}

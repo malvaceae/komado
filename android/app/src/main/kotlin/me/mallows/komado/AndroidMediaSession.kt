@@ -10,7 +10,7 @@ import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.PointerMoveCodec
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
-import me.mallows.komado.protocol.KeyboardTextPostedCodec
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.ClipboardCodec
@@ -50,6 +50,7 @@ internal class AndroidMediaSession(
         fun onFailure()
         fun onTransportFailure() = onFailure()
         fun onTextDeliveryUnconfirmed() = Unit
+        fun onTextRejected(partial: Boolean) = Unit
         fun onClipboardResponse(response: ClipboardResponse) = Unit
     }
 
@@ -79,9 +80,11 @@ internal class AndroidMediaSession(
         if (pending != null) listener.onClipboardResponse(ClipboardResponse(pending.sequence, ClipboardResult.Unavailable))
     }
     enum class TextSubmission { ACCEPTED, INVALID, BUSY, UNAVAILABLE }
-    private data class PendingText(val sequence: Long, val bytes: Int)
+    private data class PendingText(val sequence: Long, val bytes: Int, val isLastChunk: Boolean)
     private val pendingText = ArrayDeque<PendingText>()
     private var pendingTextBytes = 0
+    private var textBatchPosted = false
+    private var textBatchRejected = false
     private val textTimeout = Runnable { fail() }
 
     init {
@@ -184,9 +187,11 @@ internal class AndroidMediaSession(
         var previous = lastSentSequence
         val frames = ArrayList<ByteArray>(batch.size)
         var bytes = 0
-        for (text in batch) {
+        for ((index, text) in batch.withIndex()) {
             if (text.captureRevision != first.captureRevision || text.sequence <= previous) return TextSubmission.INVALID
-            val frame = try { KeyboardTextCodec.encode(text) } catch (_: KeyboardTextCodec.MessageException) {
+            val frame = try {
+                KeyboardTextCodec.encode(text.copy(isLastChunk = index == batch.lastIndex))
+            } catch (_: KeyboardTextCodec.MessageException) {
                 return TextSubmission.INVALID
             }
             if (frame.size > MAX_PENDING_TEXT_BYTES - bytes) return TextSubmission.INVALID
@@ -203,7 +208,7 @@ internal class AndroidMediaSession(
                 if (pendingText.isNotEmpty()) fail()
                 return TextSubmission.UNAVAILABLE
             }
-            pendingText.addLast(PendingText(sequence, frame.size))
+            pendingText.addLast(PendingText(sequence, frame.size, index == batch.lastIndex))
             pendingTextBytes += frame.size
         }
         if (!alreadyPending) handler.postDelayed(textTimeout, 10_000)
@@ -215,12 +220,21 @@ internal class AndroidMediaSession(
         return pendingText.isNotEmpty()
     }
 
-    private fun receiveTextPosted(data: ByteArray): Boolean {
-        val sequence = try { KeyboardTextPostedCodec.decode(data) } catch (_: Exception) { return false }
-        if (pendingText.peekFirst()?.sequence != sequence) { fail(); return true }
-        pendingTextBytes -= pendingText.removeFirst().bytes
+    private fun receiveTextResult(data: ByteArray): Boolean {
+        val result = try { KeyboardTextResultCodec.decode(data) } catch (_: KeyboardTextResultCodec.MessageException) { return false }
+        if (pendingText.peekFirst()?.sequence != result.sequence) { fail(); return true }
+        val pending = pendingText.removeFirst()
+        pendingTextBytes -= pending.bytes
+        if (result.posted) textBatchPosted = true else textBatchRejected = true
         handler.removeCallbacks(textTimeout)
         if (pendingText.isNotEmpty()) handler.postDelayed(textTimeout, 10_000)
+        if (pending.isLastChunk) {
+            val posted = textBatchPosted
+            val rejected = textBatchRejected
+            textBatchPosted = false
+            textBatchRejected = false
+            if (rejected) listener.onTextRejected(partial = posted)
+        }
         return true
     }
 
@@ -407,7 +421,7 @@ internal class AndroidMediaSession(
                                 captureRevision = revision
                                 handler.removeCallbacks(timeout)
                                 listener.onCaptureReady(revision)
-                            } else if (!receiveTextPosted(data)) receiveClipboard(data)
+                            } else if (!receiveTextResult(data)) receiveClipboard(data)
                         }
                     }
                 })

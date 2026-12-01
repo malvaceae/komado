@@ -5,26 +5,30 @@ public struct KeyboardText: Equatable, Sendable {
     public let sequence: UInt64
     public let captureRevision: UInt64
     public let text: String
+    public let isLastChunk: Bool
 
-    public init(sequence: UInt64, captureRevision: UInt64, text: String) {
+    public init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true) {
         self.sequence = sequence
         self.captureRevision = captureRevision
         self.text = text
+        self.isLastChunk = isLastChunk
     }
 
     public static func decode(_ data: Data) throws -> KeyboardText {
         guard (1...2048).contains(data.count), !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String], fields.count == 5,
+              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String], fields.count == 6,
               fields[0] == "1", fields[1] == "keyboard.text",
               let sequence = positiveInteger(fields[2]), let revision = positiveInteger(fields[3]),
-              validText(fields[4]) else { throw MessageError.invalid }
-        return KeyboardText(sequence: sequence, captureRevision: revision, text: fields[4])
+              validText(fields[4]), fields[5] == "last" || fields[5] == "more" else { throw MessageError.invalid }
+        return KeyboardText(sequence: sequence, captureRevision: revision, text: fields[4], isLastChunk: fields[5] == "last")
     }
 
     public func encode() throws -> Data {
         guard (1...PointerClick.maximumSequence).contains(sequence), (1...PointerClick.maximumSequence).contains(captureRevision),
               Self.validText(text) else { throw MessageError.invalid }
-        let data = try JSONSerialization.data(withJSONObject: ["1", "keyboard.text", String(sequence), String(captureRevision), text])
+        let data = try JSONSerialization.data(withJSONObject: [
+            "1", "keyboard.text", String(sequence), String(captureRevision), text, isLastChunk ? "last" : "more"
+        ])
         guard try Self.decode(data) == self else { throw MessageError.invalid }
         return data
     }

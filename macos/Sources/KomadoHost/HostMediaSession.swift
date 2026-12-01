@@ -103,9 +103,9 @@ final class HostMediaSession {
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
     }
 
-    func sendTextPosted(sequence: UInt64) -> Bool {
+    func sendTextResult(_ result: KeyboardTextResult) -> Bool {
         guard state == .answerApplied, announced, dataChannel.readyState == .open,
-              let data = try? KeyboardTextPosted(sequence: sequence).encode() else { return false }
+              let data = try? result.encode() else { return false }
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
     }
 

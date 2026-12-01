@@ -29,20 +29,20 @@ class KeyboardTextTest {
         assertThrows(KeyboardTextCodec.MessageException::class.java) { KeyboardTextCodec.decode(ByteArray(2049)) }
     }
 
-    @Test fun sharedPostingConfirmations() {
+    @Test fun sharedPostingResults() {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val fixture = JSONObject(assets.open("keyboard-text-posted.json").bufferedReader().use { it.readText() })
+        val fixture = JSONObject(assets.open("keyboard-text-result.json").bufferedReader().use { it.readText() })
         val valid = fixture.getJSONArray("valid")
         val invalid = fixture.getJSONArray("invalid")
         assertTrue(valid.length() > 0 && invalid.length() > 0)
         for (i in 0 until valid.length()) {
-            val sequence = KeyboardTextPostedCodec.decode(valid.getString(i).toByteArray(Charsets.UTF_8))
-            assertEquals(sequence, KeyboardTextPostedCodec.decode(KeyboardTextPostedCodec.encode(sequence)))
+            val result = KeyboardTextResultCodec.decode(valid.getString(i).toByteArray(Charsets.UTF_8))
+            assertEquals(result, KeyboardTextResultCodec.decode(KeyboardTextResultCodec.encode(result)))
         }
-        for (i in 0 until invalid.length()) assertThrows(KeyboardTextPostedCodec.MessageException::class.java) {
-            KeyboardTextPostedCodec.decode(invalid.getString(i).toByteArray(Charsets.UTF_8))
+        for (i in 0 until invalid.length()) assertThrows(KeyboardTextResultCodec.MessageException::class.java) {
+            KeyboardTextResultCodec.decode(invalid.getString(i).toByteArray(Charsets.UTF_8))
         }
-        assertThrows(KeyboardTextPostedCodec.MessageException::class.java) { KeyboardTextPostedCodec.encode(0) }
-        assertThrows(KeyboardTextPostedCodec.MessageException::class.java) { KeyboardTextPostedCodec.decode(ByteArray(257)) }
+        assertThrows(KeyboardTextResultCodec.MessageException::class.java) { KeyboardTextResultCodec.encode(KeyboardTextResult(0, posted = true)) }
+        assertThrows(KeyboardTextResultCodec.MessageException::class.java) { KeyboardTextResultCodec.decode(ByteArray(257)) }
     }
 }

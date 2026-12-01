@@ -14,7 +14,8 @@ import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
-import me.mallows.komado.protocol.KeyboardTextPostedCodec
+import me.mallows.komado.protocol.KeyboardTextResult
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.SpecialKey
@@ -226,7 +227,7 @@ class AndroidMediaSessionTest {
         val channel = sender.createDataChannel("control", DataChannel.Init())!!
         val clickReceived = CompletableFuture<PointerClick>()
         val textReceived = CompletableFuture<KeyboardText>()
-        val laterTextReceived = CompletableFuture<KeyboardText>()
+        val laterTextReceived = LinkedBlockingQueue<KeyboardText>()
         val keyReceived = CompletableFuture<KeyboardKey>()
         val navigationReceived = CompletableFuture<KeyboardKey>()
         val punctuationReceived = CompletableFuture<KeyboardKey>()
@@ -258,7 +259,7 @@ class AndroidMediaSessionTest {
                 else {
                     val text = runCatching { KeyboardTextCodec.decode(bytes) }.getOrNull()
                     if (text != null) {
-                        if (text.sequence == 21L) laterTextReceived.complete(text) else textReceived.complete(text)
+                        if (text.sequence >= 21L) laterTextReceived.add(text) else textReceived.complete(text)
                     }
                     else {
                         val key = runCatching { KeyboardKeyCodec.decode(bytes) }.getOrNull()
@@ -300,6 +301,7 @@ class AndroidMediaSessionTest {
         val failed = CountDownLatch(1)
         val transportFailed = CountDownLatch(1)
         val textUnconfirmed = CountDownLatch(1)
+        val textRejected = LinkedBlockingQueue<Boolean>()
         val sink = VideoSink { frames.countDown() }
         var attached: VideoTrack? = null
         var receiver: AndroidMediaSession? = null
@@ -317,6 +319,7 @@ class AndroidMediaSessionTest {
                 receiver = AndroidMediaSession(instrumentation.targetContext, object : AndroidMediaSession.Listener {
                     override fun onAnswer(sdp: String) { answer.complete(sdp) }
                     override fun onCaptureReady(revision: Long) { if (revision == 1L) captureReady.countDown() }
+                    override fun onTextRejected(partial: Boolean) { textRejected.add(partial) }
                     override fun onClipboardResponse(response: ClipboardResponse) {
                         if (response.sequence == 9L) clipboardGetReply.complete(response)
                         if (response.sequence == 10L) clipboardPrepareReply.complete(response)
@@ -381,7 +384,7 @@ class AndroidMediaSessionTest {
             assertTrue(clickReceived.get(5, TimeUnit.SECONDS) == click)
             assertEquals(text, textReceived.get(5, TimeUnit.SECONDS))
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).hasUnconfirmedText()) }
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextPostedCodec.encode(text.sequence)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))), false)))
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             var acknowledged = false
             while (!acknowledged && System.nanoTime() < deadline) {
@@ -540,7 +543,7 @@ class AndroidMediaSessionTest {
                 instrumentation.runOnMainSync {
                     assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, requireNotNull(receiver).sendText(listOf(laterText)))
                 }
-                assertEquals(laterText, laterTextReceived.get(5, TimeUnit.SECONDS))
+                assertEquals(laterText, laterTextReceived.poll(5, TimeUnit.SECONDS))
                 if (closeLocally) {
                     instrumentation.runOnMainSync {
                         channel.close()
@@ -553,14 +556,42 @@ class AndroidMediaSessionTest {
                 if (closeControlChannel) {
                     channel.close()
                 } else if (sendWrongConfirmation) {
-                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextPostedCodec.encode(22)), false)))
+                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(22, posted = true))), false)))
                 }
                 assertTrue("Unconfirmed text did not close the session", failed.await(if (sendWrongConfirmation || closeControlChannel) 5 else 15, TimeUnit.SECONDS))
                 assertTrue("Unconfirmed text was not reported", textUnconfirmed.await(5, TimeUnit.SECONDS))
                 assertTrue("Unconfirmed text must not trigger reconnect", !transportFailed.await(500, TimeUnit.MILLISECONDS))
             } else {
+                val first = KeyboardText(21, 1, "reject")
+                val prefix = KeyboardText(22, 1, "prefix")
+                val suffix = KeyboardText(23, 1, "reject")
+                val next = KeyboardText(24, 1, "next")
+                instrumentation.runOnMainSync {
+                    val session = requireNotNull(receiver)
+                    for (batch in listOf(listOf(first), listOf(prefix, suffix), listOf(next))) {
+                        assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, session.sendText(batch))
+                    }
+                }
+                for (text in listOf(first, prefix.copy(isLastChunk = false), suffix, next)) {
+                    assertEquals(text, laterTextReceived.poll(5, TimeUnit.SECONDS))
+                }
+                val results = listOf(
+                    KeyboardTextResult(21, posted = false),
+                    KeyboardTextResult(22, posted = true),
+                    KeyboardTextResult(23, posted = false),
+                    KeyboardTextResult(24, posted = true),
+                )
+                for (result in results) {
+                    val data = KeyboardTextResultCodec.encode(result)
+                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)))
+                }
+                assertEquals(false, textRejected.poll(5, TimeUnit.SECONDS))
+                assertEquals(true, textRejected.poll(5, TimeUnit.SECONDS))
+                assertTrue(textRejected.isEmpty())
+                assertEquals(1L, failed.count)
                 assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
                 assertTrue("Duplicate capture notification was not rejected", failed.await(5, TimeUnit.SECONDS))
+                assertEquals(1L, textUnconfirmed.count)
             }
         } finally {
             instrumentation.runOnMainSync { receiver?.close() }

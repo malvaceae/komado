@@ -6,11 +6,12 @@ import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-// ここで確認できるのはイベントの送出までで、対象アプリが文字を受け取ったかは分からない。
-object KeyboardTextPostedCodec {
-    class MessageException : Exception("Invalid text posting confirmation")
+data class KeyboardTextResult(val sequence: Long, val posted: Boolean)
 
-    fun decode(data: ByteArray): Long {
+object KeyboardTextResultCodec {
+    class MessageException : Exception("Invalid text posting result")
+
+    fun decode(data: ByteArray): KeyboardTextResult {
         if (data.size !in 1..256) throw MessageException()
         try {
             val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
@@ -19,21 +20,28 @@ object KeyboardTextPostedCodec {
                 reader.isLenient = false
                 reader.beginArray()
                 if (reader.peek() != JsonToken.STRING || reader.nextString() != "1" ||
-                    reader.peek() != JsonToken.STRING || reader.nextString() != "keyboard.text.posted" ||
+                    reader.peek() != JsonToken.STRING || reader.nextString() != "keyboard.text.result" ||
                     reader.peek() != JsonToken.STRING) throw MessageException()
                 val raw = reader.nextString()
                 if (raw.isEmpty() || raw.length > 16 || raw.startsWith('0') || raw.any { it !in '0'..'9' }) throw MessageException()
                 val sequence = raw.toLongOrNull()?.takeIf { it in 1..PointerClickCodec.MAX_SEQUENCE } ?: throw MessageException()
+                if (reader.peek() != JsonToken.STRING) throw MessageException()
+                val posted = when (reader.nextString()) {
+                    "posted" -> true
+                    "rejected" -> false
+                    else -> throw MessageException()
+                }
                 if (reader.hasNext()) throw MessageException()
                 reader.endArray()
                 if (reader.peek() != JsonToken.END_DOCUMENT) throw MessageException()
-                return sequence
+                return KeyboardTextResult(sequence, posted)
             }
         } catch (_: Exception) { throw MessageException() }
     }
 
-    fun encode(sequence: Long): ByteArray {
-        if (sequence !in 1..PointerClickCodec.MAX_SEQUENCE) throw MessageException()
-        return "[\"1\",\"keyboard.text.posted\",\"$sequence\"]".toByteArray(Charsets.UTF_8)
+    fun encode(result: KeyboardTextResult): ByteArray {
+        if (result.sequence !in 1..PointerClickCodec.MAX_SEQUENCE) throw MessageException()
+        val status = if (result.posted) "posted" else "rejected"
+        return "[\"1\",\"keyboard.text.result\",\"${result.sequence}\",\"$status\"]".toByteArray(Charsets.UTF_8)
     }
 }

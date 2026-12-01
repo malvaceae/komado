@@ -738,6 +738,11 @@ class VideoActivity : ComponentActivity() {
                             textDeliveryUnconfirmed = true
                             remote.status = R.string.text_delivery_unconfirmed
                         }
+                        override fun onTextRejected(partial: Boolean) {
+                            if (!isCurrent(established) || media !== owner) return
+                            val message = if (partial) R.string.text_partially_rejected else R.string.text_rejected
+                            Toast.makeText(this@VideoActivity, message, Toast.LENGTH_LONG).show()
+                        }
                         override fun onClipboardResponse(response: ClipboardResponse) {
                             if (isCurrent(established) && media === owner) handleClipboardResponse(response)
                         }

@@ -11,7 +11,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.KeyboardTextCodec
-import me.mallows.komado.protocol.KeyboardTextPostedCodec
+import me.mallows.komado.protocol.KeyboardTextResult
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.security.DeviceSigningKey
@@ -59,6 +60,7 @@ class LongTextInputTest {
                             })
                             val sequences = mutableListOf<Long>()
                             val received = StringBuilder()
+                            var lastChunk = false
                             while (true) {
                                 val frame = requireNotNull(messages.poll(5, TimeUnit.SECONDS))
                                 val text = runCatching { KeyboardTextCodec.decode(frame) }.getOrNull()
@@ -66,8 +68,11 @@ class LongTextInputTest {
                                     val following = KeyboardKeyCodec.decode(frame)
                                     assertEquals(SpecialKey.BACKSPACE, following.key)
                                     assertEquals(sequences.last() + 1, following.sequence)
+                                    assertTrue(lastChunk)
                                     break
                                 }
+                                assertTrue(!lastChunk)
+                                lastChunk = text.isLastChunk
                                 sequences.add(text.sequence)
                                 received.append(text.text)
                             }
@@ -75,7 +80,7 @@ class LongTextInputTest {
                             assertEquals((1L..sequences.size.toLong()).toList(), sequences)
                             assertTrue(received.toString() == value.replace("\r\n", "\n"))
                             for (sequence in sequences) {
-                                val ack = KeyboardTextPostedCodec.encode(sequence)
+                                val ack = KeyboardTextResultCodec.encode(KeyboardTextResult(sequence, posted = true))
                                 assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ack), false)))
                             }
                             completed.countDown()
