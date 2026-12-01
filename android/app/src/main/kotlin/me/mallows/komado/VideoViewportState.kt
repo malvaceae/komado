@@ -124,16 +124,18 @@ internal class VideoViewportState(context: Context) {
     }
 
     fun zoomBy(factor: Double) {
+        cancelGesture()
         zoom.zoom(factor, width / 2.0, height / 2.0)
         applyTransform()
     }
 
     fun resetZoom() {
+        cancelGesture()
         zoom.reset()
         applyTransform()
     }
 
-    fun panBy(dx: Double, dy: Double) {
+    private fun panBy(dx: Double, dy: Double) {
         zoom.pan(dx, dy)
         applyTransform()
     }
@@ -423,13 +425,15 @@ internal class VideoViewportState(context: Context) {
     fun panKey(keyCode: Int): Boolean {
         if (zoom.scale <= 1.0) return false
         val step = 48.0 * density
-        when (keyCode) {
-            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> panBy(step, 0.0)
-            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> panBy(-step, 0.0)
-            android.view.KeyEvent.KEYCODE_DPAD_UP -> panBy(0.0, step)
-            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> panBy(0.0, -step)
+        val (dx, dy) = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> step to 0.0
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> -step to 0.0
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> 0.0 to step
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 0.0 to -step
             else -> return false
         }
+        cancelGesture()
+        panBy(dx, dy)
         return true
     }
 }

@@ -9,14 +9,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -199,6 +204,42 @@ class VideoSurfaceInputTest {
             }
             video.performTouchInput { down(center); up() }
             compose.runOnIdle { assertEquals(1, clicks.size) }
+        }
+    }
+
+    @Test fun movingZoomedVideoWithTheKeyboardCancelsInputAtTheOriginalPosition() = withSurface { viewport ->
+        var taps = 0
+        val drag = mutableListOf<Pair<PointerDrag.Phase, PointerClick>>()
+        val mapper = TapClickMapper()
+        compose.runOnIdle {
+            viewport.zoomBy(2.0)
+            viewport.onVideoTap = { _, _ -> taps++ }
+            viewport.onVideoDrag = { phase, x, y ->
+                drag.add(phase to requireNotNull(viewport.mapTap(x, y, 1, mapper)))
+                true
+            }
+        }
+        val video = compose.onNodeWithContentDescription(label)
+        video.performSemanticsAction(SemanticsActions.RequestFocus)
+        video.performTouchInput { down(center) }
+        video.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertTrue(viewport.videoPanX < 0) }
+        video.performTouchInput { up() }
+
+        video.performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(80f, 0f))
+        }
+        video.performKeyInput { pressKey(Key.DirectionLeft) }
+        val dragAfterPan = compose.runOnIdle { drag.toList() }
+        video.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(0, taps)
+            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), dragAfterPan.map { it.first })
+            assertEquals(dragAfterPan[1].second.x, dragAfterPan[2].second.x)
+            assertEquals(dragAfterPan[1].second.y, dragAfterPan[2].second.y)
+            assertEquals(dragAfterPan, drag)
         }
     }
 
