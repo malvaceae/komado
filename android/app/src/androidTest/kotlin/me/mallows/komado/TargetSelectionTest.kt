@@ -22,6 +22,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
+import me.mallows.komado.protocol.ClipboardCodec
+import me.mallows.komado.protocol.ClipboardOperation
+import me.mallows.komado.protocol.ClipboardResponse
+import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
@@ -357,6 +361,76 @@ class TargetSelectionTest {
 
     @Test fun changedDisplayRestartsWithNewCoordinatesOnSameConnection() = recoverFromDisplayChange(removed = false)
     @Test fun removedDisplayAllowsAnotherSelectionOnSameConnection() = recoverFromDisplayChange(removed = true)
+
+    @Test fun removedDisplayDuringClipboardSyncReturnsToPickerAndResumesSync() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        fun startSync(channel: DataChannel) {
+                            val request = ClipboardCodec.decodeRequest(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(ClipboardOperation.AutoStart, request.operation)
+                            val reply = ClipboardResponse(request.sequence, ClipboardResult.Started)
+                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                        }
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            startSync(channel)
+                            val poll = ClipboardCodec.decodeRequest(channel.nextMessage().get(10, TimeUnit.SECONDS))
+                            assertEquals(ClipboardOperation.AutoPoll, poll.operation)
+                            sendSignal(socket, SignalMessage.TargetUnavailable)
+                            socket.soTimeout = 5_000
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            socket.soTimeout = 35_000
+                            val late = ClipboardResponse(poll.sequence, ClipboardResult.Unavailable)
+                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(late)), false)))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            startSync(channel)
+                            val poll = ClipboardCodec.decodeRequest(channel.nextMessage().get(10, TimeUnit.SECONDS))
+                            assertEquals(ClipboardOperation.AutoPoll, poll.operation)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    val clipboard = hasText(context.getString(R.string.clipboard_automatic))
+                    compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(clipboard)
+                    compose.onNode(isToggleable() and clipboard).performClick()
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    val search = hasText(context.getString(R.string.application_search))
+                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    waitForControls()
+                    task.get(25, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     @Test fun closedWindowWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() {
         val device = UUID.randomUUID()

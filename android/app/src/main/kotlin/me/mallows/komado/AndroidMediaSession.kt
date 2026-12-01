@@ -227,6 +227,7 @@ internal class AndroidMediaSession(
         pendingMove = null
         val textUnconfirmed = pendingText.isNotEmpty()
         clearPendingText()
+        clearPendingClipboard()
         return textUnconfirmed
     }
 
@@ -303,9 +304,13 @@ internal class AndroidMediaSession(
             is ClipboardResult.Text -> pending.expected == ClipboardExpected.GET || pending.expected == ClipboardExpected.AUTO_POLL
         }
         if (!valid) { fail(); return }
+        clearPendingClipboard()
+        listener.onClipboardResponse(response)
+    }
+
+    private fun clearPendingClipboard() {
         pendingClipboard = null
         handler.removeCallbacks(clipboardTimeout)
-        listener.onClipboardResponse(response)
     }
 
     fun sendMove(move: PointerMove): Boolean {
@@ -356,9 +361,8 @@ internal class AndroidMediaSession(
         if (state == State.CLOSED) return
         state = State.CLOSED
         handler.removeCallbacks(timeout)
-        handler.removeCallbacks(clipboardTimeout)
         pendingMove = null
-        pendingClipboard = null
+        clearPendingClipboard()
         clearPendingText()
         try {
             if (trackShown) listener.onVideo(null)

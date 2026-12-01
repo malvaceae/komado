@@ -697,6 +697,8 @@ class VideoActivity : ComponentActivity() {
                                                 // 消えた対象にドラッグ終了を送らず、手元の操作だけ取り消す。
                                                 captureRevision = null
                                                 val textUnconfirmed = owner?.endCapture() == true
+                                                clipboardAction = null
+                                                removeClipboardListener()
                                                 val message = if (textUnconfirmed) R.string.target_unavailable_text_unconfirmed
                                                     else R.string.target_unavailable
                                                 Toast.makeText(this@VideoActivity, message,
