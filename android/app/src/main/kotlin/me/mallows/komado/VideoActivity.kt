@@ -827,6 +827,7 @@ class VideoActivity : ComponentActivity() {
                     if (!active || !reconnecting || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
+                runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
                 if (!established.canResume()) {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }
                     return@execute

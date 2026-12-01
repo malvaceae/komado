@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -175,12 +177,21 @@ class MainActivity : ComponentActivity() {
                 text = {
                     Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                         if (hosts.isEmpty()) Text(stringResource(R.string.empty_hosts))
-                        hosts.forEach { host ->
-                            TextButton(onClick = { deleteHost(host) }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(host.name)
-                                    Text(stringResource(R.string.delete), style = MaterialTheme.typography.bodySmall,
+                        hosts.forEachIndexed { index, host ->
+                            if (index > 0) HorizontalDivider()
+                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                Text(host.name, style = MaterialTheme.typography.titleMedium)
+                                val address = host.address.removeSurrounding("[", "]")
+                                Text(if (':' in address) "[$address]:${host.port}" else "$address:${host.port}",
+                                    style = MaterialTheme.typography.bodyMedium)
+                                host.lastConnectedAt?.let { at ->
+                                    val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
+                                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
+                                    Text(stringResource(R.string.last_connected, dateTime), style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, modifier = Modifier.align(Alignment.End)) {
+                                    Text(stringResource(R.string.remove_registration))
                                 }
                             }
                         }
@@ -217,7 +228,6 @@ class MainActivity : ComponentActivity() {
         localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
 
-    private fun deleteHost(host: Host) { dialog = HomeDialog.Delete(host) }
     private fun confirmScannedPairing(invitation: PairingInvitation) {
         val host = Host(UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port)
         startPairing(host, invitation.fingerprint, invitation.token)

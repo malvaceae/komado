@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
+import android.text.format.DateUtils
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -82,11 +83,18 @@ class MainActivityComposeTest {
         val id = UUID.randomUUID().toString()
         val name = "Test Mac ${id.take(8)}"
         val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}")
-        assertTrue(HostStore(activity).add(Host(id, name, "mac.local", pairing = pairing)))
+        val at = 1_700_000_000_000L
+        assertTrue(HostStore(activity).add(Host(id, name, "fd00::1", pairing = pairing, lastConnectedAt = at)))
         createdHosts.add(id)
         compose.activityRule.scenario.recreate()
         compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
-        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.onNodeWithText("[fd00::1]:48365").assertIsDisplayed()
+        val formatted = DateUtils.formatDateTime(activity, at,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
+        compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).assertIsDisplayed()
+        compose.onNode(hasText(activity.getString(R.string.remove_registration)) and
+            androidx.compose.ui.test.hasAnySibling(hasText(name))).performScrollTo().performClick()
         compose.waitUntil(5_000) {
             runCatching { compose.onNodeWithText(activity.getString(R.string.delete_host_title)).assertIsDisplayed() }.isSuccess
         }
