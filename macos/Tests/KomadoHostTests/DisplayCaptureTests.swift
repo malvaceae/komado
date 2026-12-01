@@ -11,14 +11,8 @@ final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testStaticWindowFrameIsDeliveredAfterConnection() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 320, height: 240),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "Komado capture test"
-        window.contentView = NSTextField(labelWithString: "Komado")
-        window.orderBack(nil)
-        defer { window.orderOut(nil); window.close() }
+        let window = makeWindow()
+        defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -40,7 +34,6 @@ final class DisplayCaptureTests: XCTestCase {
         XCTAssertEqual(counter.value, 0)
         route.connected()
         let capture = try await starting.value
-        defer { Task { try? await capture.stop() } }
         for _ in 0..<50 {
             if capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -57,6 +50,7 @@ final class DisplayCaptureTests: XCTestCase {
         XCTAssertEqual(counter.frameSize, CGSize(width: expected.width, height: expected.height))
         try await capture.setAudioEnabled(true)
         try await capture.setAudioEnabled(false)
+        try await capture.stop()
     }
 
     @MainActor
@@ -95,15 +89,8 @@ final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testOwnWindowFramesReachVideoTrackAndStop() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 320, height: 240),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "Komado capture test"
-        window.contentView = NSTextField(labelWithString: "Komado")
-        window.level = .floating
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil); window.close() }
+        let window = makeWindow()
+        defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -143,17 +130,10 @@ final class DisplayCaptureTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowResizeUpdatesMappingOrStopsCapture() async throws {
+    func testWindowResizeNotifiesOfNewLayoutAndKeepsCapture() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 360, height: 260),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "Komado resize test"
-        window.level = .floating
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil); window.close() }
-
+        let window = makeWindow()
+        defer { window.close() }
         var target: SCWindow?
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -168,7 +148,12 @@ final class DisplayCaptureTests: XCTestCase {
         let source = factory.videoSource(forScreenCast: true)
         let route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) {}
+        let layout = expectation(description: "Initial and resized frame layout")
+        layout.expectedFulfillmentCount = 2
+        layout.assertForOverFulfill = false
+        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route, onLayoutChanged: {
+            layout.fulfill()
+        }) {}
         for _ in 0..<50 {
             if capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -178,14 +163,28 @@ final class DisplayCaptureTests: XCTestCase {
         frame.size.width += 60
         frame.size.height += 40
         window.setFrame(frame, display: true)
-        try await Task.sleep(for: .seconds(2))
-        if route.isAllowed {
-            XCTAssertNotNil(capture.frameMapping)
-            XCTAssertNotEqual(capture.frameMapping, originalMapping)
-        } else {
-            XCTAssertNil(capture.frameMapping)
-        }
+        await fulfillment(of: [layout], timeout: 5)
+        XCTAssertTrue(route.isAllowed)
+        XCTAssertNotEqual(try XCTUnwrap(capture.frameMapping), originalMapping)
         try await capture.stop()
+    }
+
+    @MainActor
+    private func makeWindow() -> NSWindow {
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        app.setActivationPolicy(.accessory)
+        addTeardownBlock { @MainActor in app.setActivationPolicy(previousPolicy) }
+        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 320, height: 240),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.title = "Komado capture test"
+        window.contentView = NSTextField(labelWithString: "Komado")
+        window.orderBack(nil)
+        window.display()
+        return window
     }
 }
 

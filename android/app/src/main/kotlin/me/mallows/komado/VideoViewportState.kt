@@ -73,6 +73,15 @@ internal class VideoViewportState(context: Context) {
         updateGeometry()
     }
 
+    fun clearFrame() {
+        cancelGesture()
+        frameWidth = 0
+        frameHeight = 0
+        videoWidth = 0
+        videoHeight = 0
+        cursor = null
+    }
+
     fun setFrameSize(width: Int, height: Int, rotation: Int): Boolean {
         frameWidth = width
         frameHeight = height

@@ -31,7 +31,6 @@ enum HostError: String {
     case protectedDataUnavailable = "保護データが利用できないため、画面転送を開始できません。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
     case windowUnavailable = "操作対象のウインドウを確認できなくなったため、接続を終了しました。"
-    case windowResized = "操作中のウインドウのサイズが変わったため、接続を終了しました。"
 }
 
 @MainActor
@@ -116,6 +115,8 @@ final class HostModel: ObservableObject {
     private var controlDisplayID: CGDirectDisplayID?
     private var controlBounds: CGRect?
     private var controlWindow: WindowControlSafety?
+    private var resizedWindow: ControlWindowSnapshot?
+    private var resizeNotice: Task<Void, Never>?
     private var controlApplication: (id: Int32, bundleIdentifier: String)?
     private var pointerDispatcher: PointerClickDispatcher?
     private var textDispatcher: KeyboardTextDispatcher?
@@ -443,6 +444,7 @@ final class HostModel: ObservableObject {
         case let .disconnected(id):
             if mediaConnection == id { stopMedia() }
             if connectedSession == id {
+                resizedWindow = nil
                 allowClipboardSharing = false
                 allowAudioSharing = false
                 connectedSession = nil
@@ -573,6 +575,8 @@ final class HostModel: ObservableObject {
                 try await session.applyAnswer(sdp)
                 guard let self, self.mediaID == id, !Task.isCancelled else { return }
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
+                let previousWindow = self.resizedWindow
+                self.resizedWindow = nil
                 let resolution = self.captureResolution
                 let onScreenOnly: Bool
                 switch target {
@@ -638,7 +642,9 @@ final class HostModel: ObservableObject {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
                     }) else { throw HostMediaSession.SessionError.creationFailed }
                     if target.isControl {
-                        guard let visible = try await FocusedWindow.bringOnScreen(window, windows: content.windows) else {
+                        let refreshing = previousWindow?.id == info.id && previousWindow?.processID == processID
+                        let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(window, windows: content.windows)
+                        guard let visible = visibleWindow else {
                             throw HostMediaSession.SessionError.creationFailed
                         }
                         guard self.mediaID == id, !Task.isCancelled else { return }
@@ -655,18 +661,27 @@ final class HostModel: ObservableObject {
                             window = resized
                         }
                         let snapshot = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
+                        let safety = WindowControlSafety(target: snapshot)
                         guard window.isOnScreen, let windows = ControlWindowSnapshot.onScreen(),
-                              windows.first(where: { $0.id == info.id }) == snapshot,
+                              safety.currentTarget(in: windows) != nil,
                               CaptureGeometry(revision: 1, bounds: window.frame) != nil else {
                             throw HostMediaSession.SessionError.creationFailed
                         }
-                        self.controlWindow = WindowControlSafety(target: snapshot)
+                        self.controlWindow = safety
                     }
                     self.sharingDisplayName = "\(info.application) — \(info.title)"
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
+                    captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route, resolution: resolution,
+                                                              audio: session.audioCapture, onLayoutChanged: { [weak self] in
+                        Task { @MainActor in
+                            guard let self, self.mediaID == id, let window = self.controlWindow,
+                                  let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
+                                  current.bounds.size != window.target.bounds.size else { return }
+                            self.windowDidResize(current, id: id)
+                        }
+                    }, onStopped: onStopped)
                 }
                 guard self.mediaID == id, !Task.isCancelled else { try? await captured.stop(); return }
                 self.capture = captured
@@ -684,6 +699,20 @@ final class HostModel: ObservableObject {
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
             } catch { self?.mediaFailed(id: id) }
+        }
+    }
+
+    private func windowDidResize(_ current: ControlWindowSnapshot, id: UUID) {
+        guard resizedWindow?.bounds.size != current.bounds.size, let connection = mediaConnection, let server else { return }
+        if dragDispatcher?.isDragging == true { dragDispatcher?.close() }
+        resizedWindow = current
+        resizeNotice?.cancel()
+        resizeNotice = Task {
+            // Macでサイズを変えている間は最後の変更を待ち、映像の再交渉を繰り返さない。
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard mediaID == id else { return }
+            do { try await server.sendWindowResized(sessionID: connection) }
+            catch { mediaFailed(id: id) }
         }
     }
 
@@ -762,11 +791,8 @@ final class HostModel: ObservableObject {
                 error = .windowUnavailable
                 return
             }
-            guard current.bounds.size == window.target.bounds.size else {
-                mediaFailed(id: id)
-                error = .windowResized
-                return
-            }
+            if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
+            if resizedWindow != nil, input.pointerCoordinate != nil { return }
             if case let .drag(drag) = input, let dispatcher = dragDispatcher {
                 geometry = dispatcher.geometry(for: drag, current: candidate)
             } else {
@@ -899,6 +925,9 @@ final class HostModel: ObservableObject {
         controlDisplayID = nil
         controlBounds = nil
         controlWindow = nil
+        resizeNotice?.cancel()
+        resizeNotice = nil
+        if !preserveControl { resizedWindow = nil }
         controlApplication = nil
         let resize = windowResize
         windowResize = nil

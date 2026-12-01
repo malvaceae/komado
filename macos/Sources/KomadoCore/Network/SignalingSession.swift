@@ -122,6 +122,14 @@ actor SignalingSession {
         })
     }
 
+    func sendWindowResized() throws {
+        guard !closed, device != nil, mediaState == .complete else { return }
+        let encoded = try SignalFrame.encode(SignalMessage.windowResized.encode())
+        connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
+            if error != nil { Task { await self?.close() } }
+        })
+    }
+
     func sendMediaStopped() throws {
         guard !closed, device != nil, mediaState == .stopping else { throw SessionError.unexpectedState }
         let encoded = try SignalFrame.encode(SignalMessage.mediaStopped.encode())

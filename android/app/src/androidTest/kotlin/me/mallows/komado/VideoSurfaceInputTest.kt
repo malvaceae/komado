@@ -26,6 +26,7 @@ import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerDrag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +49,20 @@ class VideoSurfaceInputTest {
             compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
             compose.runOnIdle { assertTrue(viewport.setFrameSize(800, 400, 0)) }
             block(viewport)
+        }
+    }
+
+    @Test fun resizedCaptureKeepsZoomAndRequiresNewFrameCoordinates() = withSurface { viewport ->
+        compose.runOnIdle {
+            val mapper = TapClickMapper()
+            val x = viewport.width / 2f
+            val y = viewport.height / 2f
+            viewport.zoomBy(2.0)
+            viewport.clearFrame()
+            assertNull(viewport.mapTap(x, y, 1, mapper))
+            assertTrue(viewport.setFrameSize(400, 800, 0))
+            assertEquals(2f, viewport.videoScale, 0f)
+            assertNotNull(viewport.mapTap(x, y, 1, mapper))
         }
     }
 

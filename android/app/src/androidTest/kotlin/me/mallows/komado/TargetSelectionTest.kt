@@ -1,17 +1,29 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.DisplayInfo
+import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
+import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,14 +67,7 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    fun accept(): SSLSocket = (server.listener.accept() as SSLSocket).apply {
-                        soTimeout = 35_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(this))
-                        sendSignal(this, SignalMessage.Challenge(ByteArray(32)))
-                        receiveSignal(this) as SignalMessage.Proof
-                        sendSignal(this, SignalMessage.Accepted(device))
-                    }
-                    accept().use { socket ->
+                    accept(server, device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         stream(socket) {
                             if (displayTarget) repeat(2) {
@@ -91,7 +96,7 @@ class TargetSelectionTest {
                             socket.close()
                         }
                     }
-                    accept().use { socket ->
+                    accept(server, device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
@@ -123,17 +128,13 @@ class TargetSelectionTest {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-                    fun ready() {
-                        val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
-                        compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
-                    }
                     fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
                     fun choices() {
                         click(R.string.more)
                         click(R.string.change_target)
                         click(if (displayTarget) R.string.select_screen else R.string.select_whole_application)
                     }
-                    ready()
+                    waitForControls()
                     choices()
                     if (displayTarget) {
                         val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
@@ -142,7 +143,7 @@ class TargetSelectionTest {
                         }
                         waitForDisplay()
                         click(R.string.cancel)
-                        ready()
+                        waitForControls()
                         choices()
                         waitForDisplay()
                         compose.onNodeWithText(name).performClick()
@@ -150,12 +151,12 @@ class TargetSelectionTest {
                         compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.name)).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(app.name).performClick()
                     }
-                    ready()
+                    waitForControls()
                     drop.countDown()
                     val desktop = context.getString(R.string.open_desktop)
                     compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.application_search))).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(desktop).assertIsDisplayed().performClick()
-                    ready()
+                    waitForControls()
                     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                     task.get(30, TimeUnit.SECONDS)
                 }
@@ -168,7 +169,130 @@ class TargetSelectionTest {
         }
     }
 
-    private fun stream(socket: SSLSocket, whileSharing: () -> Unit) {
+    @Test fun resizedWindowAcceptsInputOnTheSameConnection() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val automaticSizeApplied = CountDownLatch(1)
+        val readyToResize = CountDownLatch(1)
+        val resizedStream = CountDownLatch(1)
+        val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            val store = HostStore(context)
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    accept(server, device).use { socket ->
+                        fun sendWindow(info: WindowInfo) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(info)))
+                        }
+                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+                        sendWindow(window)
+                        assertEquals(SignalMessage.ApplicationIcon(app.id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
+                        sendWindow(window)
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        sendWindow(window)
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        stream(socket) {
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        sendWindow(window)
+                        val automatic = receiveSignal(socket) as SignalMessage.StartWindowControl
+                        assertEquals(window.id, automatic.id)
+                        assertTrue(automatic.size != null)
+                        stream(socket) {
+                            automaticSizeApplied.countDown()
+                            assertTrue(readyToResize.await(20, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.WindowResized)
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        sendWindow(window.copy(width = 240, height = 320))
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        stream(socket, width = 240, height = 320) { channel ->
+                            val click = CompletableFuture<ByteArray>()
+                            channel.registerObserver(object : DataChannel.Observer {
+                                override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                                override fun onStateChange() = Unit
+                                override fun onMessage(buffer: DataChannel.Buffer) {
+                                    click.complete(ByteArray(buffer.data.remaining()).also { buffer.data.get(it) })
+                                }
+                            })
+                            resizedStream.countDown()
+                            val point = PointerClickCodec.decode(click.get(20, TimeUnit.SECONDS))
+                            assertTrue(point.x in 240_000..260_000 && point.y in 740_000..760_000)
+                            socket.close()
+                        }
+                    }
+                    accept(server, device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(width = 240, height = 320))))
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    compose.waitUntil(15_000) { compose.onAllNodes(hasText(window.title)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(window.title).performClick()
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    val label = hasText(context.getString(R.string.resize_window_automatically))
+                    val settings = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+                    val clipboard = hasText(context.getString(R.string.clipboard_automatic))
+                    settings.performScrollToNode(clipboard)
+                    compose.onNode(isToggleable() and clipboard).assertExists()
+                    settings.performScrollToNode(label)
+                    compose.onNode(isToggleable() and label).performClick()
+                    assertTrue(automaticSizeApplied.await(30, TimeUnit.SECONDS))
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    waitForControls()
+                    readyToResize.countDown()
+                    assertTrue(resizedStream.await(30, TimeUnit.SECONDS))
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput {
+                            val fit = minOf(width / 240f, height / 320f)
+                            click(center + Offset(-60f * fit, 80f * fit))
+                        }
+                    task.get(25, TimeUnit.SECONDS)
+                }
+            } finally {
+                readyToResize.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    private fun waitForControls() {
+        val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+        compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun accept(server: TestTlsServer, device: UUID): SSLSocket = (server.listener.accept() as SSLSocket).apply {
+        soTimeout = 35_000
+        assertEquals(SignalMessage.Authenticate(device), receiveSignal(this))
+        sendSignal(this, SignalMessage.Challenge(ByteArray(32)))
+        receiveSignal(this) as SignalMessage.Proof
+        sendSignal(this, SignalMessage.Accepted(device))
+    }
+
+    private fun stream(socket: SSLSocket, width: Int = 320, height: Int = 240, whileSharing: (DataChannel) -> Unit) {
         val egl = EglBase.create()
         val factory = MediaFactory.create(context, egl.eglBaseContext)
         val frames = Executors.newSingleThreadScheduledExecutor()
@@ -195,10 +319,10 @@ class TargetSelectionTest {
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
             source.capturerObserver.onCapturerStarted(true)
             frames.scheduleWithFixedDelay({
-                val frame = VideoFrame(JavaI420Buffer.allocate(320, 240), 0, System.nanoTime())
+                val frame = VideoFrame(JavaI420Buffer.allocate(width, height), 0, System.nanoTime())
                 try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
             }, 0, 100, TimeUnit.MILLISECONDS)
-            whileSharing()
+            whileSharing(channel)
         } finally {
             frames.shutdownNow()
             frames.awaitTermination(5, TimeUnit.SECONDS)

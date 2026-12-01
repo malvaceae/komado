@@ -378,7 +378,7 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun awaitClosure(onDisplays: (List<DisplayInfo>) -> Unit): Boolean {
+    fun awaitClosure(onWindowResized: () -> Unit, onDisplays: (List<DisplayInfo>) -> Unit): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
             val timeout = socket.soTimeout
@@ -397,6 +397,7 @@ class AuthenticatedHostConnection private constructor(
                     }
                     onDisplays(message.values)
                 }
+                SignalMessage.WindowResized -> onWindowResized()
                 SignalMessage.MediaStopped -> break
                 else -> throw IOException("Unexpected signaling data")
             }

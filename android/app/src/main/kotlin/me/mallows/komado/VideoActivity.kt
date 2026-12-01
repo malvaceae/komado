@@ -125,9 +125,10 @@ class VideoActivity : ComponentActivity() {
     @Volatile private var selected: Selection? = null
     private var sessionHost: Host? = null
     @Volatile private var reconnecting = false
-    private var reconnectedSize: WindowSize? = null
+    private var requestedWindowSize: WindowSize? = null
     private val retryConnection = Runnable { reconnect() }
-    @Volatile private var nextTarget: Target? = null
+    private data class TargetSwitch(val target: Target, val size: WindowSize?)
+    @Volatile private var nextTarget: TargetSwitch? = null
     private val switching get() = nextTarget != null
     @Volatile private var rendererGeneration = 0
     private var textDeliveryUnconfirmed = false
@@ -159,6 +160,7 @@ class VideoActivity : ComponentActivity() {
                     val generation = rendererGeneration
                     runOnUiThread {
                         if (active && !switching && generation == rendererGeneration) {
+                            viewport?.cancelGesture()
                             firstFrameShown = true
                             reconnecting = false
                             mainHandler.removeCallbacks(retryConnection)
@@ -311,7 +313,7 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             reconnecting = false
-            reconnectedSize = null
+            requestedWindowSize = null
             selected = null
             remote.windowSelected = false
             Toast.makeText(this, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
@@ -323,23 +325,38 @@ class VideoActivity : ComponentActivity() {
         if (active && !switching) remote.choosingTarget = true
     }
 
-    private fun beginTargetSwitch(target: Target) {
+    private val refreshResizedWindow = Runnable {
+        val window = selected as? Selection.Window ?: return@Runnable
+        beginTargetSwitch(window, preserveWindowSize = true)
+    }
+
+    private fun beginTargetSwitch(target: Target, preserveWindowSize: Boolean = false) {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
-        if (clipboardAction != null || media?.hasUnconfirmedText() != false) {
-            if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
+        if (clipboardAction != null || media?.hasUnconfirmedText() != false ||
+            (preserveWindowSize && (remote.choosingTarget || remote.displays != null))) {
+            if (preserveWindowSize) mainHandler.postDelayed(refreshResizedWindow, 500)
+            else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
             else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
             return
         }
         mainHandler.removeCallbacks(resizeForLayout)
-        nextTarget = target
+        mainHandler.removeCallbacks(refreshResizedWindow)
+        nextTarget = TargetSwitch(target, if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null)
         remote.displays = null
         rendererGeneration++
         firstFrameShown = false
         captureRevision = null
         firstFrameDeadline.finish()
-        keyboard?.clearFocus()
-        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        viewport?.clearFrame()
+        lastVideoTapSent = false
+        if (target != selected) {
+            viewport?.resetZoom()
+            keyboard?.clearFocus()
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+            viewport?.setTrackpadMode(false)
+            trackpadEnabled = false
+        }
         suspendAutomaticClipboard()
         updateControlAvailability()
         remote.status = R.string.switching_target
@@ -355,7 +372,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun finishTargetSwitch(established: AuthenticatedHostConnection) {
         if (!isCurrent(established)) return
-        val target = nextTarget ?: return
+        val (target, size) = nextTarget ?: return
         media?.close()
         media = null
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
@@ -363,11 +380,8 @@ class VideoActivity : ComponentActivity() {
         selected = null
         remote.windowSelected = controlMode && target is Selection.Window
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
-        viewport?.setTrackpadMode(false)
-        trackpadEnabled = false
         remote.zoomAvailable = false
         if (automaticWanted && hasWindowFocus()) beginAutomaticClipboard()
-        val size = if (target is Selection.Window) desiredWindowSize() else null
         executor.execute { prepareTarget(established, target, size) }
     }
 
@@ -684,6 +698,8 @@ class VideoActivity : ComponentActivity() {
                            size: WindowSize? = null, applicationId: Long? = null) {
         if (!isCurrent(established)) return
         runOnUiThread {
+            if (!isCurrent(established)) return@runOnUiThread
+            requestedWindowSize = size
             when (val target = selected) {
                 Selection.Main -> { remote.title = getString(R.string.open_desktop); remote.subtitle = remote.hostName }
                 is Selection.Display -> { remote.title = target.info.name; remote.subtitle = remote.hostName }
@@ -708,7 +724,14 @@ class VideoActivity : ComponentActivity() {
                                 try {
                                     if (!isCurrent(established)) return@execute
                                     established.sendAnswer(sdp)
-                                    val stopped = established.awaitClosure { displays ->
+                                    val stopped = established.awaitClosure(onWindowResized = {
+                                        runOnUiThread {
+                                            if (isCurrent(established) && media === owner && !switching) {
+                                                mainHandler.removeCallbacks(refreshResizedWindow)
+                                                refreshResizedWindow.run()
+                                            }
+                                        }
+                                    }) { displays ->
                                         runOnUiThread {
                                             if (isCurrent(established) && remote.displays != null && !switching) remote.displays = displays
                                         }
@@ -720,6 +743,7 @@ class VideoActivity : ComponentActivity() {
                         }
                         override fun onCaptureReady(revision: Long) {
                             if (switching || !isCurrent(established)) return
+                            viewport?.cancelGesture()
                             captureRevision = revision
                             firstFrameDeadline.start()
                             updateControlAvailability()
@@ -781,7 +805,6 @@ class VideoActivity : ComponentActivity() {
                 return@runOnUiThread
             }
             val retryDelay = if (reconnecting) 8_000L else 1_000L
-            if (!reconnecting) reconnectedSize = if (selected is Selection.Window) desiredWindowSize() else null
             reconnecting = true
             remote.displays = null
             remote.choosingTarget = false
@@ -800,6 +823,7 @@ class VideoActivity : ComponentActivity() {
             clipboardAction = null
             removeClipboardListener()
             mainHandler.removeCallbacks(resizeForLayout)
+            mainHandler.removeCallbacks(refreshResizedWindow)
             runCatching { media?.close() }
             media = null
             synchronized(lock) { if (connection === established) connection = null }
@@ -817,7 +841,7 @@ class VideoActivity : ComponentActivity() {
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
         val target = selected ?: return stopSession(failed = true)
-        val size = reconnectedSize
+        val size = requestedWindowSize
         if (!active || !reconnecting) return
         executor.execute {
             try {
@@ -1229,6 +1253,7 @@ class VideoActivity : ComponentActivity() {
         nextTarget = null
         windowWatch = null
         mainHandler.removeCallbacks(resizeForLayout)
+        mainHandler.removeCallbacks(refreshResizedWindow)
         runCatching { current?.close() }
         remote.choosingTarget = false
         remote.displays = null

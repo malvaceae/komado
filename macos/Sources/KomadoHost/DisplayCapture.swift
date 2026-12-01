@@ -48,14 +48,14 @@ final class DisplayCapture {
     }
 
     static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
-                      onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                      onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
         let width = window.frame.width, height = window.frame.height
         guard width.isFinite, height.isFinite, width >= 2, height >= 2,
               width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
         let size = try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)),
                                   scale: displayScale(for: window.frame), resolution: resolution)
         return try await start(filter: SCContentFilter(desktopIndependentWindow: window),
-                               size: size, source: source, route: route, audio: audio, onStopped: onStopped)
+                               size: size, source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
     }
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
@@ -67,7 +67,8 @@ final class DisplayCapture {
     }
 
     private static func start(filter: SCContentFilter, size: (width: Int, height: Int), source: LKRTCVideoSource,
-                              route: MediaSessionGate, audio: AudioCapture?, onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
+                              route: MediaSessionGate, audio: AudioCapture?, onLayoutChanged: (@Sendable () -> Void)? = nil,
+                              onStopped: @escaping @Sendable () -> Void) async throws -> DisplayCapture {
         // 静止したウインドウは次のフレームが届かないことがあるため、接続先が受信できる状態になってから送る。
         try await route.waitUntilConnected()
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.permissionRequired }
@@ -78,7 +79,7 @@ final class DisplayCapture {
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         configuration.sampleRate = 48_000
         configuration.channelCount = 2
-        let bridge = DisplayFrameBridge(source: source, route: route, audio: audio, onStopped: onStopped)
+        let bridge = DisplayFrameBridge(source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: bridge)
         try stream.addStreamOutput(bridge, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.capture"))
@@ -159,13 +160,17 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     private let audio: AudioCapture?
     private let capturer: LKRTCVideoCapturer
     private let route: MediaSessionGate
+    private let onLayoutChanged: (@Sendable () -> Void)?
+    private var contentScale: CGFloat?
     private let onStopped: @Sendable () -> Void
 
-    init(source: LKRTCVideoSource, route: MediaSessionGate, audio: AudioCapture?, onStopped: @escaping @Sendable () -> Void) {
+    init(source: LKRTCVideoSource, route: MediaSessionGate, audio: AudioCapture?,
+         onLayoutChanged: (@Sendable () -> Void)?, onStopped: @escaping @Sendable () -> Void) {
         self.source = source
         self.audio = audio
         self.capturer = LKRTCVideoCapturer(delegate: source)
         self.route = route
+        self.onLayoutChanged = onLayoutChanged
         self.onStopped = onStopped
     }
 
@@ -217,11 +222,16 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
         guard let image = sampleBuffer.imageBuffer, timestamp.isNumeric else { captureFailed(); return }
         let newMapping = Self.frameMapping(attachments: attachments.first!, image: image)
-        lock.withLock {
-            guard active else { return }
+        let scale = attachments.first?[.contentScale] as? CGFloat
+        let layoutChanged = lock.withLock {
+            guard active else { return false }
+            let changed = mapping != newMapping || contentScale != scale
             mapping = newMapping
+            contentScale = scale
             deliver(LKRTCCVPixelBuffer(pixelBuffer: image), at: timestamp)
+            return changed
         }
+        if layoutChanged { onLayoutChanged?() }
     }
 
     // 新しいフレームと再送するフレームには同じロックを使い、送信順を保つ。

@@ -374,7 +374,7 @@ class AuthenticatedHostConnectionTest {
                 paired.requestMediaStop()
                 assertThrows(IOException::class.java) { paired.requestMedia() }
                 var displayLists = 0
-                assertTrue(paired.awaitClosure { displays ->
+                assertTrue(paired.awaitClosure({ error("Unexpected window resize") }) { displays ->
                     assertEquals(listOf(DisplayInfo(1, 1920, 1080, "Display")), displays)
                     displayLists++
                 })
@@ -383,7 +383,7 @@ class AuthenticatedHostConnectionTest {
                 paired.requestMedia(applicationId = 123)
                 assertEquals("v=0\r\ns=second offer\r\n", paired.receiveOffer())
                 paired.sendAnswer("v=0\r\ns=second answer\r\n")
-                assertFalse(paired.awaitClosure { error("Unexpected display list") })
+                assertFalse(paired.awaitClosure({ error("Unexpected window resize") }) { error("Unexpected display list") })
                 paired.close()
                 val reconnected = AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, id, key)
                 assertEquals(id, reconnected.deviceID)
@@ -433,7 +433,7 @@ class AuthenticatedHostConnectionTest {
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
                 connection.requestMediaStop()
-                assertTrue(connection.awaitClosure { error("Unexpected display list") })
+                assertTrue(connection.awaitClosure({ error("Unexpected window resize") }) { error("Unexpected display list") })
                 assertThrows(SocketTimeoutException::class.java) { connection.listDisplays() }
                 task.get(10, TimeUnit.SECONDS)
             } finally {

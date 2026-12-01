@@ -86,6 +86,7 @@ public enum SignalMessage: Equatable, Sendable {
     case windowActionResult(UInt32, Bool)
     case stopMedia
     case mediaStopped
+    case windowResized
     case permissionRequired(HostPermission)
     case resumeCheck
     case resumeAllowed
@@ -235,6 +236,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "media.stopped":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .mediaStopped
+        case "window.resized":
+            guard fields.count == 2 else { throw MessageError.invalid }
+            return .windowResized
         case "resume.check":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .resumeCheck
@@ -325,6 +329,7 @@ public enum SignalMessage: Equatable, Sendable {
         case .stopMedia: fields = ["1", "media.stop"]
         case let .permissionRequired(permission): fields = ["1", "permission.required", permission.rawValue]
         case .mediaStopped: fields = ["1", "media.stopped"]
+        case .windowResized: fields = ["1", "window.resized"]
         case .resumeCheck: fields = ["1", "resume.check"]
         case .resumeAllowed: fields = ["1", "resume.allowed"]
         case .resumeDenied: fields = ["1", "resume.denied"]
