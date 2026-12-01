@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
@@ -52,6 +53,62 @@ class TargetSelectionTest {
     @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
+
+    @Test fun canChooseAnAppAgainAfterLeavingSharing() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnected = CountDownLatch(1)
+        val watching = CountDownLatch(1)
+        val pickerVerified = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            val store = HostStore(context)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(-1, socket.inputStream.read())
+                            disconnected.countDown()
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        watching.countDown()
+                        assertTrue(pickerVerified.await(15, TimeUnit.SECONDS))
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    waitForControls()
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    assertTrue(disconnected.await(15, TimeUnit.SECONDS))
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
+                    assertTrue(watching.await(15, TimeUnit.SECONDS))
+                    compose.onNodeWithText(context.getString(R.string.application_search)).assertIsDisplayed()
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    pickerVerified.countDown()
+                    request.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                pickerVerified.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     @Test fun opensWholeApplicationForCurrentWindowOnSameConnection() {
         val device = UUID.randomUUID()

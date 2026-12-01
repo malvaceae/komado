@@ -893,7 +893,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        stopSession(failed = false)
+        if (active) stopSession(failed = false, offerRetry = !isFinishing)
         super.onStop()
     }
 
@@ -1268,7 +1268,7 @@ class VideoActivity : ComponentActivity() {
         return sent
     }
 
-    private fun stopSession(failed: Boolean) {
+    private fun stopSession(failed: Boolean, offerRetry: Boolean = failed) {
         val wasSharing = firstFrameShown
         setFullscreen(false)
         showRemoteView()
@@ -1305,7 +1305,7 @@ class VideoActivity : ComponentActivity() {
         keyboard?.close()
         keyboard = null
         remote.zoomAvailable = false
-        remote.retryAvailable = failed && sessionHost != null
+        remote.retryAvailable = offerRetry && sessionHost != null
         runCatching { renderer?.close() }
         renderer = null
         remote.status = if (textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
