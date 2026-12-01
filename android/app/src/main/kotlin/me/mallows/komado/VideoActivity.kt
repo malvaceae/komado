@@ -122,12 +122,13 @@ class VideoActivity : ComponentActivity() {
     }
     @Volatile private var selected: Selection? = null
     private var sessionHost: Host? = null
-    @Volatile private var reconnecting = false
     private var requestedWindowSize: WindowSize? = null
     private val retryConnection = Runnable { reconnect() }
-    private data class TargetSwitch(val target: Target, val size: WindowSize?)
-    @Volatile private var nextTarget: TargetSwitch? = null
-    private val switching get() = nextTarget != null
+    private enum class TargetPhase { STOPPING, OPENING, RECONNECTING }
+    private data class TargetTransition(val target: Target, val size: WindowSize?, val phase: TargetPhase)
+    @Volatile private var transition: TargetTransition? = null
+    private val switching get() = transition?.phase == TargetPhase.STOPPING
+    private val reconnecting get() = transition?.phase == TargetPhase.RECONNECTING
     @Volatile private var rendererGeneration = 0
     private var textDeliveryUnconfirmed = false
     private var lastVideoTapSent = false
@@ -160,8 +161,7 @@ class VideoActivity : ComponentActivity() {
                         if (active && !switching && generation == rendererGeneration) {
                             viewport?.cancelGesture()
                             firstFrameShown = true
-                            reconnecting = false
-                            mainHandler.removeCallbacks(retryConnection)
+                            finishRecovery()
                             firstFrameDeadline.finish()
                             remote.status = R.string.screen_connected
                             updateControlAvailability()
@@ -291,7 +291,7 @@ class VideoActivity : ComponentActivity() {
                 }
             }
         } catch (error: Exception) {
-            if (reconnecting) signalingFailed(established, error)
+            if (transition != null) signalingFailed(established, error)
             else runOnUiThread {
                 if (isCurrent(established)) {
                     stopSession(failed = true)
@@ -309,7 +309,6 @@ class VideoActivity : ComponentActivity() {
     private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo> = established.listWindows()) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            reconnecting = false
             requestedWindowSize = null
             selected = null
             remote.windowSelected = false
@@ -339,7 +338,8 @@ class VideoActivity : ComponentActivity() {
         }
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshResizedWindow)
-        nextTarget = TargetSwitch(target, if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null)
+        val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
+        transition = TargetTransition(target, size, TargetPhase.STOPPING)
         remote.displayPicker = null
         rendererGeneration++
         firstFrameShown = false
@@ -357,7 +357,9 @@ class VideoActivity : ComponentActivity() {
         suspendAutomaticClipboard()
         updateControlAvailability()
         remote.status = R.string.switching_target
-        switchExecutor.execute { try { current.requestMediaStop() } catch (_: Exception) { showFailure() } }
+        switchExecutor.execute {
+            try { current.requestMediaStop() } catch (error: Exception) { signalingFailed(current, error) }
+        }
     }
 
     private fun desiredWindowSize(): WindowSize? {
@@ -369,17 +371,17 @@ class VideoActivity : ComponentActivity() {
 
     private fun finishTargetSwitch(established: AuthenticatedHostConnection) {
         if (!isCurrent(established)) return
-        val (target, size) = nextTarget ?: return
+        val request = transition?.takeIf { it.phase == TargetPhase.STOPPING } ?: return
         media?.close()
         media = null
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
-        nextTarget = null
+        transition = request.copy(phase = TargetPhase.OPENING)
         selected = null
-        remote.windowSelected = controlMode && target is Selection.Window
+        remote.windowSelected = controlMode && request.target is Selection.Window
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
         remote.zoomAvailable = false
         if (automaticWanted && hasWindowFocus()) beginAutomaticClipboard()
-        executor.execute { prepareTarget(established, target, size) }
+        executor.execute { prepareTarget(established, request.target, request.size) }
     }
 
     private fun showDisplays() {
@@ -414,6 +416,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>) {
+        finishRecovery()
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
         stopWindowWatch()
@@ -492,6 +495,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>,
                                   launchable: Boolean = false, wholeApplication: Boolean = false) {
+        finishRecovery()
         windowPicker = null
         applicationPicker?.cancelled?.set(true)
         stopWindowWatch()
@@ -696,7 +700,6 @@ class VideoActivity : ComponentActivity() {
                                     }, onTargetUnavailable = {
                                         runOnUiThread {
                                             if (isCurrent(established) && media === owner && !switching) {
-                                                reconnecting = false
                                                 remote.choosingTarget = false
                                                 Toast.makeText(this@VideoActivity, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
                                                 beginTargetSwitch(Picker.WINDOWS)
@@ -774,12 +777,16 @@ class VideoActivity : ComponentActivity() {
     private fun connectionLost(established: AuthenticatedHostConnection) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            if (switching || selected == null || (!firstFrameShown && !reconnecting) || media?.hasUnconfirmedText() == true) {
+            val pending = transition
+            val target = pending?.target ?: selected?.takeIf { firstFrameShown }
+            if (target == null || textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
             }
-            val retryDelay = if (reconnecting) 8_000L else 1_000L
-            reconnecting = true
+            val retryDelay = if (pending?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
+            val size = if (pending == null) requestedWindowSize else pending.size
+            transition = TargetTransition(target, size, TargetPhase.RECONNECTING)
+            remote.windowSelected = controlMode && target is Selection.Window
             remote.displayPicker = null
             remote.choosingTarget = false
             setFullscreen(false)
@@ -812,17 +819,15 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun reconnect() {
+        val attempt = transition?.takeIf { it.phase == TargetPhase.RECONNECTING && active } ?: return
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
-        val target = selected ?: return stopSession(failed = true)
-        val size = requestedWindowSize
-        if (!active || !reconnecting) return
         executor.execute {
             try {
                 val established = AuthenticatedHostConnection.reconnect(host.address, host.port, hexBytes(pairing.fingerprint),
                     UUID.fromString(pairing.deviceID), DeviceSigningKey(pairing.keyAlias))
                 val keep = synchronized(lock) {
-                    if (!active || !reconnecting || connection != null) false else { connection = established; true }
+                    if (!active || transition !== attempt || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
@@ -830,12 +835,12 @@ class VideoActivity : ComponentActivity() {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }
                     return@execute
                 }
-                prepareTarget(established, target, size)
+                prepareTarget(established, attempt.target, attempt.size)
             } catch (error: Exception) {
                 val current = synchronized(lock) { connection }
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
-                    if (active && reconnecting) {
+                    if (active && transition === attempt) {
                         val message = registrationError(error)
                         if (message != null || error is SSLHandshakeException || error is SecurityException) {
                             stopAfterAuthenticationFailure(message)
@@ -847,6 +852,11 @@ class VideoActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun finishRecovery() {
+        transition = null
+        mainHandler.removeCallbacks(retryConnection)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1214,8 +1224,7 @@ class VideoActivity : ComponentActivity() {
     private fun stopSession(failed: Boolean) {
         setFullscreen(false)
         showRemoteView()
-        reconnecting = false
-        mainHandler.removeCallbacks(retryConnection)
+        finishRecovery()
         textDeliveryUnconfirmed = textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
         firstFrameDeadline.finish()
         val current = synchronized(lock) {
@@ -1224,7 +1233,6 @@ class VideoActivity : ComponentActivity() {
             connection = null
             old
         }
-        nextTarget = null
         windowWatch = null
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshResizedWindow)

@@ -33,6 +33,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
 
 class TargetSelectionTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -46,6 +47,73 @@ class TargetSelectionTest {
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
+
+    @Test fun reconnectOpensSelectedDisplayWhenOldSharingStops() = reconnectDuringDisplaySwitch(afterStop = false)
+    @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
+
+    private fun reconnectDuringDisplaySwitch(afterStop: Boolean) {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            if (afterStop) sendSignal(socket, SignalMessage.MediaStopped)
+                            else socket.close()
+                        }
+                        if (afterStop) respondWithSelectedDisplay(socket)
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        respondWithSelectedDisplay(socket)
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
+                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
+                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(name).performClick()
+                    waitForControls()
+                    compose.onNodeWithText(display.name).assertIsDisplayed()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    private fun respondWithSelectedDisplay(socket: SSLSocket) {
+        assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+        sendSignal(socket, SignalMessage.Displays(listOf(display)))
+        assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
+    }
 
     private fun selectAndReconnect(displayTarget: Boolean, removal: Removal = Removal.BEFORE_LIST) {
         val device = UUID.randomUUID()
