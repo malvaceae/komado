@@ -164,6 +164,11 @@ public actor SignalingServer {
         try await current.session.sendWindowResized()
     }
 
+    public func sendCaptureUnavailable(sessionID: UUID) async throws {
+        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        try await current.session.sendCaptureUnavailable()
+    }
+
     public func sendMediaStopped(sessionID: UUID) async throws {
         guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
         try await current.session.sendMediaStopped()

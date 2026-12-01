@@ -113,7 +113,7 @@
     <string name="retry_application_selection">アプリを選び直す</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
-    <string name="target_unavailable">選んだ対象が見つかりません。別の項目を選んでください。</string>
+    <string name="target_unavailable">選んだ対象を表示できません。別の項目を選んでください。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>
     <string name="text_delivery_unconfirmed">文字入力を確認できず接続を終了しました。一部だけ反映された可能性があります。接続先から再接続してください。</string>
     <string name="screen_closed">接続を終了しました。</string>

@@ -50,11 +50,14 @@ class TargetSelectionTest {
     private val display = DisplayInfo(9, 1920, 1080, "Studio Display")
     private val app = ApplicationInfo(42, "Editor")
 
+    private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
+
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
-    @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removedAfterListing = true)
+    @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
+    @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
-    private fun selectAndReconnect(displayTarget: Boolean, removedAfterListing: Boolean = false) {
+    private fun selectAndReconnect(displayTarget: Boolean, removal: Removal = Removal.BEFORE_LIST) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -102,10 +105,15 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(if (removedAfterListing) listOf(display) else emptyList()))
-                            if (removedAfterListing) {
+                            sendSignal(socket, SignalMessage.Displays(if (removal == Removal.BEFORE_LIST) emptyList() else listOf(display)))
+                            if (removal != Removal.BEFORE_LIST) {
                                 assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
-                                sendSignal(socket, SignalMessage.TargetUnavailable)
+                                if (removal == Removal.BEFORE_OFFER) sendSignal(socket, SignalMessage.TargetUnavailable)
+                                else stream(socket, startCapture = false) {
+                                    sendSignal(socket, SignalMessage.TargetUnavailable)
+                                    assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.MediaStopped)
+                                }
                             }
                         } else {
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
@@ -292,7 +300,7 @@ class TargetSelectionTest {
         sendSignal(this, SignalMessage.Accepted(device))
     }
 
-    private fun stream(socket: SSLSocket, width: Int = 320, height: Int = 240, whileSharing: (DataChannel) -> Unit) {
+    private fun stream(socket: SSLSocket, width: Int = 320, height: Int = 240, startCapture: Boolean = true, whileSharing: (DataChannel) -> Unit) {
         val egl = EglBase.create()
         val factory = MediaFactory.create(context, egl.eglBaseContext)
         val frames = Executors.newSingleThreadScheduledExecutor()
@@ -316,17 +324,19 @@ class TargetSelectionTest {
             remote.get(10, TimeUnit.SECONDS)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (channel.state() != DataChannel.State.OPEN && System.nanoTime() < deadline) Thread.sleep(50)
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
-            source.capturerObserver.onCapturerStarted(true)
-            frames.scheduleWithFixedDelay({
-                val frame = VideoFrame(JavaI420Buffer.allocate(width, height), 0, System.nanoTime())
-                try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
-            }, 0, 100, TimeUnit.MILLISECONDS)
+            if (startCapture) {
+                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
+                source.capturerObserver.onCapturerStarted(true)
+                frames.scheduleWithFixedDelay({
+                    val frame = VideoFrame(JavaI420Buffer.allocate(width, height), 0, System.nanoTime())
+                    try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
+                }, 0, 100, TimeUnit.MILLISECONDS)
+            }
             whileSharing(channel)
         } finally {
             frames.shutdownNow()
             frames.awaitTermination(5, TimeUnit.SECONDS)
-            source.capturerObserver.onCapturerStopped()
+            if (startCapture) source.capturerObserver.onCapturerStopped()
             channel.dispose()
             sender.close()
             track.dispose()

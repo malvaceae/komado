@@ -573,6 +573,8 @@ final class HostModel: ObservableObject {
         mediaTask = Task { [weak self] in
             do {
                 try await session.applyAnswer(sdp)
+                // 接続待ちの間に閉じたウインドウを収録しないよう、接続後に対象を取り直す。
+                try await route.waitUntilConnected()
                 guard let self, self.mediaID == id, !Task.isCancelled else { return }
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
                 let previousWindow = self.resizedWindow
@@ -597,7 +599,7 @@ final class HostModel: ObservableObject {
                     default: displayID = CGMainDisplayID()
                     }
                     guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-                        throw HostMediaSession.SessionError.creationFailed
+                        throw DisplayCapture.CaptureError.targetUnavailable
                     }
                     let screen = NSScreen.screens.first {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
@@ -617,12 +619,12 @@ final class HostModel: ObservableObject {
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
-                    }) else { throw HostMediaSession.SessionError.creationFailed }
+                    }) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     let window = content.windows.first { $0.isOnScreen && $0.owningApplication?.processID == application.processID }
                     let display = window.flatMap { selected in
                         content.displays.first { $0.frame.contains(CGPoint(x: selected.frame.midX, y: selected.frame.midY)) }
                     } ?? content.displays.first { $0.displayID == CGMainDisplayID() }
-                    guard let display else { throw HostMediaSession.SessionError.creationFailed }
+                    guard let display else { throw DisplayCapture.CaptureError.targetUnavailable }
                     self.sharingDisplayName = info.name
                     self.sharingWindow = false
                     self.sharingApplication = true
@@ -640,12 +642,12 @@ final class HostModel: ObservableObject {
                 case let .window(info, processID), let .windowControl(info, processID, _):
                     guard var window = content.windows.first(where: {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
-                    }) else { throw HostMediaSession.SessionError.creationFailed }
+                    }) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     if target.isControl {
                         let refreshing = previousWindow?.id == info.id && previousWindow?.processID == processID
                         let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(window, windows: content.windows)
                         guard let visible = visibleWindow else {
-                            throw HostMediaSession.SessionError.creationFailed
+                            throw DisplayCapture.CaptureError.targetUnavailable
                         }
                         guard self.mediaID == id, !Task.isCancelled else { return }
                         window = visible
@@ -656,7 +658,7 @@ final class HostModel: ObservableObject {
                             let updated = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                             guard self.mediaID == id, !Task.isCancelled else { return }
                             guard let resized = updated.windows.first(where: { WindowCatalog.matches(window: $0, info: info, processID: processID) }) else {
-                                throw HostMediaSession.SessionError.creationFailed
+                                throw DisplayCapture.CaptureError.targetUnavailable
                             }
                             window = resized
                         }
@@ -665,7 +667,7 @@ final class HostModel: ObservableObject {
                         guard window.isOnScreen, let windows = ControlWindowSnapshot.onScreen(),
                               safety.currentTarget(in: windows) != nil,
                               CaptureGeometry(revision: 1, bounds: window.frame) != nil else {
-                            throw HostMediaSession.SessionError.creationFailed
+                            throw DisplayCapture.CaptureError.targetUnavailable
                         }
                         self.controlWindow = safety
                     }
@@ -698,8 +700,19 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
+            } catch DisplayCapture.CaptureError.targetUnavailable {
+                await self?.captureUnavailable(id: id)
+            } catch let error as SCStreamError where error.code == .noCaptureSource {
+                await self?.captureUnavailable(id: id)
             } catch { self?.mediaFailed(id: id) }
         }
+    }
+
+    private func captureUnavailable(id: UUID) async {
+        guard mediaID == id, let connection = mediaConnection, let server else { return }
+        mediaGate?.close()
+        do { try await server.sendCaptureUnavailable(sessionID: connection) }
+        catch { mediaFailed(id: id) }
     }
 
     private func windowDidResize(_ current: ControlWindowSnapshot, id: UUID) {

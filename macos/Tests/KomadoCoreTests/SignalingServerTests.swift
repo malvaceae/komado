@@ -562,6 +562,9 @@ final class SignalingServerTests: XCTestCase {
             guard case let .displays(current) = try await first.receive() else { return XCTFail("Expected displays while streaming") }
             XCTAssertTrue(current.contains { $0.id == display.id })
         }
+        try await server.sendCaptureUnavailable(sessionID: currentConnection)
+        let unavailable = try await first.receive()
+        XCTAssertEqual(unavailable, .targetUnavailable)
         try await first.send(.stopMedia)
         await fulfillment(of: [mediaStopRequested], timeout: 10)
         try await server.sendMediaStopped(sessionID: currentConnection)

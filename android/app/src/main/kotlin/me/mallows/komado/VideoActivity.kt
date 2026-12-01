@@ -692,6 +692,15 @@ class VideoActivity : ComponentActivity() {
                                                 refreshResizedWindow.run()
                                             }
                                         }
+                                    }, onTargetUnavailable = {
+                                        runOnUiThread {
+                                            if (isCurrent(established) && media === owner && !switching) {
+                                                reconnecting = false
+                                                remote.choosingTarget = false
+                                                Toast.makeText(this@VideoActivity, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
+                                                beginTargetSwitch(Picker.WINDOWS)
+                                            }
+                                        }
                                     }) { displays ->
                                         runOnUiThread {
                                             if (isCurrent(established) && remote.displayPicker != null && !switching) remote.displayPicker = DisplayPicker(displays)

@@ -125,9 +125,13 @@ actor SignalingSession {
         })
     }
 
-    func sendWindowResized() throws {
+    func sendWindowResized() throws { try sendWhileStreaming(.windowResized) }
+
+    func sendCaptureUnavailable() throws { try sendWhileStreaming(.targetUnavailable) }
+
+    private func sendWhileStreaming(_ message: SignalMessage) throws {
         guard !closed, device != nil, mediaState == .complete else { return }
-        let encoded = try SignalFrame.encode(SignalMessage.windowResized.encode())
+        let encoded = try SignalFrame.encode(message.encode())
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
             if error != nil { Task { await self?.close() } }
         })

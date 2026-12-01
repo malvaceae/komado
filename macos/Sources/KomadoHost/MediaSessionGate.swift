@@ -25,6 +25,8 @@ final class MediaSessionGate: @unchecked Sendable {
     var isAllowed: Bool { lock.withLock { state == .allowed } }
 
     func waitUntilConnected() async throws {
+        try Task.checkCancellation()
+        if isAllowed { return }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { [connection] in
                 var iterator = connection.makeAsyncIterator()

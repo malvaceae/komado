@@ -26,7 +26,7 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 
 @MainActor
 final class DisplayCapture {
-    enum CaptureError: Error { case permissionRequired, invalidDimensions }
+    enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable }
 
     private let stream: SCStream
     private let bridge: DisplayFrameBridge

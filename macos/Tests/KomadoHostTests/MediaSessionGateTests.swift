@@ -6,6 +6,7 @@ final class MediaSessionGateTests: XCTestCase {
         let gate = MediaSessionGate()
         gate.connected()
         try await gate.waitUntilConnected()
+        try await gate.waitUntilConnected()
     }
 
     func testWaitEndsWhenSessionCloses() async {
