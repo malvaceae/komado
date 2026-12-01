@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Network
 
@@ -35,11 +36,10 @@ actor SignalingSession {
     private var nextWindowOffset: UInt16? = 0
     private var sentWindowCount = 0
     private var windowActionID: UInt32?
-    private var watchingWindows = false
     private var windowWatchID: UUID?
-    private var windowChangePending = false
+    private var watchingWindows: Bool { windowWatchID != nil }
+    private var changedWindows: [WindowSelection]?
     private var windowWatchReady = false
-    private var windowChangeDeferred = false
     private var windowIconDelivery: Task<Void, Never>?
     private var sentWindowIcons: [Int32: String] = [:]
     private var windowMonitor: WindowChangeMonitor?
@@ -347,11 +347,9 @@ actor SignalingSession {
                     }
                     if message == .watchWindows, mediaState == .idle, !watchingWindows,
                        let windows = windowSnapshot, nextWindowOffset == nil {
-                        watchingWindows = true
                         windowWatchID = UUID()
-                        windowChangePending = false
+                        changedWindows = nil
                         windowWatchReady = false
-                        windowChangeDeferred = false
                         let monitor = await MainActor.run {
                             let monitor = WindowChangeMonitor { [weak self] in
                                 Task { await self?.scheduleWindowCheck() }
@@ -367,7 +365,7 @@ actor SignalingSession {
                         })
                         windowWatchReady = true
                         sendWindowIcons(for: windows)
-                        if windowChangeDeferred { await windowDidChange() }
+                        if changedWindows != nil { try notifyWindowsChanged() }
                         windowReconciliation = Task { [weak self] in
                             while !Task.isCancelled {
                                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -377,14 +375,12 @@ actor SignalingSession {
                         return
                     }
                     if message == .stopWatchingWindows, mediaState == .idle, watchingWindows {
-                        watchingWindows = false
                         windowIconDelivery?.cancel()
                         windowIconDelivery = nil
                         sentWindowIcons.removeAll()
                         windowWatchID = nil
-                        windowChangePending = false
+                        changedWindows = nil
                         windowWatchReady = false
-                        windowChangeDeferred = false
                         windowReconciliation?.cancel()
                         windowReconciliation = nil
                         windowEventCheck?.cancel()
@@ -400,9 +396,10 @@ actor SignalingSession {
                         return
                     }
                     if case let .listWindows(offset) = message, mediaState == .idle {
-                        if watchingWindows && offset == 0 { windowChangePending = false }
                         if offset == 0 && nextWindowOffset == nil {
-                            windowSnapshot = nil
+                            if changedWindows != nil && !CGPreflightScreenCaptureAccess() { throw HostPermission.screenRecording }
+                            windowSnapshot = changedWindows
+                            changedWindows = nil
                             nextWindowOffset = 0
                             sentWindowCount = 0
                         }
@@ -549,7 +546,7 @@ actor SignalingSession {
     }
 
     private func scheduleWindowCheck() {
-        guard !closed, watchingWindows, !windowChangePending, windowEventCheck == nil else { return }
+        guard !closed, watchingWindows, changedWindows == nil, windowEventCheck == nil else { return }
         windowEventCheck = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             await self?.checkWindowEvent()
@@ -561,28 +558,23 @@ actor SignalingSession {
         await reconcileWindows()
     }
 
-    private func windowDidChange() async {
-        guard !closed, watchingWindows, !windowChangePending else { return }
-        guard windowWatchReady else { windowChangeDeferred = true; return }
-        windowChangeDeferred = false
-        windowChangePending = true
-        do {
-            let message = try SignalFrame.encode(SignalMessage.windowsChanged.encode())
-            connection.send(content: message, completion: .contentProcessed { [weak self] error in
-                if error != nil { Task { await self?.close() } }
-            })
-        } catch { await close() }
+    private func notifyWindowsChanged() throws {
+        let message = try SignalFrame.encode(SignalMessage.windowsChanged.encode())
+        connection.send(content: message, completion: .contentProcessed { [weak self] error in
+            if error != nil { Task { await self?.close() } }
+        })
     }
 
     private func reconcileWindows() async {
-        guard !closed, watchingWindows, !windowChangePending, !reconcilingWindows,
+        guard !closed, watchingWindows, changedWindows == nil, !reconcilingWindows,
               let snapshot = windowSnapshot, let watchID = windowWatchID else { return }
         reconcilingWindows = true
         defer { reconcilingWindows = false }
         do {
             let current = try await WindowCatalog.all()
-            guard !closed, watchingWindows, windowWatchID == watchID else { return }
-            if current != snapshot { await windowDidChange() }
+            guard !closed, windowWatchID == watchID, windowSnapshot == snapshot, current != snapshot else { return }
+            changedWindows = current
+            if windowWatchReady { try notifyWindowsChanged() }
         } catch let permission as HostPermission { await endForMissingPermission(permission) }
         catch { await close() }
     }

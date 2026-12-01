@@ -18,30 +18,25 @@ public enum WindowCatalog {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let canInspectWindows = AXIsProcessTrusted()
-        var applications: [Int32: (selectable: Bool, windows: [(CGRect, String?)]?, accessory: Bool)] = [:]
+        var policies: [Int32: NSApplication.ActivationPolicy] = [:]
+        var inspected = Set<Int32>()
+        var geometry: [Int32: [(CGRect, String?)]] = [:]
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
         for window in content.windows {
             guard let selection = selection(window) else { continue }
             let processID = selection.processID
-            let application: (selectable: Bool, windows: [(CGRect, String?)]?, accessory: Bool)
-            if let cached = applications[processID] {
-                application = cached
-            } else {
-                application = NSRunningApplication(processIdentifier: processID).map {
-                    let selectable = $0.activationPolicy != .prohibited
-                    return (selectable, selectable ? windowGeometry(for: $0, canInspectWindows: canInspectWindows) : nil,
-                            $0.activationPolicy == .accessory)
-                } ?? (false, nil, false)
-                applications[processID] = application
-            }
-            guard application.selectable else { continue }
-            let matching = application.windows?.filter { $0.0 == window.frame }
-            if application.accessory {
-                if !window.isOnScreen && matching?.isEmpty != false { continue }
-                if window.windowLayer != 0 && matching?.contains(where: { $0.1 == kAXStandardWindowSubrole as String }) != true { continue }
-            } else if !window.isOnScreen, let matching, matching.isEmpty {
-                continue
+            let policy = policies[processID] ?? NSRunningApplication(processIdentifier: processID)?.activationPolicy ?? .prohibited
+            policies[processID] = policy
+            guard policy != .prohibited else { continue }
+            let needsStandardWindow = policy == .accessory && window.windowLayer != 0
+            if !window.isOnScreen || needsStandardWindow {
+                if canInspectWindows && inspected.insert(processID).inserted {
+                    geometry[processID] = windowGeometry(for: processID, includeSubrole: policy == .accessory)
+                }
+                let matching = geometry[processID]?.filter { $0.0 == window.frame }
+                if needsStandardWindow && matching?.contains(where: { $0.1 == kAXStandardWindowSubrole as String }) != true { continue }
+                if !window.isOnScreen && (matching?.isEmpty ?? (policy == .accessory)) { continue }
             }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)
@@ -61,13 +56,12 @@ public enum WindowCatalog {
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
     }
 
-    private static func windowGeometry(for application: NSRunningApplication, canInspectWindows: Bool) -> [(CGRect, String?)]? {
-        guard canInspectWindows else { return nil }
-        let element = AXUIElementCreateApplication(application.processIdentifier)
+    private static func windowGeometry(for processID: Int32, includeSubrole: Bool) -> [(CGRect, String?)]? {
+        let element = AXUIElementCreateApplication(processID)
         return accessibleWindows(of: element)?.compactMap { window in
             guard let bounds = accessibleWindowBounds(of: window) else { return nil }
             var subrole: CFTypeRef?
-            _ = AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole)
+            if includeSubrole { _ = AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole) }
             return (bounds, subrole as? String)
         }
     }
