@@ -58,10 +58,14 @@ final class PointerDragDispatcher {
         return true
     }
 
+    func cancel() {
+        dragGeometry = nil
+        if let release { self.release = nil; post(release) }
+    }
+
     func close() {
         guard !closed else { return }
         closed = true
-        if let release { self.release = nil; post(release) }
-        dragGeometry = nil
+        cancel()
     }
 }

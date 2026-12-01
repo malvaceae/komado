@@ -882,13 +882,17 @@ final class HostModel: ObservableObject {
             if !delivered, !route.captureEnded { mediaFailed(id: id) }
             return
         }
-        if dragDispatcher?.isDragging == true {
-            if case .drag = input {} else { mediaFailed(id: id); return }
+        if case let .drag(drag) = input {
+            if drag.phase != .begin, dragDispatcher?.isDragging != true { return }
+        } else if dragDispatcher?.isDragging == true {
+            mediaFailed(id: id)
+            return
         }
         let geometry: CaptureGeometry
         if let window = controlWindow {
             guard let windows = ControlWindowSnapshot.onScreen() else {
-                if confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
+                if confirmedText != nil { mediaFailed(id: id) }
+                else { dragDispatcher?.cancel() }
                 return
             }
             guard let current = window.currentTarget(in: windows),
@@ -921,7 +925,8 @@ final class HostModel: ObservableObject {
             case .clipboard: allowed = false
             }
             guard allowed else {
-                if confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
+                if confirmedText != nil { mediaFailed(id: id) }
+                else { dragDispatcher?.cancel() }
                 return
             }
         } else {
@@ -957,7 +962,8 @@ final class HostModel: ObservableObject {
                 case .clipboard: allowed = false
                 }
                 guard allowed else {
-                    if confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
+                    if confirmedText != nil { mediaFailed(id: id) }
+                    else { dragDispatcher?.cancel() }
                     return
                 }
             }

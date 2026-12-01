@@ -43,6 +43,28 @@ final class PointerDragDispatcherTests: XCTestCase {
         XCTAssertEqual(events, [.leftMouseDown, .leftMouseUp])
     }
 
+    @MainActor func testCancellingDragReleasesItAndAllowsAnotherDrag() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: bounds.size, contentRect: bounds))
+        var events: [(CGEventType, CGPoint)] = []
+        let dispatcher = PointerDragDispatcher(trusted: { true }, post: { events.append(($0.type, $0.location)) })
+        func send(_ sequence: UInt64, _ phase: PointerDrag.Phase, _ x: UInt32) -> Bool {
+            let drag = PointerDrag(sequence: sequence, captureRevision: 1, x: x, y: 500_000, phase: phase)
+            return dispatcher.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true)
+        }
+        XCTAssertTrue(send(1, .begin, 500_000))
+        XCTAssertTrue(send(2, .move, 750_000))
+        dispatcher.cancel()
+        dispatcher.cancel()
+        XCTAssertFalse(dispatcher.isDragging)
+        XCTAssertEqual(events.last?.1, CGPoint(x: 75, y: 50))
+        XCTAssertTrue(send(3, .begin, 250_000))
+        XCTAssertTrue(send(4, .end, 250_000))
+        dispatcher.close()
+        XCTAssertEqual(events.map(\.0), [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .leftMouseDown, .leftMouseUp])
+    }
+
     @MainActor func testMovingWindowUsesDragStartGeometryUntilRelease() throws {
         let initial = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: CGRect(x: 0, y: 0, width: 100, height: 100)))
         let moved = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: CGRect(x: 20, y: 0, width: 100, height: 100)))
