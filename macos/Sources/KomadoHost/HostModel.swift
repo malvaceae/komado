@@ -574,10 +574,6 @@ final class HostModel: ObservableObject {
                 guard let self, self.mediaID == id, !Task.isCancelled else { return }
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
                 let resolution = self.captureResolution
-                if case let .windowControl(info, processID, size) = target, let size,
-                   let snapshot = ControlWindowSnapshot.onScreen()?.first(where: { $0.id == info.id && $0.processID == processID }) {
-                    self.windowResize = WindowResize.start(target: snapshot, desired: size)
-                }
                 let onScreenOnly: Bool
                 switch target {
                 case .window, .windowControl, .application, .applicationControl: onScreenOnly = false
@@ -647,6 +643,17 @@ final class HostModel: ObservableObject {
                         }
                         guard self.mediaID == id, !Task.isCancelled else { return }
                         window = visible
+                        if case let .windowControl(_, _, size?) = target,
+                           let resize = WindowResize.start(target: ControlWindowSnapshot(id: info.id, processID: processID, bounds: visible.frame),
+                                                          desired: size) {
+                            self.windowResize = resize
+                            let updated = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                            guard self.mediaID == id, !Task.isCancelled else { return }
+                            guard let resized = updated.windows.first(where: { WindowCatalog.matches(window: $0, info: info, processID: processID) }) else {
+                                throw HostMediaSession.SessionError.creationFailed
+                            }
+                            window = resized
+                        }
                         let snapshot = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
                         guard window.isOnScreen, let windows = ControlWindowSnapshot.onScreen(),
                               windows.first(where: { $0.id == info.id }) == snapshot,

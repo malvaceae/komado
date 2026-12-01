@@ -15,12 +15,12 @@ final class WindowResizeTests: XCTestCase {
         helper.arguments = ["-e", """
             import AppKit
             let app = NSApplication.shared
-            app.setActivationPolicy(.regular)
+            app.setActivationPolicy(.accessory)
             let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 500, height: 300), styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = CommandLine.arguments[1]
             window.minSize = NSSize(width: 300, height: 240)
-            window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
+            window.orderBack(nil)
             app.run()
             """, name]
         helper.standardOutput = FileHandle.nullDevice
