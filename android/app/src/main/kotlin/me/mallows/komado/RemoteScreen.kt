@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
@@ -118,7 +119,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     var more by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
-        Scaffold(topBar = {
+        Scaffold(modifier = Modifier.imePadding(), topBar = {
             if (!state.fullscreen && !landscape) TopAppBar(title = {
                 Column {
                     Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)

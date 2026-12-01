@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +27,42 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(AndroidJUnit4::class)
 class VideoActivityRotationTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun landscapeKeyboardLeavesRoomForVideo() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
+        ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+            fun field(name: String) = VideoActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+            val viewport = field("viewport")
+            scenario.onActivity { activity ->
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                field("keyboard").set(activity, RemoteKeyboardView(activity, { _, _ -> true }, { true }))
+                (field("remote").get(activity) as RemoteScreenState).apply { available = true; videoReady = true }
+                VideoActivity::class.java.getDeclaredMethod("renderRemoteScreen").apply { isAccessible = true }.invoke(activity)
+            }
+            var initialHeight = 0
+            compose.waitUntil(10_000) {
+                scenario.onActivity {
+                    val video = viewport.get(it) as VideoViewportState
+                    if (it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && video.width > video.height)
+                        initialHeight = video.height
+                }
+                initialHeight > 0
+            }
+            compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
+            compose.waitUntil(10_000) {
+                var resized = false
+                scenario.onActivity {
+                    val ime = ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())
+                    val height = (viewport.get(it) as VideoViewportState).height
+                    resized = ime != null && ime.bottom > 0 && height in 1 until initialHeight
+                }
+                resized
+            }
+            compose.onNodeWithText("Esc").assertIsDisplayed()
+        }
+    }
+
     @Test fun controlScreenKeepsVideoAreaInLandscape() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)

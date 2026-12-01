@@ -25,7 +25,9 @@ class HardwareKeyMapperTest {
                 val other = View(activity).apply { isFocusable = true; isFocusableInTouchMode = true }
                 activity.setContentView(LinearLayout(activity).apply { addView(keyboard); addView(other) })
                 assertTrue(keyboard.requestFocus())
-                val oldInput = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+                val editor = EditorInfo()
+                val oldInput = requireNotNull(keyboard.onCreateInputConnection(editor))
+                assertTrue(editor.imeOptions and EditorInfo.IME_FLAG_NO_FULLSCREEN != 0)
                 assertTrue(oldInput.setComposingText("変換中", 1))
                 assertTrue(other.requestFocus())
                 assertFalse(oldInput.commitText("古い入力", 1))

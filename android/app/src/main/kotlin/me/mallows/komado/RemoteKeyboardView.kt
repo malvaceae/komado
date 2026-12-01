@@ -42,14 +42,15 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         rawText.reset()
         current?.closeConnection()
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         return CommittedTextConnection(this, sendKey, sendText).also { current = it }
     }
 
     fun showKeyboard() {
         if (closed || !requestFocus()) return
         val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        input.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        input.showSoftInput(this, 0)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
