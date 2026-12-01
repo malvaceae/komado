@@ -161,6 +161,7 @@ class VideoActivity : ComponentActivity() {
                     firstFrameDeadline.finish()
                     remote.status = R.string.screen_connected
                     updateControlAvailability()
+                    if (current.phase != TargetPhase.SHARING && remote.statisticsMessage != null) startVideoStatistics()
                 }
                 override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                     if (!active || switching) return
@@ -327,6 +328,7 @@ class VideoActivity : ComponentActivity() {
         val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
         val selectionChanged = target != selected
         targetState = TargetState(target, size, TargetPhase.STOPPING)
+        pauseVideoStatistics()
         remote.displayPicker = null
         captureRevision = null
         firstFrameDeadline.finish()
@@ -809,6 +811,7 @@ class VideoActivity : ComponentActivity() {
             val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
             val size = if (pendingCaptureTarget != null) null else current?.size
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
+            pauseVideoStatistics()
             if (showingApplicationPicker) showRemoteView()
             remote.windowSelected = target is Selection.Window
             remote.displayPicker = null
@@ -883,6 +886,7 @@ class VideoActivity : ComponentActivity() {
         targetState = null
         remote.windowSelected = false
         mainHandler.removeCallbacks(retryConnection)
+        dismissVideoStatistics()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1194,7 +1198,12 @@ class VideoActivity : ComponentActivity() {
 
     private fun showVideoStatistics() {
         if (!active || remote.statisticsMessage != null) return
-        val generation = ++statisticsGeneration
+        startVideoStatistics()
+    }
+
+    private fun startVideoStatistics() {
+        stopVideoStatisticsUpdates()
+        val generation = statisticsGeneration
         remote.statisticsMessage = getString(R.string.statistics_loading)
         val current = media
         var previous: VideoStatistics? = null
@@ -1236,12 +1245,22 @@ class VideoActivity : ComponentActivity() {
         refresh.run()
     }
 
-    private fun dismissVideoStatistics() {
+    private fun pauseVideoStatistics() {
+        if (remote.statisticsMessage == null) return
+        stopVideoStatisticsUpdates()
+        remote.statisticsMessage = getString(R.string.statistics_loading)
+    }
+
+    private fun stopVideoStatisticsUpdates() {
         statisticsGeneration++
         statisticsTimeout?.let { mainHandler.removeCallbacks(it) }
         statisticsRefresh?.let { mainHandler.removeCallbacks(it) }
         statisticsTimeout = null
         statisticsRefresh = null
+    }
+
+    private fun dismissVideoStatistics() {
+        stopVideoStatisticsUpdates()
         remote.statisticsMessage = null
     }
 
@@ -1305,7 +1324,6 @@ class VideoActivity : ComponentActivity() {
         remote.choosingTarget = false
         remote.displayPicker = null
         remote.trackpadSettings = null
-        dismissVideoStatistics()
         runCatching { media?.close() }
         media = null
         captureRevision = null

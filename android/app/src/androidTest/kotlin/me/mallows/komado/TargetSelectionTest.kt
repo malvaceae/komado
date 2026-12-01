@@ -66,6 +66,68 @@ class TargetSelectionTest {
     @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
 
+    @Test fun openConnectionInformationUpdatesAfterReconnect() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartMedia, receiveSignal(socket))
+                        streamTestVideo(socket, width = 320, height = 240, codec = "VP8") {
+                            assertTrue(disconnect.await(35, TimeUnit.SECONDS))
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        assertTrue(resume.await(10, TimeUnit.SECONDS))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.StartMedia, receiveSignal(socket))
+                        streamTestVideo(socket, width = 240, height = 320, codec = "VP8") {
+                            assertEquals(-1, socket.inputStream.read())
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val applications = hasText(context.getString(R.string.applications)) and isEnabled()
+                    compose.waitUntil(20_000) { compose.onAllNodes(applications).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                    val statistics = hasText(context.getString(R.string.statistics_title))
+                    compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(statistics)
+                    compose.onNode(statistics).performClick()
+
+                    fun waitForDialogText(value: String) {
+                        val text = hasText(value, substring = true) and hasAnyAncestor(isDialog())
+                        compose.waitUntil(12_000) { compose.onAllNodes(text).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(text).assertIsDisplayed()
+                    }
+                    waitForDialogText(context.getString(R.string.statistics_size_value, 320, 240))
+                    disconnect.countDown()
+                    waitForDialogText(context.getString(R.string.statistics_loading))
+                    resume.countDown()
+                    waitForDialogText(context.getString(R.string.statistics_size_value, 240, 320))
+                }
+                task.get(15, TimeUnit.SECONDS)
+            } finally {
+                disconnect.countDown()
+                resume.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     private fun reconnectWhileChoosingAWindow(allowed: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
