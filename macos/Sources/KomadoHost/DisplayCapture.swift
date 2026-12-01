@@ -9,16 +9,17 @@ import LiveKitWebRTC
 
 enum CaptureResolution: String, CaseIterable, Identifiable {
     case standard, reduced
+    static let h264Level31Macroblocks = 3600
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .standard: "標準 (最大約92万画素)"
+        case .standard: "標準 (最大約208万画素)"
         case .reduced: "低解像度 (最大約41万画素)"
         }
     }
     var maximumMacroblocks: Int {
         switch self {
-        case .standard: 3600
+        case .standard: 8160
         case .reduced: 1620
         }
     }
@@ -41,28 +42,30 @@ final class DisplayCapture {
         self.configuration = configuration
     }
 
-    static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
+    static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate,
+                      maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), maximumMacroblocks: maximumMacroblocks)
         return try await start(filter: SCContentFilter(display: display, excludingWindows: []),
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
 
-    static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
+    static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate,
+                      maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let width = window.frame.width, height = window.frame.height
         guard width.isFinite, height.isFinite, width >= 2, height >= 2,
               width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
         let size = try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)),
-                                  scale: displayScale(for: window.frame), resolution: resolution)
+                                  scale: displayScale(for: window.frame), maximumMacroblocks: maximumMacroblocks)
         return try await start(filter: SCContentFilter(desktopIndependentWindow: window),
                                size: size, source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
     }
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
-                      route: MediaSessionGate, resolution: CaptureResolution = .standard, audio: AudioCapture? = nil,
+                      route: MediaSessionGate, maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), resolution: resolution)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), maximumMacroblocks: maximumMacroblocks)
         let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
         return try await start(filter: filter, size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
@@ -121,22 +124,22 @@ final class DisplayCapture {
         }
     }
 
-    static func dimensions(width: Int, height: Int, scale: Double = 1, resolution: CaptureResolution = .standard) throws -> (width: Int, height: Int) {
+    static func dimensions(width: Int, height: Int, scale: Double = 1,
+                           maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks) throws -> (width: Int, height: Int) {
         guard width >= 2, height >= 2, scale.isFinite, scale > 0,
               Double(width) * scale <= Double(Int32.max), Double(height) * scale <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
         let width = Int((Double(width) * scale).rounded(.up))
         let height = Int((Double(height) * scale).rounded(.up))
-        let maximum = resolution.maximumMacroblocks
         // H.264の上限は縦横それぞれを切り上げた16×16画素のブロック数で決まる。
-        let maxSide = Int(Double(CaptureResolution.standard.maximumMacroblocks * 8).squareRoot())
+        let maxSide = Int(Double(max(maximumMacroblocks, CaptureResolution.h264Level31Macroblocks) * 8).squareRoot())
         func size(_ scale: Double) -> (width: Int, height: Int) {
             (max(2, Int(Double(width) * scale) / 2 * 2), max(2, Int(Double(height) * scale) / 2 * 2))
         }
         func fits(_ value: (width: Int, height: Int)) -> Bool {
             let x = (value.width + 15) / 16, y = (value.height + 15) / 16
-            return x <= maxSide && y <= maxSide && x * y <= maximum
+            return x <= maxSide && y <= maxSide && x * y <= maximumMacroblocks
         }
-        let scale = min(1, (Double(maximum * 256) / Double(width) / Double(height)).squareRoot(),
+        let scale = min(1, (Double(maximumMacroblocks * 256) / Double(width) / Double(height)).squareRoot(),
                         Double(maxSide * 16) / Double(max(width, height)))
         if fits(size(scale)) { return size(scale) }
         var low = 0.0, high = scale

@@ -555,7 +555,8 @@ final class HostModel: ObservableObject {
             } else {
                 onControl = nil
             }
-            let session = try HostMediaSession(route: route, onControl: onControl, onFailure: failed)
+            let session = try HostMediaSession(route: route, preferVP8: captureResolution == .standard,
+                                               onControl: onControl, onFailure: failed)
             mediaSession = session
             resumeDeviceID = device.id
             settings.set(device.id.uuidString, forKey: Self.resumeDeviceKey)
@@ -584,7 +585,8 @@ final class HostModel: ObservableObject {
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
                 let previousWindow = self.resizedWindow
                 self.resizedWindow = nil
-                let resolution = self.captureResolution
+                let maximumMacroblocks = min(self.captureResolution.maximumMacroblocks,
+                                             session.sendsVP8 ? CaptureResolution.standard.maximumMacroblocks : CaptureResolution.h264Level31Macroblocks)
                 let onScreenOnly: Bool
                 switch target {
                 case .window, .windowControl, .application, .applicationControl: onScreenOnly = false
@@ -616,7 +618,8 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = false
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    captured = try await DisplayCapture.start(display: display, source: session.videoSource, route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
+                    captured = try await DisplayCapture.start(display: display, source: session.videoSource, route: route,
+                                                              maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onStopped: onStopped)
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
@@ -636,7 +639,8 @@ final class HostModel: ObservableObject {
                         _ = NSRunningApplication(processIdentifier: application.processID)?.activate(options: [])
                     }
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
-                                                              route: route, resolution: resolution, audio: session.audioCapture, onStopped: onStopped)
+                                                              route: route, maximumMacroblocks: maximumMacroblocks,
+                                                              audio: session.audioCapture, onStopped: onStopped)
                 case let .window(info, processID), let .windowControl(info, processID, _):
                     guard var window = content.windows.first(where: {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
@@ -673,8 +677,8 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route, resolution: resolution,
-                                                              audio: session.audioCapture, onLayoutChanged: { [weak self] in
+                    captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route,
+                                                              maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.mediaID == id, let window = self.controlWindow,
                                   let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),

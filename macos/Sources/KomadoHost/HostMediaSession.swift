@@ -13,6 +13,7 @@ final class HostMediaSession {
     let videoSource: LKRTCVideoSource
     let audioCapture: AudioCapture
     private let videoTrack: LKRTCVideoTrack
+    private let videoSender: LKRTCRtpSender
     private let audioTrack: LKRTCAudioTrack
     private let dataChannel: LKRTCDataChannel
     private let onFailure: @Sendable () -> Void
@@ -21,9 +22,11 @@ final class HostMediaSession {
     private var announced = false
     private var announceTimeout: Task<Void, Never>?
 
-    init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Void)? = nil,
+    var sendsVP8: Bool { videoSender.parameters.codecs.first?.name == "VP8" }
+
+    init(route: MediaSessionGate, preferVP8: Bool = false, onControl: (@Sendable (ControlInput) -> Void)? = nil,
          onFailure: @escaping @Sendable () -> Void) throws {
-        let factory = MediaFactory.create()
+        let factory = MediaFactory.create(preferVP8: preferVP8)
         let audioCapture = AudioCapture()
         guard factory.audioDeviceModule.setManualRenderingMode(true) == 0 else { throw SessionError.creationFailed }
         factory.audioDeviceModule.observer = audioCapture
@@ -42,7 +45,7 @@ final class HostMediaSession {
             peer.close()
             throw SessionError.creationFailed
         }
-        guard peer.add(track, streamIds: ["komado"]) != nil,
+        guard let videoSender = peer.add(track, streamIds: ["komado"]),
               peer.add(audio, streamIds: ["komado"]) != nil,
               let channel = peer.dataChannel(forLabel: "control", configuration: LKRTCDataChannelConfiguration()) else {
             peer.close()
@@ -53,6 +56,7 @@ final class HostMediaSession {
         self.peer = peer
         self.videoSource = source
         self.videoTrack = track
+        self.videoSender = videoSender
         self.audioCapture = audioCapture
         self.audioTrack = audio
         self.dataChannel = channel
