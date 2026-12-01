@@ -296,9 +296,10 @@ class VideoActivity : ComponentActivity() {
                 }
             }
             Target.WINDOW -> {
-                showProgress(R.string.window_list_waiting)
+                if (!reconnecting) showProgress(R.string.window_list_waiting)
                 val windows = try { established.listWindows() } catch (error: Exception) {
-                    runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.window_selection_failed) } }
+                    if (reconnecting) { signalingFailed(established, error); return }
+                    runOnUiThread { if (isCurrent(established)) { stopSession(failed = true); remote.status = failureStatus(error, R.string.window_selection_failed) } }
                     return
                 }
                 val window = windows.firstOrNull {
@@ -308,6 +309,8 @@ class VideoActivity : ComponentActivity() {
                 if (window == null) {
                     runOnUiThread {
                         if (isCurrent(established)) {
+                            reconnecting = false
+                            reconnectedSize = null
                             selected = null
                             currentWindowId = null
                             remote.windowSelected = false
@@ -813,6 +816,15 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
+    private fun reconnectTargetUnavailable(established: AuthenticatedHostConnection) {
+        runOnUiThread {
+            if (isCurrent(established)) {
+                stopSession(failed = true)
+                remote.status = R.string.reconnect_target_unavailable
+            }
+        }
+    }
+
     private fun reconnect() {
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
@@ -832,23 +844,19 @@ class VideoActivity : ComponentActivity() {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }
                     return@execute
                 }
-                val available = when (target) {
-                    Selection.Main -> true
-                    is Selection.Display -> established.listDisplays().any { it.id == target.info.id }
-                    is Selection.Application -> established.listApplications().any { it.id == target.info.id && it.name == target.info.name }
-                    is Selection.Window -> established.listWindows().any {
-                        it.id == target.info.id && it.applicationId == target.info.applicationId && it.application == target.info.application
-                    }
-                }
-                if (!available) {
-                    runOnUiThread { if (isCurrent(established)) { stopSession(failed = true); remote.status = R.string.reconnect_target_unavailable } }
-                    return@execute
-                }
                 when (target) {
                     Selection.Main -> startMedia(established, null)
-                    is Selection.Display -> startMedia(established, target.info.id)
-                    is Selection.Application -> startMedia(established, null, applicationId = target.info.id)
-                    is Selection.Window -> startMedia(established, null, windowId = target.info.id, size = size)
+                    is Selection.Window -> prepareTarget(established, Target.WINDOW, target.info.id, size,
+                        target.info.application, target.info.applicationId)
+                    is Selection.Display -> {
+                        if (established.listDisplays().any { it.id == target.info.id }) startMedia(established, target.info.id)
+                        else reconnectTargetUnavailable(established)
+                    }
+                    is Selection.Application -> {
+                        if (established.listApplications().any { it.id == target.info.id && it.name == target.info.name }) {
+                            startMedia(established, null, applicationId = target.info.id)
+                        } else reconnectTargetUnavailable(established)
+                    }
                 }
             } catch (error: Exception) {
                 val current = synchronized(lock) { connection }
