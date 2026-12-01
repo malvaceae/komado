@@ -6,12 +6,12 @@ import KomadoCore
 final class WindowResize {
     private let target: ControlWindowSnapshot
     private let element: AXUIElement
-    private let original: CGRect
+    private let appliedBounds: CGRect
 
-    private init(target: ControlWindowSnapshot, element: AXUIElement, original: CGRect) {
+    private init(target: ControlWindowSnapshot, element: AXUIElement, appliedBounds: CGRect) {
         self.target = target
         self.element = element
-        self.original = original
+        self.appliedBounds = appliedBounds
     }
 
     static func start(target: ControlWindowSnapshot, desired: WindowSize) -> WindowResize? {
@@ -37,20 +37,21 @@ final class WindowResize {
         let width = min(sqrt(area * aspect), screenSize.width, screenSize.height * aspect)
         var size = CGSize(width: max(1, width.rounded()), height: max(1, (width / aspect).rounded()))
         guard let encoded = AXValueCreate(.cgSize, &size),
-              AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, encoded) == .success else { return nil }
-        return WindowResize(target: target, element: element, original: target.bounds)
+              AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, encoded) == .success,
+              let appliedBounds = FocusedWindow.bounds(of: element) else { return nil }
+        return WindowResize(target: target, element: element, appliedBounds: appliedBounds)
     }
 
     func restore() {
         guard let windows = ControlWindowSnapshot.onScreen(),
               let current = WindowControlSafety(target: target).currentTarget(in: windows),
-              FocusedWindow.bounds(of: element) == current.bounds,
+              current.bounds == appliedBounds, FocusedWindow.bounds(of: element) == appliedBounds,
               windows.filter({ $0.processID == current.processID && $0.bounds == current.bounds }).count == 1 else { return }
-        var size = original.size
+        var size = target.bounds.size
         if let value = AXValueCreate(.cgSize, &size) {
             _ = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
         }
-        var position = original.origin
+        var position = target.bounds.origin
         if let value = AXValueCreate(.cgPoint, &position) {
             _ = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
         }

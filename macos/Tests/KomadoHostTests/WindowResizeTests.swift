@@ -16,27 +16,44 @@ final class WindowResizeTests: XCTestCase {
             import AppKit
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
+            app.finishLaunching()
             let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 500, height: 300), styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+            window.animationBehavior = .none
             window.isReleasedWhenClosed = false
             window.title = CommandLine.arguments[1]
             window.minSize = NSSize(width: 300, height: 240)
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             window.orderBack(nil)
+            FileHandle.standardOutput.write(Data("\\(window.windowNumber)\\n".utf8))
             app.run()
             """, name]
-        helper.standardOutput = FileHandle.nullDevice
+        let output = Pipe()
+        helper.standardOutput = output
         helper.standardError = FileHandle.nullDevice
         try helper.run()
         defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
+        let data = output.fileHandleForReading.availableData
+        let id = try XCTUnwrap(UInt32(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let app = AXUIElementCreateApplication(helper.processIdentifier)
+        var resizeResult: WindowResize?
         var initial: ControlWindowSnapshot?
+        var element: AXUIElement?
         for _ in 0..<150 {
-            initial = ControlWindowSnapshot.onScreen()?.first { $0.processID == helper.processIdentifier && $0.bounds.width >= 300 }
-            if initial != nil { break }
+            initial = ControlWindowSnapshot.onScreen()?.first { $0.id == id && $0.processID == helper.processIdentifier }
+            var value: CFTypeRef?
+            if let initial, AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+               let windows = value as? [AXUIElement] {
+                element = windows.first { FocusedWindow.bounds(of: $0) == initial.bounds }
+                if element != nil {
+                    resizeResult = WindowResize.start(target: initial, desired: WindowSize(width: 400, height: 900))
+                    if resizeResult != nil { break }
+                }
+            }
             try await Task.sleep(for: .milliseconds(100))
         }
-        try await Task.sleep(for: .seconds(2))
-        let id = try XCTUnwrap(initial).id
-        let target = try XCTUnwrap(ControlWindowSnapshot.onScreen()?.first { $0.id == id && $0.processID == helper.processIdentifier })
-        let resize = try XCTUnwrap(WindowResize.start(target: target, desired: WindowSize(width: 400, height: 900)))
+        let target = try XCTUnwrap(initial)
+        let window = try XCTUnwrap(element)
+        let resize = try XCTUnwrap(resizeResult)
         var resized: ControlWindowSnapshot?
         for _ in 0..<50 {
             resized = ControlWindowSnapshot.onScreen()?.first { $0.id == target.id && $0.processID == target.processID }
@@ -55,5 +72,12 @@ final class WindowResizeTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(restored?.bounds, target.bounds)
+
+        let firstResize = try XCTUnwrap(WindowResize.start(target: target, desired: WindowSize(width: 400, height: 900)))
+        var manualSize = CGSize(width: 640, height: 360)
+        let encoded = try XCTUnwrap(AXValueCreate(.cgSize, &manualSize))
+        XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, encoded), .success)
+        firstResize.restore()
+        XCTAssertEqual(FocusedWindow.bounds(of: window)?.size, manualSize)
     }
 }
