@@ -13,8 +13,9 @@ enum FocusedWindow {
         if let element, !raise(element, in: application) { return nil }
         if window.isOnScreen, element.map({ bounds(of: $0) == window.frame }) ?? true { return window }
         if element == nil {
-            _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
-            WindowActions.selectFromWindowMenu(window, among: windows, application: application)
+            let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            if !frontmost { _ = NSRunningApplication(processIdentifier: pid)?.activate(options: []) }
+            if !WindowActions.selectFromWindowMenu(window, among: windows, application: application) && frontmost { return nil }
         }
 
         let deadline = ContinuousClock.now + .seconds(5)

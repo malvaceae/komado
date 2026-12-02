@@ -728,8 +728,12 @@ class VideoActivity : ComponentActivity() {
                                                 val textUnconfirmed = owner?.endCapture() == true
                                                 clipboardAction = null
                                                 removeClipboardListener()
-                                                val message = if (textUnconfirmed) R.string.target_unavailable_text_unconfirmed
-                                                    else R.string.target_unavailable
+                                                val message = when {
+                                                    textUnconfirmed -> R.string.target_unavailable_text_unconfirmed
+                                                    controlMode && !firstFrameShown && selection is Selection.Window &&
+                                                        !selection.info.onScreen -> R.string.offscreen_target_unavailable
+                                                    else -> R.string.target_unavailable
+                                                }
                                                 Toast.makeText(this@VideoActivity, message,
                                                     if (textUnconfirmed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
                                                 requestCaptureRefresh(Picker.Windows)

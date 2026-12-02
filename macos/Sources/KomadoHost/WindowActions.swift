@@ -80,10 +80,10 @@ enum WindowActions {
         return element
     }
 
-    static func selectFromWindowMenu(_ window: SCWindow, among windows: [SCWindow], application: AXUIElement) {
+    static func selectFromWindowMenu(_ window: SCWindow, among windows: [SCWindow], application: AXUIElement) -> Bool {
         guard let pid = window.owningApplication?.processID, let title = window.title, !title.isEmpty,
               windows.filter({ $0.owningApplication?.processID == pid && $0.title == title }).map(\.windowID) == [window.windowID],
-              let menuBar: AXUIElement = attribute(kAXMenuBarAttribute, of: application) else { return }
+              let menuBar: AXUIElement = attribute(kAXMenuBarAttribute, of: application) else { return false }
         // AppKitのウインドウメニューには、別のSpaceでAXWindowsに出ない項目も表示される。
         let showWindow = NSStringFromSelector(#selector(NSWindow.makeKeyAndOrderFront(_:)))
         let items = children(of: menuBar).flatMap { children(of: $0) }.flatMap { children(of: $0) }
@@ -91,8 +91,8 @@ enum WindowActions {
             attribute(kAXIdentifierAttribute, of: $0) as String? == showWindow &&
                 attribute(kAXTitleAttribute, of: $0) as String? == title
         }
-        guard matches.count == 1 else { return }
-        _ = AXUIElementPerformAction(matches[0], kAXPressAction as CFString)
+        guard matches.count == 1 else { return false }
+        return AXUIElementPerformAction(matches[0], kAXPressAction as CFString) == .success
     }
 
     private static func matchesDecoratedTitle(_ label: String, title: String, application: String) -> Bool {

@@ -120,6 +120,7 @@
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
     <string name="target_unavailable">選んだ対象を表示できません。別の項目を選んでください。</string>
+    <string name="offscreen_target_unavailable">アプリを前面に出せません。デスクトップ全体を開いて切り替えてください。</string>
     <string name="target_unavailable_text_unconfirmed">表示対象がなくなりました。送信した文字が反映されたか確認できません。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>
     <string name="text_delivery_unconfirmed">送った文字がすべて反映されたか確認できませんでした。再入力する前に入力先を確認してください。</string>
