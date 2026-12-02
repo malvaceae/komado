@@ -59,6 +59,9 @@ final class ApplicationInteractionTests: XCTestCase {
                 if FileManager.default.fileExists(atPath: dialogPath) {
                     try? FileManager.default.removeItem(atPath: dialogPath)
                     let alert = NSAlert(); alert.messageText = "Komado Test Dialog"; alert.addButton(withTitle: "Confirm")
+                    alert.layout()
+                    alert.window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: window.frame.maxY))
+                    alert.window.makeKeyAndOrderFront(nil)
                     if alert.runModal() == .alertFirstButtonReturn {
                         FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/dialog-selected", contents: Data())
                     }
