@@ -558,9 +558,11 @@ class AndroidMediaSessionTest {
                 } else if (sendWrongConfirmation) {
                     assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(22, posted = true))), false)))
                 }
-                assertTrue("Unconfirmed text did not close the session", failed.await(if (sendWrongConfirmation || closeControlChannel) 5 else 15, TimeUnit.SECONDS))
+                val closure = if (closeControlChannel) transportFailed else failed
+                assertTrue("Unconfirmed text did not close the session", closure.await(if (sendWrongConfirmation || closeControlChannel) 5 else 15, TimeUnit.SECONDS))
                 assertTrue("Unconfirmed text was not reported", textUnconfirmed.await(5, TimeUnit.SECONDS))
-                assertTrue("Unconfirmed text must not trigger reconnect", !transportFailed.await(500, TimeUnit.MILLISECONDS))
+                val unexpectedClosure = if (closeControlChannel) failed else transportFailed
+                assertTrue("Transport failure should be distinct", !unexpectedClosure.await(500, TimeUnit.MILLISECONDS))
             } else {
                 val first = KeyboardText(21, 1, "reject")
                 val prefix = KeyboardText(22, 1, "prefix")

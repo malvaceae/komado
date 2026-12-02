@@ -128,7 +128,6 @@ class VideoActivity : ComponentActivity() {
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
-    private var textDeliveryUnconfirmed = false
     private var lastVideoTapSent = false
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
     private val resizeForLayout = object : Runnable {
@@ -745,7 +744,7 @@ class VideoActivity : ComponentActivity() {
                         }
                         override fun onTextDeliveryUnconfirmed() {
                             if (!isCurrent(established) || media !== owner) return
-                            textDeliveryUnconfirmed = true
+                            remote.textDeliveryUnconfirmed = true
                             remote.status = R.string.text_delivery_unconfirmed
                         }
                         override fun onTextRejected(partial: Boolean) {
@@ -783,7 +782,7 @@ class VideoActivity : ComponentActivity() {
         else runOnUiThread {
             if (isCurrent(established)) {
                 stopSession(failed = true)
-                if (!textDeliveryUnconfirmed) remote.status = failureStatus(error, fallback ?: remote.status)
+                remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
             }
         }
     }
@@ -804,7 +803,7 @@ class VideoActivity : ComponentActivity() {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
             val target = pendingCaptureTarget ?: current?.target ?: Picker.WINDOWS.takeIf { windowPicker != null }
-            if (target == null || textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
+            if (target == null || remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
             }
@@ -1308,7 +1307,7 @@ class VideoActivity : ComponentActivity() {
         setFullscreen(false)
         showRemoteView()
         clearTarget()
-        textDeliveryUnconfirmed = textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
+        remote.textDeliveryUnconfirmed = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
         firstFrameDeadline.finish()
         val current = synchronized(lock) {
             active = false
@@ -1342,7 +1341,7 @@ class VideoActivity : ComponentActivity() {
         remote.retryAvailable = offerRetry && sessionHost != null
         runCatching { renderer?.close() }
         renderer = null
-        remote.status = if (textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
+        remote.status = if (remote.textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
             else if (wasSharing) R.string.screen_disconnected else R.string.screen_failed
     }
 

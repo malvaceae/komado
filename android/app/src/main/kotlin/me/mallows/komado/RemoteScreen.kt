@@ -75,6 +75,7 @@ internal class RemoteScreenState {
     var title by mutableStateOf("")
     var subtitle by mutableStateOf("")
     var status by mutableIntStateOf(R.string.screen_authenticating)
+    var textDeliveryUnconfirmed by mutableStateOf(false)
     var controlMode by mutableStateOf(false)
     var available by mutableStateOf(false)
     var videoReady by mutableStateOf(false)
@@ -164,9 +165,13 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
               Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black)) {
                 if (viewport != null) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
                 if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
-                if (!state.videoReady && !state.fullscreen) Column(Modifier.align(Alignment.Center).padding(24.dp),
+                if (!state.videoReady && !state.fullscreen) Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    if (state.textDeliveryUnconfirmed && state.status != R.string.text_delivery_unconfirmed) {
+                        Text(stringResource(R.string.text_delivery_unconfirmed), Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    }
                     if (state.retryAvailable) Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
                         Text(stringResource(R.string.retry_application_selection))
                     }

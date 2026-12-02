@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -21,6 +22,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
+import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
@@ -134,6 +136,44 @@ class VideoActivityFullscreenTest {
         checkSharingEndsWithNotice(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
     }
 
+    @Test fun accessibilityPermissionLossShowsInstructionsWithUnconfirmedText() {
+        val text = "確認用"
+        withVideoSession(endNotice = SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY),
+            unconfirmedText = text) { scenario, disconnect ->
+            textNode(R.string.keyboard).performClick()
+            compose.waitUntil(5_000) {
+                var focused = false
+                scenario.onActivity { focused = it.window.decorView.findFocus() is RemoteKeyboardView }
+                focused
+            }
+            scenario.onActivity { activity ->
+                val keyboard = activity.window.decorView.findFocus() as RemoteKeyboardView
+                assertTrue(requireNotNull(keyboard.onCreateInputConnection(EditorInfo())).commitText(text, 1))
+            }
+            disconnect.countDown()
+            val warning = hasText(context.getString(R.string.text_delivery_unconfirmed))
+            val permission = hasText(context.getString(R.string.mac_accessibility_required))
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(permission).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(warning).assertIsDisplayed()
+            compose.onNode(permission).assertIsDisplayed()
+            textNode(R.string.retry_application_selection).assertIsDisplayed()
+            compose.withRestoredOrientation(scenario) {
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                compose.waitUntil(10_000) {
+                    var landscape = false
+                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    landscape
+                }
+                compose.onNode(warning).assertIsDisplayed()
+                compose.onNode(permission).assertIsDisplayed()
+                textNode(R.string.retry_application_selection).assertIsDisplayed()
+            }
+        }
+    }
+
     private fun checkSharingEndsWithNotice(notice: SignalMessage, message: Int) {
         withVideoSession(endNotice = notice) { _, disconnect ->
             enterFullscreen()
@@ -152,6 +192,7 @@ class VideoActivityFullscreenTest {
         endNotice: SignalMessage? = null,
         sendFrames: () -> Boolean = { true },
         windowAfterRemoval: WindowInfo? = null,
+        unconfirmedText: String? = null,
         test: (ActivityScenario<VideoActivity>, CountDownLatch) -> Unit,
     ) {
         val device = UUID.randomUUID()
@@ -171,7 +212,12 @@ class VideoActivityFullscreenTest {
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         // API 37のエミュレーターではH.264デコーダーが映像を返さないことがある。
                         streamTestVideo(socket, createFrame = ::testFrame, codec = "VP8", sendFrames = sendFrames) { channel ->
+                            val pendingText = unconfirmedText?.let { channel.nextMessage() }
                             assertTrue(disconnect.await(45, TimeUnit.SECONDS))
+                            if (pendingText != null) {
+                                val input = KeyboardTextCodec.decode(pendingText.get(5, TimeUnit.SECONDS))
+                                assertEquals(unconfirmedText, input.text)
+                            }
                             if (endNotice != null) {
                                 channel.close()
                                 Thread.sleep(200)

@@ -353,7 +353,7 @@ internal class AndroidMediaSession(
         val textUnconfirmed = pendingText.isNotEmpty()
         close()
         if (textUnconfirmed) listener.onTextDeliveryUnconfirmed()
-        if (transport && !textUnconfirmed) listener.onTransportFailure() else listener.onFailure()
+        if (transport) listener.onTransportFailure() else listener.onFailure()
     }
 
     override fun close() {
