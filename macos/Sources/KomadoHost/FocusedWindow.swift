@@ -49,11 +49,11 @@ enum FocusedWindow {
         return bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY))
     }
 
-    static func snapshot() -> (processID: Int32, bounds: CGRect)? {
+    static func snapshot() -> (processID: Int32, bounds: CGRect, element: AXUIElement)? {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
               let bounds = bounds(of: focused), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        return (pid, bounds)
+        return (pid, bounds, focused)
     }
 
     // メニューとポップオーバーにはAXWindowがない場合がある。
@@ -62,7 +62,7 @@ enum FocusedWindow {
         return processID(of: hit)
     }
 
-    static func menuWindowBounds(at point: CGPoint, processID pid: Int32, requiresItem: Bool = true) -> CGRect? {
+    static func menuOwner(at point: CGPoint, processID pid: Int32, requiresItem: Bool = true) -> (bounds: CGRect, element: AXUIElement)? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let item = element(at: point), processID(of: item) == pid else { return nil }
         var role: CFTypeRef?
@@ -73,7 +73,7 @@ enum FocusedWindow {
               let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
               CFEqual(owner, focused), let bounds = bounds(of: owner),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        return bounds
+        return (bounds, owner)
     }
 
     private static func element(_ name: String, of target: AXUIElement) -> AXUIElement? {

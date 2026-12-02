@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import KomadoCore
@@ -46,6 +47,12 @@ extension ControlWindowSnapshot {
 
 struct WindowControlSafety {
     let target: ControlWindowSnapshot
+    let accessibilityElement: AXUIElement?
+
+    init(target: ControlWindowSnapshot, accessibilityElement: AXUIElement? = nil) {
+        self.target = target
+        self.accessibilityElement = accessibilityElement
+    }
 
     func currentTarget(in windows: [ControlWindowSnapshot]) -> ControlWindowSnapshot? {
         let matches = windows.filter { $0.id == target.id }
@@ -58,11 +65,13 @@ struct WindowControlSafety {
         return point.x.isFinite && point.y.isFinite && current.bounds.contains(point)
     }
 
-    func matchesFocusedWindow(focusedProcessID: Int32, focusedBounds: CGRect,
+    func matchesFocusedWindow(focusedProcessID: Int32, focusedBounds: CGRect, focusedElement: AXUIElement? = nil,
                               windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), focusedProcessID == current.processID,
               focusedBounds == current.bounds else { return false }
-        return windows.filter { $0.processID == current.processID && $0.bounds == current.bounds }.count == 1
+        if windows.filter({ $0.processID == current.processID && $0.bounds == current.bounds }).count == 1 { return true }
+        guard let accessibilityElement, let focusedElement else { return false }
+        return CFEqual(accessibilityElement, focusedElement)
     }
 
     @MainActor
@@ -76,8 +85,9 @@ struct WindowControlSafety {
             for menu in menus where menu.processID == current.processID {
                 let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
                 guard ControlWindowSnapshot.at(center) == menu,
-                      let owner = FocusedWindow.menuWindowBounds(at: center, processID: menu.processID, requiresItem: false),
-                      matchesFocusedWindow(focusedProcessID: menu.processID, focusedBounds: owner, windows: windows) else { continue }
+                      let owner = FocusedWindow.menuOwner(at: center, processID: menu.processID, requiresItem: false),
+                      matchesFocusedWindow(focusedProcessID: menu.processID, focusedBounds: owner.bounds,
+                                           focusedElement: owner.element, windows: windows) else { continue }
                 bounds = bounds.union(menu.bounds)
             }
             guard mapping.sourceSizeMatches(bounds.size) else { return nil }

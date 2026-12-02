@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import XCTest
 @testable import KomadoHost
@@ -57,5 +58,12 @@ final class WindowControlSafetyTests: XCTestCase {
         XCTAssertTrue(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: moved.bounds, windows: [moved]))
         let duplicate = ControlWindowSnapshot(id: 2, processID: 10, bounds: target.bounds)
         XCTAssertFalse(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds, windows: [target, duplicate]))
+
+        let element = AXUIElementCreateApplication(10)
+        let identified = WindowControlSafety(target: target, accessibilityElement: element)
+        XCTAssertTrue(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
+                                                      focusedElement: AXUIElementCreateApplication(10), windows: [target, duplicate]))
+        XCTAssertFalse(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
+                                                       focusedElement: AXUIElementCreateApplication(11), windows: [target, duplicate]))
     }
 }

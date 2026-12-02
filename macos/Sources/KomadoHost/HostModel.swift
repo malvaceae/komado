@@ -659,6 +659,7 @@ final class HostModel: ObservableObject {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
                     }) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     if target.isControl {
+                        var shareableWindows = content.windows
                         let refreshing = previousWindow?.id == info.id && previousWindow?.processID == processID
                         let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(window, windows: content.windows)
                         guard let visible = visibleWindow else {
@@ -676,9 +677,10 @@ final class HostModel: ObservableObject {
                                 throw DisplayCapture.CaptureError.targetUnavailable
                             }
                             window = resized
+                            shareableWindows = updated.windows
                         }
                         let snapshot = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
-                        let safety = WindowControlSafety(target: snapshot)
+                        let safety = WindowControlSafety(target: snapshot, accessibilityElement: WindowActions.element(for: window, among: shareableWindows))
                         guard window.isOnScreen, let windows = ControlWindowSnapshot.onScreen(),
                               safety.currentTarget(in: windows) != nil,
                               CaptureGeometry(revision: 1, bounds: window.frame) != nil else {
@@ -947,7 +949,7 @@ final class HostModel: ObservableObject {
             case .text, .key:
                 if let focused = FocusedWindow.snapshot() {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
-                                                           focusedBounds: focused.bounds, windows: windows)
+                                                           focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
                 if let coordinate = input.pointerCoordinate,
@@ -959,8 +961,9 @@ final class HostModel: ObservableObject {
                         allowed = true
                     } else if case let .click(click) = input, click.button == .left, click.count == 1,
                               mapping.sourceSize != nil, hit?.processID == current.processID,
-                              let ownerBounds = FocusedWindow.menuWindowBounds(at: point, processID: current.processID) {
-                        allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: ownerBounds, windows: windows)
+                              let owner = FocusedWindow.menuOwner(at: point, processID: current.processID) {
+                        allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
+                                                               focusedElement: owner.element, windows: windows)
                     } else { allowed = false }
                 } else { allowed = false }
             case .clipboard: allowed = false
