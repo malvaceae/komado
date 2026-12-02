@@ -102,6 +102,14 @@ final class DisplayCapture {
         if #available(macOS 14, *), filter.style == .window {
             // 影が映像に含まれると、ウインドウの境界に合わせた入力座標がずれる。
             configuration.ignoreShadowsSingleWindow = true
+            let bounds = filter.contentRect
+            if NSScreen.screens.contains(where: { screen in
+                guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return false }
+                return CGDisplayBounds(id) == bounds
+            }) {
+                // フルスクリーンの収録には、ウインドウの上に画面外の余白が付く場合がある。
+                configuration.sourceRect = CGRect(origin: .zero, size: bounds.size)
+            }
             mapsWindowContent = true
         } else {
             mapsWindowContent = false

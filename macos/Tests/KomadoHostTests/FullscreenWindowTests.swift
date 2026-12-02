@@ -128,16 +128,19 @@ final class FullscreenWindowTests: XCTestCase {
         }
         let mapping = try XCTUnwrap(capture.frameMapping)
         XCTAssertGreaterThan(frames.value, 0)
-        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: activeWindow.frame))
+        let snapshot = ControlWindowSnapshot(id: id, processID: helper.processIdentifier, bounds: activeWindow.frame)
+        let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+        let safety = WindowControlSafety(target: snapshot)
+        let current = try XCTUnwrap(safety.currentTarget(in: windows))
+        let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: mapping, windows: windows))
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
         // ウインドウ全体を占めるボタンの左側を押し、画面中央の通知を避ける。
         let click = PointerClick(sequence: 1, captureRevision: 1, x: 200_000, y: 500_000, button: .left)
         var validator = PointerClickValidator()
         let point = try XCTUnwrap(validator.point(for: click, in: geometry, mapping: mapping))
         let hit = try XCTUnwrap(ControlWindowSnapshot.at(point), "The test button must have a window at the click position")
-        let snapshot = ControlWindowSnapshot(id: id, processID: helper.processIdentifier, bounds: activeWindow.frame)
-        let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
-              WindowControlSafety(target: snapshot).permits(point: point, hit: hit, windows: windows) else {
+              safety.permits(point: point, hit: hit, windows: windows) else {
             XCTFail("The test button is not the active click target")
             return
         }
