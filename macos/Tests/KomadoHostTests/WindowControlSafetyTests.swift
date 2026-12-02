@@ -1,9 +1,24 @@
 import ApplicationServices
 import CoreGraphics
+import KomadoCore
 import XCTest
 @testable import KomadoHost
 
 final class WindowControlSafetyTests: XCTestCase {
+    @MainActor func testFullscreenCaptureCanIncludeTheToolbarAboveTheWindow() throws {
+        let display = CGDisplayBounds(CGMainDisplayID())
+        let toolbarHeight = min(88, display.height / 4)
+        let bounds = CGRect(x: display.minX, y: display.minY + toolbarHeight,
+                            width: display.width, height: display.height - toolbarHeight)
+        let target = ControlWindowSnapshot(id: 1, processID: Int32.max, bounds: bounds)
+        let safety = WindowControlSafety(target: target)
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: display.size, contentRect: CGRect(origin: .zero, size: display.size),
+                                                        pixelsPerSourcePoint: 1))
+        XCTAssertEqual(safety.captureBounds(for: target, mapping: mapping, windows: [target]), display)
+        let moved = ControlWindowSnapshot(id: 1, processID: target.processID, bounds: bounds.offsetBy(dx: 10, dy: 0))
+        XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved]))
+    }
+
     func testApplicationControlRequiresSelectedProcess() {
         let bounds = CGRect(x: 100, y: 100, width: 200, height: 200)
         let safety = ApplicationControlSafety(processID: 10)

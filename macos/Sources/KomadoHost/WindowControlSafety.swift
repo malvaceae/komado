@@ -82,6 +82,17 @@ struct WindowControlSafety {
         guard let size = mapping.sourceSize else { return current.bounds }
         var bounds = current.bounds
         if !mapping.sourceSizeMatches(bounds.size) {
+            var displayID = CGDirectDisplayID(0)
+            var count: UInt32 = 0
+            if CGGetDisplaysWithPoint(CGPoint(x: bounds.midX, y: bounds.midY), 1, &displayID, &count) == .success,
+               count == 1 {
+                let display = CGDisplayBounds(displayID)
+                // フルスクリーンでは、ウインドウの上にツールバーを含めてディスプレイ全体が収録されることがある。
+                if display.contains(bounds), bounds.minX == display.minX, bounds.maxX == display.maxX,
+                   bounds.maxY == display.maxY, mapping.sourceSizeMatches(display.size) {
+                    return CGRect(origin: display.origin, size: size)
+                }
+            }
             // メニューの影まで収録されるため、親ウインドウの左上が映像の原点とは限らない。
             guard let menus = ControlWindowSnapshot.onScreen(onlyPopupMenus: true) else { return nil }
             for menu in menus where menu.processID == current.processID {
