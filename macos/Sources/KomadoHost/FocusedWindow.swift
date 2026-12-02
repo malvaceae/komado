@@ -62,18 +62,39 @@ enum FocusedWindow {
         return processID(of: hit)
     }
 
-    static func menuOwner(at point: CGPoint, processID pid: Int32, requiresItem: Bool = true) -> (bounds: CGRect, element: AXUIElement)? {
+    static func overlayOwner(at point: CGPoint, processID pid: Int32,
+                             includesMenuBackground: Bool = false) -> (bounds: CGRect, element: AXUIElement)? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let item = element(at: point), processID(of: item) == pid else { return nil }
-        var role: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &role) == .success,
-              let role = role as? String,
-              role == kAXMenuItemRole as String || (!requiresItem && role == kAXMenuRole as String),
-              let owner = element(kAXTopLevelUIElementAttribute, of: item),
+        let owner: AXUIElement?
+        if let role = role(of: item), role == kAXMenuItemRole as String || (includesMenuBackground && role == kAXMenuRole as String) {
+            owner = element(kAXTopLevelUIElementAttribute, of: item)
+        } else {
+            owner = popover(containing: item).flatMap { element(kAXWindowAttribute, of: $0) }
+        }
+        guard let owner,
               let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
               CFEqual(owner, focused), let bounds = bounds(of: owner),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (bounds, owner)
+    }
+
+    private static func popover(containing item: AXUIElement) -> AXUIElement? {
+        var current = item
+        var visited: Set<AXUIElement> = []
+        while visited.insert(current).inserted, let role = role(of: current) {
+            if role == kAXPopoverRole as String { return current }
+            guard role != kAXWindowRole as String, role != kAXApplicationRole as String,
+                  let parent = element(kAXParentAttribute, of: current) else { return nil }
+            current = parent
+        }
+        return nil
+    }
+
+    private static func role(of item: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &value) == .success else { return nil }
+        return value as? String
     }
 
     private static func element(_ name: String, of target: AXUIElement) -> AXUIElement? {

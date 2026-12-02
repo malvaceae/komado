@@ -961,7 +961,7 @@ final class HostModel: ObservableObject {
                         allowed = true
                     } else if case let .click(click) = input, click.button == .left, click.count == 1,
                               mapping.sourceSize != nil, hit?.processID == current.processID,
-                              let owner = FocusedWindow.menuOwner(at: point, processID: current.processID) {
+                              let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID) {
                         allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
                                                                focusedElement: owner.element, windows: windows)
                     } else { allowed = false }

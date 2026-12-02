@@ -85,7 +85,7 @@ struct WindowControlSafety {
             for menu in menus where menu.processID == current.processID {
                 let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
                 guard ControlWindowSnapshot.at(center) == menu,
-                      let owner = FocusedWindow.menuOwner(at: center, processID: menu.processID, requiresItem: false),
+                      let owner = FocusedWindow.overlayOwner(at: center, processID: menu.processID, includesMenuBackground: true),
                       matchesFocusedWindow(focusedProcessID: menu.processID, focusedBounds: owner.bounds,
                                            focusedElement: owner.element, windows: windows) else { continue }
                 bounds = bounds.union(menu.bounds)
