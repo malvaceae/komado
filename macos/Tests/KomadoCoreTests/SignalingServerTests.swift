@@ -252,8 +252,7 @@ final class SignalingServerTests: XCTestCase {
         }
         let identity = try HostTLSIdentityStore(service: service).create()
         let registry = PairedDeviceRegistry(service: "\(service).devices")
-        let first = ListenerBinding(scope: .localLink, interface: interface, address: ipv4)
-        let second = ListenerBinding(scope: .localLink, interface: interface, address: ipv6)
+        let initial = ListenerBinding(scope: .localLink, interface: interface, address: ipv6)
         let discoveryName = "Komado-" + identity.fingerprintSHA256.prefix(20).map { String(format: "%02x", $0) }.joined()
         let parameters = NWParameters.tcp
         parameters.requiredInterface = interface
@@ -267,19 +266,27 @@ final class SignalingServerTests: XCTestCase {
         browser.start(queue: DispatchQueue.global())
         defer { browser.cancel() }
         let server = try SignalingServer.create(identity: identity,
-            bindings: [first, second], port: .any,
+            bindings: [initial], port: .any,
             pairing: PairingCoordinator(registry: registry, now: { .zero }),
             authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero })) { event in
                 if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
             }
         try await server.start()
-        try await waitForEndpoints(box, count: 2)
+        try await waitForEndpoints(box, count: 1)
+        let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
         try await waitForService(box, found: true)
-        let firstPort = try XCTUnwrap(box.getEndpoints().first { $0.address == "\(ipv4)" }?.port)
-        let peer = ServerTestPeer(host: ipv4, port: try firstPort.asPort(), fingerprint: identity.fingerprintSHA256)
+        // 製品と同じく、IPv4とIPv6は1つの公開ポートを共有する。
+        let first = ListenerBinding(scope: .localLink, interface: interface, address: ipv4, port: port)
+        let second = ListenerBinding(scope: .localLink, interface: interface, address: ipv6, port: port)
+        await server.updateListeners([first, second])
+        try await waitForEndpoints(box, count: 2)
+        XCTAssertEqual(Set(box.getEndpoints().map(\.port)), [port.rawValue])
+        try await waitForService(box, found: true)
+        let peer = ServerTestPeer(host: ipv4, port: port, fingerprint: identity.fingerprintSHA256)
         try await peer.start()
         await server.updateListeners([first])
         try await waitForEndpoints(box, count: 1)
+        XCTAssertEqual(box.getEndpoints().first?.address, "\(ipv4)")
         try await waitForService(box, found: true)
         try await peer.send(.startMedia)
         let response = try await peer.receive()
@@ -290,9 +297,9 @@ final class SignalingServerTests: XCTestCase {
         try await waitForService(box, found: false)
         await server.updateListeners([first, second])
         try await waitForEndpoints(box, count: 2)
+        XCTAssertEqual(Set(box.getEndpoints().map(\.port)), [port.rawValue])
         try await waitForService(box, found: true)
-        let restoredPort = try XCTUnwrap(box.getEndpoints().first { $0.address == "\(ipv4)" }?.port)
-        let restored = ServerTestPeer(host: ipv4, port: try restoredPort.asPort(), fingerprint: identity.fingerprintSHA256)
+        let restored = ServerTestPeer(host: ipv4, port: port, fingerprint: identity.fingerprintSHA256)
         try await restored.start()
         try await restored.send(.startMedia)
         let restoredResponse = try await restored.receive()
