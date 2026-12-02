@@ -101,7 +101,10 @@ final class HostModel: ObservableObject {
     private var invitationCleanup: Task<Void, Never>?
     private var listenerRevision: UInt64 = 0
     private var mediaID = UUID()
-    private var connectedSession: UUID?
+    private var connectedSession: UUID? {
+        didSet { if oldValue != connectedSession { windowElements.removeAll() } }
+    }
+    private var windowElements: [CGWindowID: AXUIElement] = [:]
     private var mediaConnection: UUID?
     private var mediaTarget: MediaTarget?
     private var windowResize: WindowResize?
@@ -665,7 +668,15 @@ final class HostModel: ObservableObject {
                     if target.isControl {
                         var shareableWindows = content.windows
                         let refreshing = previousWindow?.id == info.id && previousWindow?.processID == processID
-                        let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(window, windows: content.windows)
+                        if !refreshing {
+                            // フルスクリーンのSpaceへ移ると、元のウインドウがAXWindowsから外れることがある。
+                            let availableIDs = Set(content.windows.map(\.windowID))
+                            self.windowElements = self.windowElements.filter { availableIDs.contains($0.key) }
+                            self.windowElements.merge(WindowActions.visibleElements(processID: processID, among: content.windows),
+                                                      uniquingKeysWith: { _, current in current })
+                        }
+                        let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(
+                            window, windows: content.windows, retained: self.windowElements[window.windowID])
                         guard let visible = visibleWindow else {
                             throw DisplayCapture.CaptureError.targetUnavailable
                         }

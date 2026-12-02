@@ -22,7 +22,36 @@ enum WindowActions {
     static func element(for window: SCWindow, among windows: [SCWindow]) -> AXUIElement? {
         guard let owner = window.owningApplication, owner.processID > 0,
               let elements = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)) else { return nil }
-        let owned = windows.filter { $0.owningApplication?.processID == owner.processID }
+        return element(for: window, owner: owner, owned: windows.filter { $0.owningApplication?.processID == owner.processID },
+                       elements: elements)
+    }
+
+    static func visibleElements(processID: Int32, among windows: [SCWindow]) -> [CGWindowID: AXUIElement] {
+        let owned = windows.filter { $0.owningApplication?.processID == processID }
+        guard let owner = owned.first?.owningApplication,
+              let elements = accessibleWindows(of: AXUIElementCreateApplication(processID)) else { return [:] }
+        var visible: [CGWindowID: AXUIElement] = [:]
+        for window in owned where window.isOnScreen {
+            visible[window.windowID] = element(for: window, owner: owner, owned: owned, elements: elements)
+        }
+        return visible
+    }
+
+    static func retainedElement(_ element: AXUIElement?, for window: SCWindow, among windows: [SCWindow]) -> AXUIElement? {
+        guard !window.isOnScreen, let element, let owner = window.owningApplication,
+              let title = window.title, !title.isEmpty, let label: String = attribute(kAXTitleAttribute, of: element),
+              accessibleWindowBounds(of: element) == window.frame else { return nil }
+        var processID: pid_t = 0
+        guard AXUIElementGetPid(element, &processID) == .success, processID == owner.processID else { return nil }
+        let matching = windows.filter {
+            guard $0.owningApplication?.processID == processID, $0.frame == window.frame, let title = $0.title else { return false }
+            return title == label || matchesDecoratedTitle(label, title: title, application: owner.applicationName)
+        }
+        return matching.map(\.windowID) == [window.windowID] ? element : nil
+    }
+
+    private static func element(for window: SCWindow, owner: SCRunningApplication, owned: [SCWindow],
+                                elements: [AXUIElement]) -> AXUIElement? {
         let sameFrame = owned.filter { $0.frame == window.frame }
         guard sameFrame.contains(where: { $0.windowID == window.windowID }) else { return nil }
         let matches = elements.filter { accessibleWindowBounds(of: $0) == window.frame }

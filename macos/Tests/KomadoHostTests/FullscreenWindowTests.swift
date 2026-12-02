@@ -49,6 +49,10 @@ final class FullscreenWindowTests: XCTestCase {
             }
             let app = NSApplication.shared; app.setActivationPolicy(.regular)
             let target = ProbeTarget()
+            let normal = NSWindow(contentRect: NSRect(x: 140, y: 140, width: 500, height: 350),
+                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            normal.isReleasedWhenClosed = false; normal.title = "Komado normal window test"
+            normal.orderFront(nil)
             let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.title = "Komado full screen test"
@@ -56,6 +60,7 @@ final class FullscreenWindowTests: XCTestCase {
             window.contentView = NSButton(title: "Click", target: target, action: #selector(ProbeTarget.clicked(_:)))
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             try? String(window.windowNumber).write(toFile: CommandLine.arguments[1] + "/id", atomically: true, encoding: .utf8)
+            try? String(normal.windowNumber).write(toFile: CommandLine.arguments[1] + "/normal-id", atomically: true, encoding: .utf8)
             let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: nil) { _ in
                 FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/full", contents: Data())
             }
@@ -89,6 +94,7 @@ final class FullscreenWindowTests: XCTestCase {
         try helper.run()
         try await waitForMarker("full")
         let id = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("id"), encoding: .utf8)))
+        let normalID = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("normal-id"), encoding: .utf8)))
         let fullscreen = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         XCTAssertTrue(try XCTUnwrap(fullscreen.windows.first { $0.windowID == id }).isOnScreen)
         try checkUserActivity()
@@ -105,6 +111,8 @@ final class FullscreenWindowTests: XCTestCase {
         guard !window.isOnScreen else { return XCTFail("The fixture window is still on the active Space") }
         let listed = try await WindowCatalog.all().contains { $0.info.id == id }
         XCTAssertTrue(listed)
+        let retained = try XCTUnwrap(WindowActions.visibleElements(processID: helper.processIdentifier,
+                                                                  among: content.windows)[normalID])
         try checkUserActivity()
         let active = try await FocusedWindow.bringOnScreen(window, windows: content.windows)
         let activeWindow = try XCTUnwrap(active)
@@ -128,6 +136,12 @@ final class FullscreenWindowTests: XCTestCase {
         }
         let mapping = try XCTUnwrap(capture.frameMapping)
         XCTAssertGreaterThan(frames.value, 0)
+        let currentContent = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let normal = try XCTUnwrap(currentContent.windows.first { $0.windowID == normalID })
+        XCTAssertFalse(normal.isOnScreen)
+        XCTAssertNotNil(WindowActions.retainedElement(retained, for: normal, among: currentContent.windows))
+        let other = try XCTUnwrap(WindowActions.element(for: activeWindow, among: currentContent.windows))
+        XCTAssertNil(WindowActions.retainedElement(other, for: normal, among: currentContent.windows))
         let snapshot = ControlWindowSnapshot(id: id, processID: helper.processIdentifier, bounds: activeWindow.frame)
         let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
         let safety = WindowControlSafety(target: snapshot)

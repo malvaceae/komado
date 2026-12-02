@@ -5,10 +5,11 @@ import ScreenCaptureKit
 
 @MainActor
 enum FocusedWindow {
-    static func bringOnScreen(_ window: SCWindow, windows: [SCWindow]) async throws -> SCWindow? {
+    static func bringOnScreen(_ window: SCWindow, windows: [SCWindow], retained: AXUIElement? = nil) async throws -> SCWindow? {
         guard let pid = window.owningApplication?.processID else { return nil }
         let application = AXUIElementCreateApplication(pid)
         let element = WindowActions.element(for: window, among: windows)
+            ?? WindowActions.retainedElement(retained, for: window, among: windows)
         if let element, !raise(element, in: application) { return nil }
         if window.isOnScreen, element.map({ bounds(of: $0) == window.frame }) ?? true { return window }
         if element == nil {
