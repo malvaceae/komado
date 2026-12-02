@@ -124,7 +124,7 @@
     <string name="target_unavailable_text_unconfirmed">表示対象がなくなりました。送信した文字が反映されたか確認できません。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>
     <string name="text_delivery_unconfirmed">送った文字がすべて反映されたか確認できませんでした。再入力する前に入力先を確認してください。</string>
-    <string name="text_rejected">Macで共有先にフォーカスがないため、文字を送信できませんでした。</string>
+    <string name="text_rejected">文字を送れませんでした。Macの入力欄を確認してください。</string>
     <string name="text_partially_rejected">Macで共有先のフォーカスが外れたため、文字の一部だけ送信しました。</string>
     <string name="text_input_too_large">文字列が長すぎます。分けて入力してください。</string>
     <string name="text_input_invalid">送れない文字が含まれています。入力内容を確認してください。</string>
