@@ -74,7 +74,27 @@ final class WindowResizeTests: XCTestCase {
         }
         XCTAssertEqual(restored?.bounds, target.bounds)
 
-        let firstResize = try XCTUnwrap(WindowResize.start(target: target, desired: WindowSize(width: 400, height: 900)))
+        let movedResize = try XCTUnwrap(WindowResize.start(target: target, desired: WindowSize(width: 400, height: 900)))
+        let adjusted = try XCTUnwrap(FocusedWindow.bounds(of: window))
+        var position = CGPoint(x: adjusted.minX + 60, y: adjusted.minY)
+        let encodedPosition = try XCTUnwrap(AXValueCreate(.cgPoint, &position))
+        XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, encodedPosition), .success)
+        let movedBounds = CGRect(origin: position, size: adjusted.size)
+        for _ in 0..<50 {
+            if ControlWindowSnapshot.onScreen()?.contains(where: { $0.id == id && $0.bounds == movedBounds }) == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(FocusedWindow.bounds(of: window), movedBounds)
+        XCTAssertNil(movedResize.restore())
+        let expectedBounds = CGRect(origin: position, size: target.bounds.size)
+        XCTAssertEqual(FocusedWindow.bounds(of: window), expectedBounds)
+        let movedTarget = ControlWindowSnapshot(id: id, processID: target.processID, bounds: expectedBounds)
+        for _ in 0..<50 {
+            if ControlWindowSnapshot.onScreen()?.contains(movedTarget) == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        let firstResize = try XCTUnwrap(WindowResize.start(target: movedTarget, desired: WindowSize(width: 400, height: 900)))
         var manualSize = CGSize(width: 640, height: 360)
         let encoded = try XCTUnwrap(AXValueCreate(.cgSize, &manualSize))
         XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, encoded), .success)

@@ -44,19 +44,18 @@ final class WindowResize {
 
     @discardableResult
     func restore() -> ControlWindowSnapshot? {
-        let bounds = FocusedWindow.bounds(of: element)
-        if let bounds, bounds.size != appliedBounds.size {
+        guard let bounds = FocusedWindow.bounds(of: element) else { return nil }
+        if bounds.size != appliedBounds.size {
             return ControlWindowSnapshot(id: target.id, processID: target.processID, bounds: bounds)
         }
         guard let windows = ControlWindowSnapshot.onScreen(),
               let current = WindowControlSafety(target: target).currentTarget(in: windows),
-              current.bounds == appliedBounds, bounds == appliedBounds,
+              current.bounds == bounds,
               windows.filter({ $0.processID == current.processID && $0.bounds == current.bounds }).count == 1 else { return nil }
         var size = target.bounds.size
-        if let value = AXValueCreate(.cgSize, &size) {
-            _ = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
-        }
-        var position = target.bounds.origin
+        guard let value = AXValueCreate(.cgSize, &size),
+              AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) == .success else { return nil }
+        var position = bounds.origin == appliedBounds.origin ? target.bounds.origin : bounds.origin
         if let value = AXValueCreate(.cgPoint, &position) {
             _ = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
         }
