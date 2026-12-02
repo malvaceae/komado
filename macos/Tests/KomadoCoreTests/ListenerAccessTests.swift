@@ -7,7 +7,15 @@ import XCTest
 private final class InterfaceBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: NWInterface?
-    func set(_ interface: NWInterface?) { lock.withLock { value = interface } }
+    private var pathObserved = false
+    func setFirst(_ interface: NWInterface?) -> Bool {
+        lock.withLock {
+            guard !pathObserved else { return false }
+            pathObserved = true
+            value = interface
+            return true
+        }
+    }
     func get() -> NWInterface? { lock.withLock { value } }
 }
 
@@ -24,12 +32,13 @@ final class ListenerAccessTests: XCTestCase {
         let box = InterfaceBox(), ready = expectation(description: "network path")
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
-            box.set(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet })
-            ready.fulfill()
+            if box.setFirst(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                ready.fulfill()
+            }
         }
         monitor.start(queue: DispatchQueue.global())
-        defer { monitor.cancel() }
         wait(for: [ready], timeout: 10)
+        monitor.cancel()
         guard let interface = box.get() else { throw XCTSkip("No Wi-Fi or Ethernet interface") }
         let addresses = try ListenerAccess.addresses(on: interface)
         guard let address = addresses.first(where: { if case .ipv4 = $0 { return true }; return false }) else {
