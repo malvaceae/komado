@@ -72,7 +72,7 @@ enum FocusedWindow {
         if let role = role(of: item), role == kAXMenuItemRole as String || (includesMenuBackground && role == kAXMenuRole as String) {
             owner = element(kAXTopLevelUIElementAttribute, of: item)
         } else {
-            owner = popover(containing: item).flatMap { element(kAXWindowAttribute, of: $0) }
+            owner = windowAncestor(of: item)
         }
         guard let owner,
               let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
@@ -81,12 +81,14 @@ enum FocusedWindow {
         return (bounds, owner)
     }
 
-    private static func popover(containing item: AXUIElement) -> AXUIElement? {
+    private static func windowAncestor(of item: AXUIElement) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []
         while visited.insert(current).inserted, let role = role(of: current) {
-            if role == kAXPopoverRole as String { return current }
-            guard role != kAXWindowRole as String, role != kAXApplicationRole as String,
+            if role == kAXPopoverRole as String { return element(kAXWindowAttribute, of: current) }
+            // 補助ウインドウのコントロールは、AXWindow属性とAXParentでたどり着くウインドウが異なることがある。
+            if role == kAXWindowRole as String { return current }
+            guard role != kAXApplicationRole as String,
                   let parent = element(kAXParentAttribute, of: current) else { return nil }
             current = parent
         }
