@@ -62,6 +62,10 @@ final class WindowControlSafetyTests: XCTestCase {
         let element = AXUIElementCreateApplication(10)
         let identified = WindowControlSafety(target: target, accessibilityElement: element)
         XCTAssertTrue(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
+                                                      focusedElement: AXUIElementCreateApplication(10), windows: [target]))
+        XCTAssertFalse(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
+                                                       focusedElement: AXUIElementCreateApplication(11), windows: [target]))
+        XCTAssertTrue(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
                                                       focusedElement: AXUIElementCreateApplication(10), windows: [target, duplicate]))
         XCTAssertFalse(identified.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds,
                                                        focusedElement: AXUIElementCreateApplication(11), windows: [target, duplicate]))

@@ -69,9 +69,11 @@ struct WindowControlSafety {
                               windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), focusedProcessID == current.processID,
               focusedBounds == current.bounds else { return false }
-        if windows.filter({ $0.processID == current.processID && $0.bounds == current.bounds }).count == 1 { return true }
-        guard let accessibilityElement, let focusedElement else { return false }
-        return CFEqual(accessibilityElement, focusedElement)
+        if let accessibilityElement {
+            guard let focusedElement else { return false }
+            return CFEqual(accessibilityElement, focusedElement)
+        }
+        return windows.filter { $0.processID == current.processID && $0.bounds == current.bounds }.count == 1
     }
 
     @MainActor
