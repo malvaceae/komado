@@ -293,6 +293,92 @@ class TargetSelectionTest {
         }
     }
 
+    @Test fun reconnectReloadsLaunchableAppsWithoutRepeatingLaunch() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val launchable = ApplicationInfo(70, "Test Launchable App")
+        val replacement = ApplicationInfo(71, "New Launchable App")
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    fun launchableList(socket: SSLSocket, choice: ApplicationInfo): SignalMessage {
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.LaunchableApplications(0, listOf(choice)))
+                        val request = receiveSignal(socket)
+                        if (request != SignalMessage.LaunchableApplicationIcon(choice.id)) return request
+                        sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(choice.id, ByteArray(0)))
+                        return receiveSignal(socket)
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Applications(0, emptyList()))
+                        assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.LaunchApplication(launchable.id), launchableList(socket, launchable))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListApplications(0), launchableList(socket, replacement))
+                        sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+                        var request = receiveSignal(socket)
+                        if (request == SignalMessage.ApplicationIcon(app.id)) {
+                            sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
+                            request = receiveSignal(socket)
+                        }
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), request)
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
+                    fun waitForText(text: String) = compose.waitUntil(15_000) {
+                        compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    waitForControls()
+                    click(R.string.more)
+                    click(R.string.change_target)
+                    click(R.string.select_whole_application)
+                    waitForText(context.getString(R.string.application_search))
+                    compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
+                    click(R.string.launch_application)
+                    waitForText(launchable.name)
+                    compose.onNodeWithText(launchable.name).performClick()
+                    waitForText(replacement.name)
+                    compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                    waitForText(app.name)
+                    compose.onNodeWithText(app.name).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun missingFirstFrameReturnsToPickerOnSameConnection() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"

@@ -49,6 +49,11 @@ class AuthenticatedHostConnection private constructor(
     @Volatile private var stopTimeout: ScheduledFuture<*>? = null
     @Volatile private var closed = false
 
+    private fun requireIdleSignaling() {
+        if (closed) throw EOFException("Signaling connection closed")
+        if (mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+    }
+
     fun canResume(): Boolean = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.IDLE || resumeChecked) throw IOException("Unexpected signaling state")
         resumeChecked = true
@@ -67,7 +72,7 @@ class AuthenticatedHostConnection private constructor(
 
     fun requestMedia(displayId: Long? = null, windowId: Long? = null, control: Boolean = false,
                      windowSize: WindowSize? = null, applicationId: Long? = null) = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
         try {
             if (listOf(displayId, windowId, applicationId).count { it != null } > 1 ||
                 (windowSize != null && (!control || windowId == null))) {
@@ -92,7 +97,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun listApplications(): List<ApplicationInfo> = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
         applicationsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
@@ -119,7 +124,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun applicationIcon(id: Long): ByteArray = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE || !applicationsRequested) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
+        if (!applicationsRequested) throw IOException("Unexpected signaling state")
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
             send(socket, SignalMessage.ApplicationIcon(id))
@@ -133,7 +139,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun listLaunchableApplications(): List<ApplicationInfo> = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
         launchableApplicationsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
@@ -160,7 +166,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun launchableApplicationIcon(id: Long): ByteArray = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE || !launchableApplicationsRequested) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
+        if (!launchableApplicationsRequested) throw IOException("Unexpected signaling state")
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
             send(socket, SignalMessage.LaunchableApplicationIcon(id))
@@ -174,7 +181,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun launchApplication(id: Long): Boolean = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE || !launchableApplicationsRequested) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
+        if (!launchableApplicationsRequested) throw IOException("Unexpected signaling state")
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
             send(socket, SignalMessage.LaunchApplication(id))
@@ -194,8 +202,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     private fun readWindows(receivePage: () -> SignalMessage): List<WindowInfo> {
-        if (closed) throw EOFException("Signaling connection closed")
-        if (mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
+        requireIdleSignaling()
         windowsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
