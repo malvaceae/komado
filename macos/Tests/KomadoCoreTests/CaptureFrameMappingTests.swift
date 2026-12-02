@@ -20,4 +20,17 @@ final class CaptureFrameMappingTests: XCTestCase {
             XCTAssertNil(CaptureFrameMapping(frameSize: CGSize(width: 100, height: 100), contentRect: rect))
         }
     }
+
+    func testScaledWindowCaptureMapsToItsOriginalSize() throws {
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: CGSize(width: 1520, height: 960),
+                                                        contentRect: CGRect(x: 0, y: 0, width: 1353, height: 960),
+                                                        pixelsPerSourcePoint: 2 * 0.8775))
+        let size = try XCTUnwrap(mapping.sourceSize)
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: CGRect(origin: CGPoint(x: 60, y: 80), size: size)))
+        let normalized = try XCTUnwrap(mapping.normalizedContentPoint(x: 0.706982, y: 0.526374))
+        let point = try XCTUnwrap(geometry.point(x: normalized.x, y: normalized.y, captureRevision: 1))
+        XCTAssertEqual(point.x, 672.3, accuracy: 0.2)
+        XCTAssertEqual(point.y, 367.9, accuracy: 0.2)
+        XCTAssertNil(mapping.normalizedContentPoint(x: 0.95, y: 0.5))
+    }
 }

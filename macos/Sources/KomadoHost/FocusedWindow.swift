@@ -50,22 +50,46 @@ enum FocusedWindow {
     }
 
     static func snapshot() -> (processID: Int32, bounds: CGRect)? {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
-        guard let bounds = bounds(of: focused as! AXUIElement),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
-        return (app.processIdentifier, bounds)
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              let bounds = bounds(of: focused), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return (pid, bounds)
     }
 
     // メニューとポップオーバーにはAXWindowがない場合がある。
     static func processID(at point: CGPoint) -> Int32? {
+        guard let hit = element(at: point) else { return nil }
+        return processID(of: hit)
+    }
+
+    static func menuWindowBounds(at point: CGPoint, processID pid: Int32) -> CGRect? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let item = element(at: point), processID(of: item) == pid else { return nil }
+        var role: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &role) == .success,
+              role as? String == kAXMenuItemRole as String,
+              let owner = element(kAXTopLevelUIElementAttribute, of: item),
+              let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              CFEqual(owner, focused), let bounds = bounds(of: owner),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return bounds
+    }
+
+    private static func element(_ name: String, of target: AXUIElement) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(target, name as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func element(at point: CGPoint) -> AXUIElement? {
         guard point.x.isFinite, point.y.isFinite, Float(point.x).isFinite, Float(point.y).isFinite else { return nil }
         var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element) == .success,
-              let element else { return nil }
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element) == .success else { return nil }
+        return element
+    }
+
+    private static func processID(of element: AXUIElement) -> Int32? {
         var hitPID: pid_t = 0
         guard AXUIElementGetPid(element, &hitPID) == .success, hitPID > 0 else { return nil }
         return hitPID

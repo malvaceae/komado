@@ -54,8 +54,8 @@ struct WindowControlSafety {
         return point.x.isFinite && point.y.isFinite && current.bounds.contains(point)
     }
 
-    func permitsKeyboard(focusedProcessID: Int32, focusedBounds: CGRect,
-                         windows: [ControlWindowSnapshot]) -> Bool {
+    func matchesFocusedWindow(focusedProcessID: Int32, focusedBounds: CGRect,
+                              windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), focusedProcessID == current.processID,
               focusedBounds == current.bounds else { return false }
         return windows.filter { $0.processID == current.processID && $0.bounds == current.bounds }.count == 1

@@ -98,13 +98,18 @@ final class DisplayCapture {
         configuration.height = size.height
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        let mapsWindowContent: Bool
         if #available(macOS 14, *), filter.style == .window {
             // 影が映像に含まれると、ウインドウの境界に合わせた入力座標がずれる。
             configuration.ignoreShadowsSingleWindow = true
+            mapsWindowContent = true
+        } else {
+            mapsWindowContent = false
         }
         configuration.sampleRate = 48_000
         configuration.channelCount = 2
-        let bridge = DisplayFrameBridge(source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
+        let bridge = DisplayFrameBridge(source: source, route: route, audio: audio, mapsWindowContent: mapsWindowContent,
+                                        onLayoutChanged: onLayoutChanged, onStopped: onStopped)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: bridge)
         try stream.addStreamOutput(bridge, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.capture"))
@@ -191,16 +196,18 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     private let audio: AudioCapture?
     private let capturer: LKRTCVideoCapturer
     private let route: MediaSessionGate
+    private let mapsWindowContent: Bool
     private let onLayoutChanged: (@Sendable () -> Void)?
     private var contentScale: CGFloat?
     private let onStopped: @Sendable (DisplayCapture.StopReason) -> Void
 
-    init(source: LKRTCVideoSource, route: MediaSessionGate, audio: AudioCapture?,
+    init(source: LKRTCVideoSource, route: MediaSessionGate, audio: AudioCapture?, mapsWindowContent: Bool,
          onLayoutChanged: (@Sendable () -> Void)?, onStopped: @escaping @Sendable (DisplayCapture.StopReason) -> Void) {
         self.source = source
         self.audio = audio
         self.capturer = LKRTCVideoCapturer(delegate: source)
         self.route = route
+        self.mapsWindowContent = mapsWindowContent
         self.onLayoutChanged = onLayoutChanged
         self.onStopped = onStopped
     }
@@ -252,8 +259,9 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         case .deliver: break
         }
         guard let image = sampleBuffer.imageBuffer, timestamp.isNumeric else { captureFailed(); return }
-        let newMapping = Self.frameMapping(attachments: attachments.first!, image: image)
         let scale = attachments.first?[.contentScale] as? CGFloat
+        let newMapping = Self.frameMapping(attachments: attachments.first!, image: image,
+                                           contentScale: mapsWindowContent ? scale : nil)
         let layoutChanged = lock.withLock {
             guard active else { return false }
             let changed = mapping != newMapping || contentScale != scale
@@ -285,7 +293,8 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         if notify { onStopped(reason) }
     }
 
-    private static func frameMapping(attachments: [SCStreamFrameInfo: Any], image: CVPixelBuffer) -> CaptureFrameMapping? {
+    private static func frameMapping(attachments: [SCStreamFrameInfo: Any], image: CVPixelBuffer,
+                                     contentScale: CGFloat?) -> CaptureFrameMapping? {
         guard let dictionary = attachments[.contentRect] as? NSDictionary,
               let rect = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
               let scale = attachments[.scaleFactor] as? CGFloat, scale.isFinite, scale > 0 else { return nil }
@@ -294,7 +303,8 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         guard pixels.minX >= -1, pixels.minY >= -1,
               pixels.maxX <= size.width + 1, pixels.maxY <= size.height + 1 else { return nil }
-        return CaptureFrameMapping(frameSize: size, contentRect: pixels.intersection(CGRect(origin: .zero, size: size)))
+        return CaptureFrameMapping(frameSize: size, contentRect: pixels.intersection(CGRect(origin: .zero, size: size)),
+                                   pixelsPerSourcePoint: contentScale.map { $0 * scale })
     }
 }
 

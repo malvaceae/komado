@@ -4,8 +4,9 @@ import CoreGraphics
 public struct CaptureFrameMapping: Equatable, Sendable {
     private let frame: CGRect
     private let content: CGRect
+    public let sourceSize: CGSize?
 
-    public init?(frameSize: CGSize, contentRect: CGRect) {
+    public init?(frameSize: CGSize, contentRect: CGRect, pixelsPerSourcePoint: CGFloat? = nil) {
         let values = [frameSize.width, frameSize.height, contentRect.minX, contentRect.minY,
                       contentRect.width, contentRect.height, contentRect.maxX, contentRect.maxY]
         guard values.allSatisfy(\.isFinite), frameSize.width > 0, frameSize.height > 0,
@@ -13,6 +14,14 @@ public struct CaptureFrameMapping: Equatable, Sendable {
               contentRect.maxX <= frameSize.width, contentRect.maxY <= frameSize.height else { return nil }
         frame = CGRect(origin: .zero, size: frameSize)
         content = contentRect
+        if let scale = pixelsPerSourcePoint {
+            guard scale.isFinite, scale > 0 else { return nil }
+            let size = CGSize(width: contentRect.width / scale, height: contentRect.height / scale)
+            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+            sourceSize = size
+        } else {
+            sourceSize = nil
+        }
     }
 
     public func normalizedContentPoint(x: Double, y: Double) -> CGPoint? {

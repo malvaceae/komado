@@ -49,13 +49,13 @@ final class WindowControlSafetyTests: XCTestCase {
     func testKeyboardRequiresUnambiguousFocusedWindow() {
         let target = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 100, y: 100, width: 200, height: 200))
         let guardrail = WindowControlSafety(target: target)
-        XCTAssertTrue(guardrail.permitsKeyboard(focusedProcessID: 10, focusedBounds: target.bounds, windows: [target]))
-        XCTAssertFalse(guardrail.permitsKeyboard(focusedProcessID: 11, focusedBounds: target.bounds, windows: [target]))
-        XCTAssertFalse(guardrail.permitsKeyboard(focusedProcessID: 10, focusedBounds: target.bounds.offsetBy(dx: 1, dy: 0), windows: [target]))
-        XCTAssertFalse(guardrail.permitsKeyboard(focusedProcessID: 10, focusedBounds: target.bounds, windows: []))
+        XCTAssertTrue(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds, windows: [target]))
+        XCTAssertFalse(guardrail.matchesFocusedWindow(focusedProcessID: 11, focusedBounds: target.bounds, windows: [target]))
+        XCTAssertFalse(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds.offsetBy(dx: 1, dy: 0), windows: [target]))
+        XCTAssertFalse(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds, windows: []))
         let moved = ControlWindowSnapshot(id: 1, processID: 10, bounds: target.bounds.offsetBy(dx: 10, dy: 20))
-        XCTAssertTrue(guardrail.permitsKeyboard(focusedProcessID: 10, focusedBounds: moved.bounds, windows: [moved]))
+        XCTAssertTrue(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: moved.bounds, windows: [moved]))
         let duplicate = ControlWindowSnapshot(id: 2, processID: 10, bounds: target.bounds)
-        XCTAssertFalse(guardrail.permitsKeyboard(focusedProcessID: 10, focusedBounds: target.bounds, windows: [target, duplicate]))
+        XCTAssertFalse(guardrail.matchesFocusedWindow(focusedProcessID: 10, focusedBounds: target.bounds, windows: [target, duplicate]))
     }
 }

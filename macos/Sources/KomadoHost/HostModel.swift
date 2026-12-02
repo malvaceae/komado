@@ -925,14 +925,19 @@ final class HostModel: ObservableObject {
                 else { dragDispatcher?.cancel() }
                 return
             }
-            guard let current = window.currentTarget(in: windows),
-                  let candidate = CaptureGeometry(revision: 1, bounds: current.bounds) else {
+            guard let current = window.currentTarget(in: windows) else {
                 route.endCapture()
                 Task { [weak self] in await self?.invalidateCapture(id: id, unavailable: true) }
                 return
             }
             if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
             if resizedWindow != nil, input.pointerCoordinate != nil { return }
+            // メニューが加わると親ウインドウのサイズを変えずに収録範囲が広がる。
+            let bounds = CGRect(origin: current.bounds.origin, size: mapping.sourceSize ?? current.bounds.size)
+            guard let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
+                dragDispatcher?.cancel()
+                return
+            }
             if case let .drag(drag) = input, let dispatcher = dragDispatcher {
                 geometry = dispatcher.geometry(for: drag, current: candidate)
             } else {
@@ -942,15 +947,22 @@ final class HostModel: ObservableObject {
             switch input {
             case .text, .key:
                 if let focused = FocusedWindow.snapshot() {
-                    allowed = window.permitsKeyboard(focusedProcessID: focused.processID,
-                                                     focusedBounds: focused.bounds, windows: windows)
+                    allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
+                                                           focusedBounds: focused.bounds, windows: windows)
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
                 if let coordinate = input.pointerCoordinate,
                    let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
                                                                     y: Double(coordinate.y) / 1_000_000),
                    let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
-                    allowed = window.permits(point: point, hit: ControlWindowSnapshot.at(point), windows: windows)
+                    let hit = ControlWindowSnapshot.at(point)
+                    if window.permits(point: point, hit: hit, windows: windows) {
+                        allowed = true
+                    } else if case let .click(click) = input, click.button == .left, click.count == 1,
+                              mapping.sourceSize != nil, hit?.processID == current.processID,
+                              let ownerBounds = FocusedWindow.menuWindowBounds(at: point, processID: current.processID) {
+                        allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: ownerBounds, windows: windows)
+                    } else { allowed = false }
                 } else { allowed = false }
             case .clipboard: allowed = false
             }
