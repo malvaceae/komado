@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,7 +45,7 @@ import org.webrtc.JavaI420Buffer
 class VideoActivityRotationTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun landscapeKeyboardKeepsTapsAlignedWithVideo() {
+    @Test fun keyboardKeepsVideoVisibleAndLandscapeTapsAligned() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -66,7 +68,7 @@ class VideoActivityRotationTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, createFrame = ::markedFrame) { channel ->
-                            val received = PointerClickCodec.decode(channel.nextMessage().get(30, TimeUnit.SECONDS))
+                            val received = PointerClickCodec.decode(channel.nextMessage().get(45, TimeUnit.SECONDS))
                             assertEquals(240.0, received.x * 320.0 / 1_000_000, 2.0)
                             assertEquals(60.0, received.y * 240.0 / 1_000_000, 2.0)
                         }
@@ -85,7 +87,9 @@ class VideoActivityRotationTest {
                             if (task.isDone) task.get()
                             compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty()
                         }
-                        tapMarkWithLandscapeKeyboard(scenario)
+                        val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        checkPortraitKeyboard(scenario, video)
+                        tapMarkWithLandscapeKeyboard(scenario, video)
                         task.get(10, TimeUnit.SECONDS)
                     }
                 }
@@ -97,27 +101,36 @@ class VideoActivityRotationTest {
         }
     }
 
-    private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>) {
+    private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        compose.waitUntil(10_000) {
+            var portrait = false
+            scenario.onActivity { portrait = it.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+            portrait && video.fetchSemanticsNode().boundsInWindow.height > 0
+        }
+        openKeyboard(scenario, video)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
+        assertTrue(apps.top >= video.fetchSemanticsNode().boundsInWindow.bottom)
+        scenario.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(10_000) {
+            var imeVisible = true
+            scenario.onActivity { imeVisible = isImeVisible(it) }
+            !imeVisible
+        }
+    }
+
+    private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
         compose.waitUntil(10_000) {
             var landscape = false
             scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             landscape && video.fetchSemanticsNode().boundsInWindow.run { width > height }
         }
-        val initialHeight = video.fetchSemanticsNode().boundsInWindow.height
-        compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
-        compose.waitUntil(10_000) {
-            var imeVisible = false
-            scenario.onActivity {
-                val insets = ViewCompat.getRootWindowInsets(it.window.decorView)
-                imeVisible = (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
-            }
-            val height = video.fetchSemanticsNode().boundsInWindow.height
-            imeVisible && height > 0 && height < initialHeight
-        }
+        openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         var mark: PointF? = null
         compose.waitUntil(10_000) {
@@ -131,6 +144,25 @@ class VideoActivityRotationTest {
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
         }
+    }
+
+    private fun openKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+        val initialHeight = video.fetchSemanticsNode().boundsInWindow.height
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.keyboard)).performClick()
+        compose.waitUntil(10_000) {
+            var keyboardFocused = false
+            scenario.onActivity {
+                keyboardFocused = isImeVisible(it) && it.window.decorView.findFocus() is RemoteKeyboardView
+            }
+            val height = video.fetchSemanticsNode().boundsInWindow.height
+            keyboardFocused && height > 0 && height < initialHeight
+        }
+    }
+
+    private fun isImeVisible(activity: VideoActivity): Boolean {
+        val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+        return (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
     }
 
     private fun markedFrame(width: Int, height: Int): JavaI420Buffer {

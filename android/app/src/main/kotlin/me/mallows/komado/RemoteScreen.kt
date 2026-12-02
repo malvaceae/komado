@@ -1,11 +1,11 @@
 package me.mallows.komado
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -58,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -131,10 +134,13 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         if (state.fullscreen) actions.fullscreen(false) else actions.back()
     }
     val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
-    BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
-        val landscape = maxWidth > maxHeight
+    Box(Modifier.fillMaxSize().then(keepScreenOn)) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
+        if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
         Scaffold(modifier = Modifier.imePadding(), topBar = {
-            if (!state.fullscreen && !landscape) TopAppBar(title = {
+            if (!state.fullscreen && !landscape && !keyboardOpen) TopAppBar(title = {
                 Column {
                     Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.subtitle.isNotEmpty()) Text(state.subtitle, style = MaterialTheme.typography.bodySmall,
@@ -148,7 +154,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         }, bottomBar = {
             if (!state.fullscreen) Column(Modifier.navigationBarsPadding()) {
                 if (state.controlMode) {
-                    if (!landscape) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
+                    if (!landscape && !keyboardOpen) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     RemoteKeyBar(state.available, actions.key)
@@ -166,7 +172,6 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black)) {
                 if (viewport != null) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
-                if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
                 if (!state.videoReady && !state.fullscreen) Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = Color.White)
