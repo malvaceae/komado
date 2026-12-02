@@ -573,7 +573,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun renderRemoteScreen() {
         val actions = RemoteScreenActions(
-            back = { if (remote.available) beginTargetSwitch(Picker.WINDOWS) else finish() },
+            back = { if (remote.videoReady) beginTargetSwitch(Picker.WINDOWS) else finish() },
             close = { finish() },
             retry = {
                 sessionHost?.let { host ->

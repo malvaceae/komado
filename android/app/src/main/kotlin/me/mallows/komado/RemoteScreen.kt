@@ -126,7 +126,7 @@ internal class RemoteScreenActions(
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
-    BackHandler(enabled = state.fullscreen || state.available) {
+    BackHandler(enabled = state.fullscreen || state.videoReady) {
         if (state.fullscreen) actions.fullscreen(false) else actions.back()
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -152,7 +152,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     RemoteKeyBar(state.available, actions.key)
                 }
                 if (!landscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.weight(1f))
+                    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
                     if (state.controlMode) {
                         RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
                         RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
@@ -184,7 +184,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
               if (landscape && !state.fullscreen) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                   horizontalAlignment = Alignment.CenterHorizontally) {
                   RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
-                  RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.available, actions.applications, Modifier.fillMaxWidth())
+                  RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.fillMaxWidth())
                   if (state.controlMode) {
                       RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
                       RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
@@ -197,7 +197,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
             item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
-            item { MoreAction(R.string.change_target, state.available) { more = false; actions.target() } }
+            item { MoreAction(R.string.change_target, state.videoReady) { more = false; actions.target() } }
             item { MoreAction(R.string.zoom_in, state.zoomAvailable) { actions.zoom(1) } }
             item { MoreAction(R.string.zoom_out, state.zoomAvailable) { actions.zoom(-1) } }
             item { MoreAction(R.string.zoom_reset, state.zoomAvailable) { actions.zoom(0) } }

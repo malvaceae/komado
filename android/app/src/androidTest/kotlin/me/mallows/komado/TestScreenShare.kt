@@ -30,7 +30,8 @@ internal fun TestTlsServer.acceptAuthenticated(device: UUID): SSLSocket = (liste
 
 internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 240, startCapture: Boolean = true,
                     createFrame: (Int, Int) -> JavaI420Buffer = JavaI420Buffer::allocate,
-                    codec: String? = null, sendFrames: () -> Boolean = { true }, whileSharing: (DataChannel) -> Unit) {
+                    codec: String? = null, sendFrames: () -> Boolean = { true }, announceCapture: Boolean = true,
+                    whileSharing: (DataChannel) -> Unit) {
     val egl = EglBase.create()
     val factory = MediaFactory.create(InstrumentationRegistry.getInstrumentation().targetContext, egl.eglBaseContext)
     val frames = Executors.newSingleThreadScheduledExecutor()
@@ -62,7 +63,9 @@ internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (channel.state() != DataChannel.State.OPEN && System.nanoTime() < deadline) Thread.sleep(50)
         if (buffer != null) {
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
+            if (announceCapture) {
+                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap("[\"1\",\"capture.ready\",\"1\"]".toByteArray()), false)))
+            }
             source.capturerObserver.onCapturerStarted(true)
             frames.scheduleWithFixedDelay({
                 if (!sendFrames()) return@scheduleWithFixedDelay
