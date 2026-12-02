@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import KomadoCore
 
 struct ControlWindowSnapshot: Equatable {
     let id: UInt32
@@ -9,10 +10,13 @@ struct ControlWindowSnapshot: Equatable {
 }
 
 extension ControlWindowSnapshot {
-    static func onScreen() -> [ControlWindowSnapshot]? {
+    static func onScreen(onlyPopupMenus: Bool = false) -> [ControlWindowSnapshot]? {
         guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return nil }
-        return raw.compactMap(Self.init(info:))
+        if !onlyPopupMenus { return raw.compactMap(Self.init(info:)) }
+        let popupLevel = CGWindowLevelForKey(.popUpMenuWindow)
+        return raw.filter { ($0[kCGWindowLayer as String] as? NSNumber)?.int32Value == popupLevel }
+            .compactMap(Self.init(info:))
     }
 
     @MainActor
@@ -59,6 +63,26 @@ struct WindowControlSafety {
         guard let current = currentTarget(in: windows), focusedProcessID == current.processID,
               focusedBounds == current.bounds else { return false }
         return windows.filter { $0.processID == current.processID && $0.bounds == current.bounds }.count == 1
+    }
+
+    @MainActor
+    func captureBounds(for current: ControlWindowSnapshot, mapping: CaptureFrameMapping,
+                       windows: [ControlWindowSnapshot]) -> CGRect? {
+        guard let size = mapping.sourceSize else { return current.bounds }
+        var bounds = current.bounds
+        if !mapping.sourceSizeMatches(bounds.size) {
+            // メニューの影まで収録されるため、親ウインドウの左上が映像の原点とは限らない。
+            guard let menus = ControlWindowSnapshot.onScreen(onlyPopupMenus: true) else { return nil }
+            for menu in menus where menu.processID == current.processID {
+                let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
+                guard ControlWindowSnapshot.at(center) == menu,
+                      let owner = FocusedWindow.menuWindowBounds(at: center, processID: menu.processID, requiresItem: false),
+                      matchesFocusedWindow(focusedProcessID: menu.processID, focusedBounds: owner, windows: windows) else { continue }
+                bounds = bounds.union(menu.bounds)
+            }
+            guard mapping.sourceSizeMatches(bounds.size) else { return nil }
+        }
+        return CGRect(origin: bounds.origin, size: size)
     }
 }
 

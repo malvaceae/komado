@@ -32,4 +32,11 @@ public struct CaptureFrameMapping: Equatable, Sendable {
         return CGPoint(x: (point.x - content.minX) / content.width,
                        y: (point.y - content.minY) / content.height)
     }
+
+    public func sourceSizeMatches(_ size: CGSize) -> Bool {
+        guard let sourceSize else { return false }
+        // 収録の寸法は出力フレームの画素境界に丸められる。
+        let tolerance = max(1, 2 * sourceSize.width / content.width)
+        return abs(size.width - sourceSize.width) <= tolerance && abs(size.height - sourceSize.height) <= tolerance
+    }
 }

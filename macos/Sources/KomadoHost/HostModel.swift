@@ -932,9 +932,8 @@ final class HostModel: ObservableObject {
             }
             if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
             if resizedWindow != nil, input.pointerCoordinate != nil { return }
-            // メニューが加わると親ウインドウのサイズを変えずに収録範囲が広がる。
-            let bounds = CGRect(origin: current.bounds.origin, size: mapping.sourceSize ?? current.bounds.size)
-            guard let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
+            let bounds = input.pointerCoordinate == nil ? current.bounds : window.captureBounds(for: current, mapping: mapping, windows: windows)
+            guard let bounds, let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
                 dragDispatcher?.cancel()
                 return
             }

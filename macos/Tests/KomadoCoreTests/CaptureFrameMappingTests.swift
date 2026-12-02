@@ -33,4 +33,13 @@ final class CaptureFrameMappingTests: XCTestCase {
         XCTAssertEqual(point.y, 367.9, accuracy: 0.2)
         XCTAssertNil(mapping.normalizedContentPoint(x: 0.95, y: 0.5))
     }
+
+    func testCaptureWithMenuMatchesExpandedBoundsWithinPixelRounding() throws {
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: CGSize(width: 1000, height: 750),
+                                                        contentRect: CGRect(x: 0, y: 0, width: 738.21, height: 750),
+                                                        pixelsPerSourcePoint: 2 * 0.73674))
+        XCTAssertTrue(mapping.sourceSizeMatches(CGSize(width: 500, height: 509)))
+        XCTAssertFalse(mapping.sourceSizeMatches(CGSize(width: 500, height: 375)))
+        XCTAssertFalse(mapping.sourceSizeMatches(CGSize(width: 505, height: 509)))
+    }
 }

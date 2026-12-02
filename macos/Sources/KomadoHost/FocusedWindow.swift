@@ -62,12 +62,13 @@ enum FocusedWindow {
         return processID(of: hit)
     }
 
-    static func menuWindowBounds(at point: CGPoint, processID pid: Int32) -> CGRect? {
+    static func menuWindowBounds(at point: CGPoint, processID pid: Int32, requiresItem: Bool = true) -> CGRect? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let item = element(at: point), processID(of: item) == pid else { return nil }
         var role: CFTypeRef?
         guard AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &role) == .success,
-              role as? String == kAXMenuItemRole as String,
+              let role = role as? String,
+              role == kAXMenuItemRole as String || (!requiresItem && role == kAXMenuRole as String),
               let owner = element(kAXTopLevelUIElementAttribute, of: item),
               let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
               CFEqual(owner, focused), let bounds = bounds(of: owner),
