@@ -1,11 +1,16 @@
 package me.mallows.komado
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -18,6 +23,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -25,6 +31,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.ClipboardCodec
 import me.mallows.komado.protocol.ClipboardOperation
+import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.DisplayInfo
@@ -44,6 +51,7 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 
@@ -677,12 +685,18 @@ class TargetSelectionTest {
     @Test fun changedDisplayRestartsWithNewCoordinatesOnSameConnection() = recoverFromDisplayChange(removed = false)
     @Test fun removedDisplayAllowsAnotherSelectionOnSameConnection() = recoverFromDisplayChange(removed = true)
 
-    @Test fun removedDisplayDuringClipboardSyncReturnsToPickerAndResumesSync() {
+    @Test fun removedDisplayDuringClipboardSyncReturnsToPickerAndResumesSync() =
+        switchDuringClipboardSync(targetDisappeared = true)
+
+    @Test fun appsCanBeChosenWhileClipboardSyncIsWaiting() = switchDuringClipboardSync(targetDisappeared = false)
+
+    private fun switchDuringClipboardSync(targetDisappeared: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
+        val polling = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -691,22 +705,34 @@ class TargetSelectionTest {
             try {
                 val task = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
-                        fun startSync(channel: DataChannel) {
-                            val request = ClipboardCodec.decodeRequest(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals(ClipboardOperation.AutoStart, request.operation)
-                            val reply = ClipboardResponse(request.sequence, ClipboardResult.Started)
-                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                        fun waitForPoll(channel: DataChannel): ClipboardRequest {
+                            val requests = LinkedBlockingQueue<ClipboardRequest>()
+                            channel.registerObserver(object : DataChannel.Observer {
+                                override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                                override fun onStateChange() = Unit
+                                override fun onMessage(buffer: DataChannel.Buffer) {
+                                    val bytes = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
+                                    requests.add(ClipboardCodec.decodeRequest(bytes))
+                                }
+                            })
+                            repeat(4) {
+                                val request = checkNotNull(requests.poll(30, TimeUnit.SECONDS)) { "No automatic clipboard request received" }
+                                if (request.operation == ClipboardOperation.AutoPoll) return request
+                                assertEquals(ClipboardOperation.AutoStart, request.operation)
+                                val reply = ClipboardResponse(request.sequence, ClipboardResult.Started)
+                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                            }
+                            error("Automatic clipboard polling did not start")
                         }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            startSync(channel)
-                            val poll = ClipboardCodec.decodeRequest(channel.nextMessage().get(10, TimeUnit.SECONDS))
-                            assertEquals(ClipboardOperation.AutoPoll, poll.operation)
-                            sendSignal(socket, SignalMessage.TargetUnavailable)
+                            val poll = waitForPoll(channel)
+                            if (targetDisappeared) sendSignal(socket, SignalMessage.TargetUnavailable)
+                            polling.countDown()
                             socket.soTimeout = 5_000
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             socket.soTimeout = 35_000
-                            val late = ClipboardResponse(poll.sequence, ClipboardResult.Unavailable)
+                            val late = ClipboardResponse(poll.sequence, ClipboardResult.Text("Previous clipboard sample"))
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(late)), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -717,24 +743,42 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            startSync(channel)
-                            val poll = ClipboardCodec.decodeRequest(channel.nextMessage().get(10, TimeUnit.SECONDS))
-                            assertEquals(ClipboardOperation.AutoPoll, poll.operation)
-                        }
+                        streamTestVideo(socket, codec = "VP8") { channel -> waitForPoll(channel) }
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     waitForControls()
+                    val initial = "Local clipboard sample"
+                    scenario.onActivity { activity ->
+                        activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Test", initial))
+                    }
                     compose.onNodeWithText(context.getString(R.string.more)).performClick()
                     val clipboard = hasText(context.getString(R.string.clipboard_automatic))
                     compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(clipboard)
-                    compose.onNode(isToggleable() and clipboard).performClick()
-                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    compose.onNode(isToggleable() and clipboard).performClick().assertIsOn()
+                    compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and hasAnyAncestor(isDialog()))
+                        .performSemanticsAction(SemanticsActions.Dismiss)
+                    compose.waitUntil(5_000) {
+                        if (task.isDone) task.get()
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        focused
+                    }
+                    if (!targetDisappeared) {
+                        if (!polling.await(15, TimeUnit.SECONDS)) {
+                            if (task.isDone) task.get()
+                            error("The first clipboard poll did not reach the host")
+                        }
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    }
                     val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    scenario.onActivity { activity ->
+                        val contents = activity.getSystemService(ClipboardManager::class.java).primaryClip
+                        assertEquals(initial, contents?.getItemAt(0)?.text?.toString())
+                    }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
                     task.get(25, TimeUnit.SECONDS)

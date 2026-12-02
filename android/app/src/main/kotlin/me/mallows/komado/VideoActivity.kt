@@ -101,8 +101,12 @@ class VideoActivity : ComponentActivity() {
     private var trackpadEnabled: Boolean
         get() = remote.trackpadEnabled
         set(value) { remote.trackpadEnabled = value }
-    private enum class ClipboardAction { GET, PREPARE_SEND, SEND, AUTO_START, AUTO_POLL, AUTO_PREPARE, AUTO_SEND }
+    private enum class ClipboardAction(val automatic: Boolean) {
+        GET(false), PREPARE_SEND(false), SEND(false),
+        AUTO_START(true), AUTO_POLL(true), AUTO_PREPARE(true), AUTO_SEND(true),
+    }
     private var clipboardAction: ClipboardAction? = null
+    private val manualClipboardPending get() = clipboardAction?.automatic == false
     private var clipboardRequestOnFocus: ClipboardAction? = null
     private var clipboardChangeGuard: ClipboardChangeGuard? = null
     private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -144,7 +148,7 @@ class VideoActivity : ComponentActivity() {
         override fun run() {
             if (!active || !remote.windowSelected || !remote.resizeWindow) return
             if (switching || !firstFrameShown || remote.choosingTarget || remote.displayPicker != null ||
-                clipboardAction != null || media?.hasUnconfirmedText() != false) {
+                manualClipboardPending || media?.hasUnconfirmedText() != false) {
                 mainHandler.postDelayed(this, 500)
                 return
             }
@@ -338,7 +342,7 @@ class VideoActivity : ComponentActivity() {
     private fun beginTargetSwitch(target: Target, preserveWindowSize: Boolean = false) {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
-        if (clipboardAction != null || media?.hasUnconfirmedText() != false ||
+        if (manualClipboardPending || media?.hasUnconfirmedText() != false ||
             (preserveWindowSize && (remote.choosingTarget || remote.displayPicker != null))) {
             if (preserveWindowSize) mainHandler.postDelayed(refreshCapture, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
@@ -366,6 +370,7 @@ class VideoActivity : ComponentActivity() {
         }
         mainHandler.removeCallbacks(resizeForLayout)
         suspendAutomaticClipboard()
+        clipboardAction = null
         clipboardRequestOnFocus = null
         updateControlAvailability()
         remote.status = R.string.switching_target
@@ -638,7 +643,7 @@ class VideoActivity : ComponentActivity() {
                 if (enabled) beginAutomaticClipboard() else suspendAutomaticClipboard()
             },
             resizeWindow = { enabled ->
-                if (clipboardAction != null || media?.hasUnconfirmedText() != false) {
+                if (manualClipboardPending || media?.hasUnconfirmedText() != false) {
                     Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
                 } else {
                     remote.resizeWindow = enabled
@@ -1050,7 +1055,7 @@ class VideoActivity : ComponentActivity() {
     private fun handleClipboardResponse(response: ClipboardResponse) {
         val action = clipboardAction ?: return
         clipboardAction = null
-        if (action in setOf(ClipboardAction.AUTO_START, ClipboardAction.AUTO_POLL, ClipboardAction.AUTO_PREPARE, ClipboardAction.AUTO_SEND)) {
+        if (action.automatic) {
             handleAutomaticClipboardResponse(action, response.result)
             updateControlAvailability()
             return
