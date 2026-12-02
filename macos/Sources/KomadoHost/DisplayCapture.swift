@@ -100,6 +100,7 @@ final class DisplayCapture {
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         let mapsWindowContent: Bool
         if #available(macOS 14, *), filter.style == .window {
+            if #available(macOS 14.2, *) { configuration.includeChildWindows = true }
             // 影が映像に含まれると、ウインドウの境界に合わせた入力座標がずれる。
             configuration.ignoreShadowsSingleWindow = true
             let bounds = filter.contentRect

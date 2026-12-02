@@ -12,11 +12,32 @@ import XCTest
 final class DisplayCaptureTests: XCTestCase {
     @MainActor
     func testWindowMarkerMapsToItsScreenLocation() async throws {
+        try await checkWindowMarkerMapsToItsScreenLocation(attachedSheet: false)
+    }
+
+    @MainActor
+    func testAttachedSheetMarkerMapsToItsScreenLocation() async throws {
+        guard #available(macOS 14.2, *) else { throw XCTSkip("Requires macOS 14.2") }
+        try await checkWindowMarkerMapsToItsScreenLocation(attachedSheet: true)
+    }
+
+    @MainActor
+    private func checkWindowMarkerMapsToItsScreenLocation(attachedSheet: Bool) async throws {
         guard #available(macOS 14, *), CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires macOS 14 and screen capture permission") }
         let window = try makeWindow()
-        defer { window.close() }
-        let marker = WindowMarkerView(frame: try XCTUnwrap(window.contentView).bounds)
-        window.contentView = marker
+        let sheet = attachedSheet ? NSWindow(contentRect: CGRect(x: 0, y: 0, width: 220, height: 130),
+                                             styleMask: [.titled], backing: .buffered, defer: false) : nil
+        sheet?.isReleasedWhenClosed = false
+        defer {
+            if let sheet {
+                if sheet.sheetParent === window { window.endSheet(sheet) }
+                sheet.close()
+            }
+            window.close()
+        }
+        let markerWindow = sheet ?? window
+        let marker = WindowMarkerView(frame: try XCTUnwrap(markerWindow.contentView).bounds)
+        if !attachedSheet { markerWindow.contentView = marker }
         window.hasShadow = true
         window.display()
         let windowID = CGWindowID(window.windowNumber)
@@ -37,6 +58,13 @@ final class DisplayCaptureTests: XCTestCase {
         let route = MediaSessionGate()
         route.connected()
         let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { _ in }
+        if let sheet {
+            window.beginSheet(sheet, completionHandler: nil)
+            // シートの表示アニメーションが終わってから座標を測る目印を描画する。
+            try await Task.sleep(for: .milliseconds(750))
+            sheet.contentView = marker
+            sheet.display()
+        }
         for _ in 0..<50 {
             if renderer.point != nil && capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -47,7 +75,7 @@ final class DisplayCaptureTests: XCTestCase {
         let normalized = try XCTUnwrap(mapping.normalizedContentPoint(x: normalizedFrame.x, y: normalizedFrame.y))
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: capturedWindow.frame))
         let mapped = try XCTUnwrap(geometry.point(x: normalized.x, y: normalized.y, captureRevision: 1))
-        let expected = window.convertPoint(toScreen: marker.convert(marker.center, to: nil))
+        let expected = markerWindow.convertPoint(toScreen: marker.convert(marker.center, to: nil))
         XCTAssertEqual(mapped.x, expected.x, accuracy: 1)
         XCTAssertEqual(mapped.y, CGDisplayBounds(CGMainDisplayID()).height - expected.y, accuracy: 1)
     }

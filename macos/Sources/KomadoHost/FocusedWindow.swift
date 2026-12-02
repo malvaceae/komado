@@ -74,11 +74,18 @@ enum FocusedWindow {
         } else {
             owner = windowAncestor(of: item)
         }
-        guard let owner,
-              let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
-              CFEqual(owner, focused), let bounds = bounds(of: owner),
+        guard let owner, let window = windowOwningSheet(owner),
+              let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              let focused = windowOwningSheet(current), CFEqual(window, focused), let bounds = bounds(of: window),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        return (bounds, owner)
+        return (bounds, window)
+    }
+
+    private static func windowOwningSheet(_ current: AXUIElement) -> AXUIElement? {
+        guard #available(macOS 14.2, *), role(of: current) == kAXSheetRole as String else { return current }
+        guard let owner = windowAncestor(of: current), let pid = processID(of: current),
+              processID(of: owner) == pid else { return nil }
+        return owner
     }
 
     private static func windowAncestor(of item: AXUIElement) -> AXUIElement? {
