@@ -71,38 +71,33 @@ class RemoteVideoRendererTest {
 
     @Test
     fun rendersGeneratedFrameAndReleasesResources() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         val firstFrame = CountDownLatch(1)
         val nextFrame = CountDownLatch(1)
         val rotatedFrame = CountDownLatch(1)
         val rendered = AtomicInteger()
-        val factory = MediaFactory.create(InstrumentationRegistry.getInstrumentation().targetContext)
+        val factory = MediaFactory.create(instrumentation.targetContext)
         val source = factory.createVideoSource(true)
         val track = factory.createVideoTrack("test", source)
         var renderer: RemoteVideoRenderer? = null
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var viewport: VideoViewportState
                 scenario.onActivity { activity ->
+                    viewport = VideoViewportState(activity)
                     renderer = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                         override fun onFirstFrameRendered() {
                             if (rendered.getAndIncrement() == 0) firstFrame.countDown() else nextFrame.countDown()
                         }
                         override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
+                            viewport.setFrameSize(width, height, rotation)
                             if (rotation == 90 && width == 320 && height == 240) rotatedFrame.countDown()
                         }
                     })
-                    val viewport = VideoViewportState(activity)
-                    viewport.setFrameSize(320, 240, 0)
                     activity.setContent { VideoSurface(renderer, viewport, Modifier.fillMaxSize()) }
                     renderer!!.show(track)
                 }
-                compose.waitUntil(10_000) {
-                    var created = false
-                    scenario.onActivity {
-                        val field = RemoteVideoRenderer::class.java.getDeclaredField("view").apply { isAccessible = true }
-                        created = field.get(renderer) != null
-                    }
-                    created
-                }
+                compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
                 try {
                     source.capturerObserver.onCapturerStarted(true)
                     fun sendFrame(u: Int, v: Int, rotation: Int = 0) {
@@ -113,18 +108,30 @@ class RemoteVideoRendererTest {
                         val frame = VideoFrame(buffer, rotation, System.nanoTime())
                         try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
                     }
-                    for (i in 0 until 30) {
-                        sendFrame(220, 110)
-                        if (firstFrame.await(100, TimeUnit.MILLISECONDS)) break
+                    fun awaitColor(matches: (Int) -> Boolean): Boolean {
+                        repeat(30) {
+                            val screenshot = instrumentation.uiAutomation.takeScreenshot()
+                            if (screenshot != null) {
+                                val pixel = screenshot.getPixel(screenshot.width / 2, screenshot.height / 2)
+                                screenshot.recycle()
+                                if (matches(pixel)) return true
+                            }
+                            Thread.sleep(100)
+                        }
+                        return false
                     }
-                    assertTrue("No frame was rendered", firstFrame.await(5, TimeUnit.SECONDS))
+                    sendFrame(220, 110)
+                    compose.waitUntil(5_000) { firstFrame.count == 0L }
+                    assertTrue("The first frame was not visible", awaitColor { Color.blue(it) > Color.red(it) + 40 })
                     var previousView: Any? = null
                     scenario.onActivity {
                         val field = RemoteVideoRenderer::class.java.getDeclaredField("view").apply { isAccessible = true }
                         previousView = field.get(renderer)
                         renderer!!.reset()
+                        viewport.clearFrame()
                         renderer!!.show(track)
                     }
+                    sendFrame(90, 220)
                     compose.waitUntil(10_000) {
                         var changed = false
                         scenario.onActivity {
@@ -134,25 +141,9 @@ class RemoteVideoRendererTest {
                         }
                         changed
                     }
-                    for (i in 0 until 30) {
-                        sendFrame(90, 220)
-                        if (nextFrame.await(100, TimeUnit.MILLISECONDS)) break
-                    }
-                    assertTrue("No frame was rendered after switching", nextFrame.await(5, TimeUnit.SECONDS))
-                    var redVisible = false
-                    repeat(30) {
-                        if (!redVisible) {
-                            sendFrame(90, 220)
-                            Thread.sleep(100)
-                            val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-                            if (screenshot != null) {
-                                val pixel = screenshot.getPixel(screenshot.width / 2, screenshot.height / 2)
-                                redVisible = Color.red(pixel) > 100 && Color.red(pixel) > Color.blue(pixel) + 40
-                                screenshot.recycle()
-                            }
-                        }
-                    }
-                    assertTrue("New video was not visible after switching", redVisible)
+                    compose.waitUntil(5_000) { nextFrame.count == 0L }
+                    assertTrue("New video was not visible after switching",
+                        awaitColor { Color.red(it) > 100 && Color.red(it) > Color.blue(it) + 40 })
                     for (i in 0 until 30) {
                         sendFrame(90, 220, 90)
                         if (rotatedFrame.await(100, TimeUnit.MILLISECONDS)) break

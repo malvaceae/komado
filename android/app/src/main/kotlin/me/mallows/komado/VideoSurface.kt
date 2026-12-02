@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -26,8 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.getstream.webrtc.android.compose.VideoRenderer
-import io.getstream.webrtc.android.compose.VideoScalingType
+import androidx.compose.ui.viewinterop.AndroidView
 
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
@@ -53,24 +51,17 @@ internal fun VideoSurface(renderer: RemoteVideoRenderer?, viewport: VideoViewpor
             } finally { viewport.cancelGesture() }
         }) {
         val video = renderer?.track
-        if (renderer != null && video != null) {
+        val width = viewport.videoWidth
+        val height = viewport.videoHeight
+        if (renderer != null && video != null && width > 0 && height > 0) {
             val generation = renderer.generation
-            val callbacks = remember(renderer, generation) { renderer.eventsFor(generation) }
             val density = LocalDensity.current
             // 表示サイズに合わせてテクスチャを縮小すると、後から拡大しても細部を表示できない。
-            val width = viewport.videoWidth
-            val height = viewport.videoHeight
-            val size = if (width > 0 && height > 0) {
-                with(density) { Modifier.requiredSize(width.toDp(), height.toDp()) }
-            } else Modifier.fillMaxSize()
-            key(generation) {
-                VideoRenderer(videoTrack = video, eglBaseContext = renderer.eglContext,
-                    videoScalingType = VideoScalingType.SCALE_ASPECT_FIT, rendererEvents = callbacks,
-                    onTextureViewCreated = { renderer.onViewCreated(it, video, generation) },
+            val size = with(density) { Modifier.requiredSize(width.toDp(), height.toDp()) }
+            key(generation, video) {
+                AndroidView(factory = { renderer.createView(it, video, generation) },
                     modifier = size.align(Alignment.Center).graphicsLayer {
-                        val fit = if (width > 0 && height > 0) {
-                            minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height)
-                        } else 1f
+                        val fit = minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height)
                         scaleX = fit * viewport.videoScale
                         scaleY = fit * viewport.videoScale
                         translationX = viewport.videoPanX

@@ -37,6 +37,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.webrtc.JavaI420Buffer
+import org.webrtc.RendererCommon
+import org.webrtc.VideoFrame
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -451,14 +454,22 @@ class VideoSurfaceInputTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val clicks = mutableListOf<Offset>()
                 scenario.onActivity { activity ->
-                    renderer = RemoteVideoRenderer()
                     val viewport = VideoViewportState(activity).apply {
                         contentDescription = label
                         onVideoTap = { x, y -> clicks.add(Offset(x, y)) }
                     }
+                    renderer = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() = Unit
+                        override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
+                            viewport.setFrameSize(width, height, rotation)
+                        }
+                    })
                     activity.setContent { VideoSurface(renderer, viewport, Modifier.size(300.dp)) }
                     renderer!!.show(track)
                 }
+                source.capturerObserver.onCapturerStarted(true)
+                val frame = VideoFrame(JavaI420Buffer.allocate(320, 240), 0, System.nanoTime())
+                try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
                 compose.waitUntil(TimeUnit.SECONDS.toMillis(10)) {
                     var attached = false
                     scenario.onActivity {
@@ -473,6 +484,7 @@ class VideoSurfaceInputTest {
             }
         } finally {
             renderer?.let { InstrumentationRegistry.getInstrumentation().runOnMainSync { it.close() } }
+            source.capturerObserver.onCapturerStopped()
             track.dispose(); source.dispose(); factory.dispose()
         }
     }

@@ -10,9 +10,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":security"))
     implementation("io.getstream:stream-webrtc-android:1.3.10")
-    implementation("io.getstream:stream-webrtc-android-compose:1.3.10") {
-        exclude(group = "androidx.compose.material", module = "material")
-    }
+    implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.core:core:1.18.0")
     implementation("androidx.camera:camera-camera2:1.6.2")
