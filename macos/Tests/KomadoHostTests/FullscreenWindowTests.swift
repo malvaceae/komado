@@ -129,7 +129,8 @@ final class FullscreenWindowTests: XCTestCase {
         let mapping = try XCTUnwrap(capture.frameMapping)
         XCTAssertGreaterThan(frames.value, 0)
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: activeWindow.frame))
-        let click = PointerClick(sequence: 1, captureRevision: 1, x: 500_000, y: 500_000, button: .left)
+        // ウインドウ全体を占めるボタンの左側を押し、画面中央の通知を避ける。
+        let click = PointerClick(sequence: 1, captureRevision: 1, x: 200_000, y: 500_000, button: .left)
         var validator = PointerClickValidator()
         let point = try XCTUnwrap(validator.point(for: click, in: geometry, mapping: mapping))
         let hit = try XCTUnwrap(ControlWindowSnapshot.at(point), "The test button must have a window at the click position")
