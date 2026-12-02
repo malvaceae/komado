@@ -12,8 +12,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -165,7 +168,15 @@ class ApplicationWindowSelectionTest {
                 Pairing(deviceId.toString(), fingerprint, alias))))
             val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
                 .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-            ActivityScenario.launch<VideoActivity>(intent).use {
+            ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                fun keyboardVisible(): Boolean {
+                    var visible = false
+                    scenario.onActivity { activity ->
+                        val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                        visible = (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
+                    }
+                    return visible
+                }
                 assertTrue(watching.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithText("First").assertIsDisplayed()
                 compose.onNodeWithText("Second").assertIsDisplayed()
@@ -177,10 +188,15 @@ class ApplicationWindowSelectionTest {
                 val heading = compose.onNodeWithText(context.getString(R.string.applications)).getUnclippedBoundsInRoot()
                 assertTrue(heading.top >= search.bottom || heading.right <= search.left)
                 compose.onNodeWithText("Resident").assertDoesNotExist()
-                compose.onNodeWithText(context.getString(R.string.application_search)).performTextInput("Second")
+                val searchField = compose.onNodeWithText(context.getString(R.string.application_search))
+                searchField.performClick()
+                compose.waitUntil(5_000) { keyboardVisible() }
+                searchField.performTextInput("Second")
+                searchField.performImeAction()
+                compose.waitUntil(5_000) { !keyboardVisible() }
                 compose.onNodeWithText("First").assertDoesNotExist()
                 assertEquals(2, compose.onAllNodesWithText("Second").fetchSemanticsNodes().size)
-                compose.onNodeWithText(context.getString(R.string.application_search)).performTextClearance()
+                searchField.performTextClearance()
                 update.countDown()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Third").fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(10_000) {
