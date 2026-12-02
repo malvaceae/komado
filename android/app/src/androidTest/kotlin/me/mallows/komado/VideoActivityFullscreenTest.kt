@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -102,7 +103,9 @@ class VideoActivityFullscreenTest {
         val replacement = WindowInfo(7, 320, 240, "Editor", "Replacement document", true, 42)
         withVideoSession(windowAfterRemoval = replacement) { scenario, removeTarget ->
             compose.withRestoredOrientation(scenario) {
+                compose.waitUntil(5_000) { keepsScreenOn(scenario) }
                 enterFullscreen()
+                assertTrue(keepsScreenOn(scenario))
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 compose.waitUntil(10_000) {
                     var landscape = false
@@ -113,10 +116,11 @@ class VideoActivityFullscreenTest {
                 removeTarget.countDown()
                 val window = hasText(replacement.title)
                 compose.waitUntil(15_000) { compose.onAllNodes(window).fetchSemanticsNodes().isNotEmpty() }
-                compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = true) }
+                compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = true) && !keepsScreenOn(scenario) }
                 compose.onNode(window).performClick()
                 val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                 compose.waitUntil(20_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(5_000) { keepsScreenOn(scenario) }
                 textNode(R.string.exit_fullscreen).assertDoesNotExist()
                 textNode(R.string.more).assertIsDisplayed()
                 compose.onNode(keyboard).performClick()
@@ -302,6 +306,12 @@ class VideoActivityFullscreenTest {
     }
 
     private fun textNode(id: Int) = compose.onNodeWithText(context.getString(id))
+
+    private fun keepsScreenOn(scenario: ActivityScenario<VideoActivity>): Boolean {
+        var keepsScreenOn = false
+        scenario.onActivity { keepsScreenOn = it.window.decorView.allViews.any { view -> view.keepScreenOn } }
+        return keepsScreenOn
+    }
 
     private fun systemBarsMatch(scenario: ActivityScenario<VideoActivity>, visible: Boolean): Boolean {
         var matches = false

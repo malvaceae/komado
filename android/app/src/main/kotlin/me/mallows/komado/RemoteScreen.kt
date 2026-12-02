@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -129,7 +130,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     BackHandler(enabled = state.fullscreen || state.videoReady) {
         if (state.fullscreen) actions.fullscreen(false) else actions.back()
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
         val landscape = maxWidth > maxHeight
         Scaffold(modifier = Modifier.imePadding(), topBar = {
             if (!state.fullscreen && !landscape) TopAppBar(title = {
