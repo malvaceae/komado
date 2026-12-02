@@ -26,8 +26,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.network.DeviceAuthenticationRejected
 import me.mallows.komado.network.HostPermissionException
+import me.mallows.komado.network.HostSessionEndedException
 import me.mallows.komado.network.HostSessionInactiveException
 import me.mallows.komado.protocol.HostPermission
+import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
@@ -234,6 +236,10 @@ class VideoActivity : ComponentActivity() {
             } catch (error: Exception) {
                 runOnUiThread {
                     if (!active) return@runOnUiThread
+                    if (error is HostSessionEndedException) {
+                        stopAfterFailure(error)
+                        return@runOnUiThread
+                    }
                     stopAfterAuthenticationFailure(registrationError(error))
                     if (error is SocketException || error is SocketTimeoutException || error is UnknownHostException) {
                         remote.status = R.string.mac_connection_failed
@@ -284,13 +290,12 @@ class VideoActivity : ComponentActivity() {
             if (targetState != null) signalingFailed(established, error)
             else runOnUiThread {
                 if (isCurrent(established)) {
-                    stopSession(failed = true)
                     val message = when (target) {
                         is Selection.Display -> R.string.screen_selection_failed
                         is Selection.Window, Picker.WINDOWS -> R.string.window_selection_failed
                         else -> R.string.application_selection_failed
                     }
-                    remote.status = failureStatus(error, message)
+                    stopAfterFailure(error, message)
                 }
             }
         }
@@ -413,7 +418,7 @@ class VideoActivity : ComponentActivity() {
     private fun prepareLaunchableApplications(established: AuthenticatedHostConnection, wholeApplication: Boolean = false) {
         showProgress(R.string.launch_list_waiting)
         val applications = try { established.listLaunchableApplications() } catch (error: Exception) {
-            runOnUiThread { if (active) { stopSession(failed = true); remote.status = failureStatus(error, R.string.application_selection_failed) } }
+            runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, R.string.application_selection_failed) }
             return
         }
         runOnUiThread { if (active) chooseApplication(established, applications, launchable = true, wholeApplication = wholeApplication) }
@@ -529,7 +534,10 @@ class VideoActivity : ComponentActivity() {
                         picker.loading = true
                         executor.execute {
                             if (launchable) {
-                                val success = try { established.launchApplication(application.id) } catch (_: Exception) { showFailure(); return@execute }
+                                val success = try { established.launchApplication(application.id) } catch (error: Exception) {
+                                    showFailure(established, error)
+                                    return@execute
+                                }
                                 runOnUiThread { if (active) Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show() }
                                 if (success) prepareTarget(established, if (wholeApplication) Picker.APPLICATIONS else Picker.WINDOWS)
                                 else prepareLaunchableApplications(established, wholeApplication)
@@ -554,8 +562,8 @@ class VideoActivity : ComponentActivity() {
             if (!active || picker.cancelled.get()) return@execute
             val bytes = try {
                 if (picker.launchable) established.launchableApplicationIcon(application.id) else established.applicationIcon(application.id)
-            } catch (_: Exception) {
-                if (!picker.cancelled.get()) showFailure()
+            } catch (error: Exception) {
+                if (!picker.cancelled.get()) showFailure(established, error)
                 return@execute
             }
             val bitmap = decodeIcon(bytes) ?: return@execute
@@ -780,6 +788,10 @@ class VideoActivity : ComponentActivity() {
 
     private fun failureStatus(error: Throwable, fallback: Int): Int = when (error) {
         is HostSessionInactiveException -> R.string.mac_session_inactive
+        is HostSessionEndedException -> when (error.reason) {
+            HostSessionEndReason.HOST_STOPPED -> R.string.mac_sharing_stopped
+            HostSessionEndReason.CAPTURE_FAILED -> R.string.mac_capture_failed
+        }
         is HostPermissionException -> when (error.permission) {
             HostPermission.SCREEN_RECORDING -> R.string.mac_screen_recording_required
             HostPermission.ACCESSIBILITY -> R.string.mac_accessibility_required
@@ -790,12 +802,13 @@ class VideoActivity : ComponentActivity() {
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Throwable, fallback: Int? = null) {
         if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
-        else runOnUiThread {
-            if (isCurrent(established)) {
-                stopSession(failed = true)
-                remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
-            }
-        }
+        else runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, fallback) }
+    }
+
+    private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
+        val stoppedByHost = error is HostSessionEndedException && error.reason == HostSessionEndReason.HOST_STOPPED
+        stopSession(failed = !stoppedByHost)
+        remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
     }
 
     private fun firstFrameTimedOut() {
@@ -880,7 +893,9 @@ class VideoActivity : ComponentActivity() {
                 else runOnUiThread {
                     if (active && targetState === attempt) {
                         val message = registrationError(error)
-                        if (message != null || error is SSLHandshakeException || error is SecurityException) {
+                        if (error is HostSessionEndedException) {
+                            stopAfterFailure(error)
+                        } else if (message != null || error is SSLHandshakeException || error is SecurityException) {
                             stopAfterAuthenticationFailure(message)
                         } else {
                             remote.status = R.string.screen_reconnecting
@@ -947,8 +962,8 @@ class VideoActivity : ComponentActivity() {
         if (message != null) remote.status = message
     }
 
-    private fun showFailure() {
-        runOnUiThread { if (active) stopSession(failed = true) }
+    private fun showFailure(established: AuthenticatedHostConnection, error: Throwable) {
+        runOnUiThread { if (isCurrent(established)) stopAfterFailure(error) }
     }
 
     private fun showProgress(message: Int) {

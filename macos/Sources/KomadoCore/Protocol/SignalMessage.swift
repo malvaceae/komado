@@ -48,6 +48,10 @@ public enum HostPermission: String, Error, Sendable {
     case screenRecording, accessibility
 }
 
+public enum HostSessionEndReason: String, Sendable {
+    case hostStopped, captureFailed
+}
+
 public enum WindowAction: String, Sendable {
     case minimize, restore, close
 }
@@ -90,6 +94,7 @@ public enum SignalMessage: Equatable, Sendable {
     case captureChanged
     case permissionRequired(HostPermission)
     case sessionInactive
+    case sessionEnded(HostSessionEndReason)
     case resumeCheck
     case resumeAllowed
     case resumeDenied
@@ -238,6 +243,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "session.inactive":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .sessionInactive
+        case "session.ended":
+            guard fields.count == 3, let reason = HostSessionEndReason(rawValue: fields[2]) else { throw MessageError.invalid }
+            return .sessionEnded(reason)
         case "target.unavailable":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .targetUnavailable
@@ -337,6 +345,7 @@ public enum SignalMessage: Equatable, Sendable {
         case .stopMedia: fields = ["1", "media.stop"]
         case let .permissionRequired(permission): fields = ["1", "permission.required", permission.rawValue]
         case .sessionInactive: fields = ["1", "session.inactive"]
+        case let .sessionEnded(reason): fields = ["1", "session.ended", reason.rawValue]
         case .targetUnavailable: fields = ["1", "target.unavailable"]
         case .mediaStopped: fields = ["1", "media.stopped"]
         case .captureChanged: fields = ["1", "capture.changed"]

@@ -20,6 +20,10 @@ enum class HostPermission(val wireName: String) {
     SCREEN_RECORDING("screenRecording"), ACCESSIBILITY("accessibility")
 }
 
+enum class HostSessionEndReason(val wireName: String) {
+    HOST_STOPPED("hostStopped"), CAPTURE_FAILED("captureFailed")
+}
+
 sealed interface SignalMessage {
     data class Pair(val name: String, val invitation: ByteArray, val publicKeyDER: ByteArray) : SignalMessage
     data class Authenticate(val deviceID: UUID) : SignalMessage
@@ -59,6 +63,7 @@ sealed interface SignalMessage {
     data object StopMedia : SignalMessage
     data class PermissionRequired(val permission: HostPermission) : SignalMessage
     data object SessionInactive : SignalMessage
+    data class SessionEnded(val reason: HostSessionEndReason) : SignalMessage
     data object TargetUnavailable : SignalMessage
     data object MediaStopped : SignalMessage
     data object CaptureChanged : SignalMessage
@@ -240,6 +245,11 @@ object SignalMessageCodec {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.SessionInactive
                 }
+                "session.ended" -> {
+                    if (fields.size != 3) throw MessageException()
+                    val reason = HostSessionEndReason.entries.firstOrNull { it.wireName == fields[2] } ?: throw MessageException()
+                    SignalMessage.SessionEnded(reason)
+                }
                 "target.unavailable" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.TargetUnavailable
@@ -342,6 +352,7 @@ object SignalMessageCodec {
             SignalMessage.StopMedia -> listOf("1", "media.stop")
             is SignalMessage.PermissionRequired -> listOf("1", "permission.required", message.permission.wireName)
             SignalMessage.SessionInactive -> listOf("1", "session.inactive")
+            is SignalMessage.SessionEnded -> listOf("1", "session.ended", message.reason.wireName)
             SignalMessage.TargetUnavailable -> listOf("1", "target.unavailable")
             SignalMessage.MediaStopped -> listOf("1", "media.stopped")
             SignalMessage.CaptureChanged -> listOf("1", "capture.changed")

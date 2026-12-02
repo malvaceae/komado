@@ -190,6 +190,12 @@
     },
     {
       "type": "array",
+      "description": "The authenticated host closes the connection after stopping sharing or when screen capture fails.",
+      "prefixItems": [{ "const": "1" }, { "const": "session.ended" }, { "enum": ["hostStopped", "captureFailed"] }],
+      "minItems": 3, "maxItems": 3, "items": false
+    },
+    {
+      "type": "array",
       "description": "The host sends target.unavailable instead of an offer when a listed target has disappeared, or after the answer if capture cannot start for that target. After the answer the client stops media before requesting a new list.",
       "prefixItems": [{ "const": "1" }, { "enum": ["media.stopped", "capture.changed", "target.unavailable"] }],
       "minItems": 2, "maxItems": 2, "items": false

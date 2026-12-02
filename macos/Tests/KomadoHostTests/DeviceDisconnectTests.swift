@@ -11,11 +11,15 @@ final class DeviceDisconnectTests: XCTestCase {
         try await checkDisconnect(notice: nil)
     }
 
+    @MainActor func testStopListeningNotifiesAuthenticatedDeviceAndRejectsAutomaticResume() async throws {
+        try await checkDisconnect(notice: nil, stopListening: true)
+    }
+
     @MainActor func testScreenRecordingPermissionNoticeAndDeniedResume() async throws {
         try await checkDisconnect(notice: .permissionRequired(.screenRecording))
     }
 
-    @MainActor private func checkDisconnect(notice: SignalMessage?) async throws {
+    @MainActor private func checkDisconnect(notice: SignalMessage?, stopListening: Bool = false) async throws {
         let service = "me.mallows.komado.test.disconnect.\(UUID().uuidString)"
         let registryService = "\(service).devices"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
@@ -67,21 +71,29 @@ final class DeviceDisconnectTests: XCTestCase {
         let allowed = try await first.receive()
         XCTAssertEqual(allowed, .resumeAllowed)
         model.allowClipboardSharing = true
-        await model.disconnectDevice(notifying: notice)
-        if let notice {
-            let received = try await first.receive()
-            XCTAssertEqual(received, notice)
-        }
+        if stopListening { await model.stop() }
+        else if let notice { await model.disconnectDevice(notifying: notice) }
+        else { await model.disconnectDevice() }
+        let received = try await first.receive()
+        XCTAssertEqual(received, notice ?? .sessionEnded(.hostStopped))
         for _ in 0..<100 {
             if model.connectedDevice == nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertNil(model.connectedDevice)
-        XCTAssertTrue(model.running)
-        XCTAssertTrue(model.ready)
+        XCTAssertEqual(model.running, !stopListening)
+        XCTAssertEqual(model.ready, !stopListening)
         XCTAssertFalse(model.allowClipboardSharing)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
         XCTAssertNotNil(try registry.find(id: device.id))
+        if stopListening {
+            await model.start()
+            for _ in 0..<100 {
+                if model.ready { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(model.ready)
+        }
         let second = DisconnectTestPeer(host: endpoint.address, port: endpoint.port, fingerprint: fingerprint)
         defer { second.close() }
         try await second.authenticate(device.id, key: key)

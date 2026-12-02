@@ -22,6 +22,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
+import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
@@ -85,7 +86,7 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    @Test fun hostStoppingSharingExitsFullscreenAndExplainsWhy() {
+    @Test fun hostDecliningResumeExitsFullscreenAndExplainsWhy() {
         withVideoSession(denyResume = true) { _, disconnect ->
             enterFullscreen()
             textNode(R.string.exit_fullscreen).assertIsDisplayed()
@@ -136,6 +137,15 @@ class VideoActivityFullscreenTest {
         checkSharingEndsWithNotice(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
     }
 
+    @Test fun hostStoppingSharingExitsFullscreenWithoutReconnecting() {
+        checkSharingEndsWithNotice(SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED),
+            R.string.mac_sharing_stopped, canRetry = false)
+    }
+
+    @Test fun captureFailureExitsFullscreenAndShowsCaptureInstructions() {
+        checkSharingEndsWithNotice(SignalMessage.SessionEnded(HostSessionEndReason.CAPTURE_FAILED), R.string.mac_capture_failed)
+    }
+
     @Test fun accessibilityPermissionLossShowsInstructionsWithUnconfirmedText() {
         val text = "確認用"
         withVideoSession(endNotice = SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY),
@@ -174,7 +184,7 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    private fun checkSharingEndsWithNotice(notice: SignalMessage, message: Int) {
+    private fun checkSharingEndsWithNotice(notice: SignalMessage, message: Int, canRetry: Boolean = true) {
         withVideoSession(endNotice = notice) { _, disconnect ->
             enterFullscreen()
             textNode(R.string.exit_fullscreen).assertIsDisplayed()
@@ -183,7 +193,8 @@ class VideoActivityFullscreenTest {
             compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(prompt).assertIsDisplayed()
             textNode(R.string.exit_fullscreen).assertDoesNotExist()
-            textNode(R.string.retry_application_selection).assertIsDisplayed()
+            if (canRetry) textNode(R.string.retry_application_selection).assertIsDisplayed()
+            else textNode(R.string.retry_application_selection).assertDoesNotExist()
         }
     }
 

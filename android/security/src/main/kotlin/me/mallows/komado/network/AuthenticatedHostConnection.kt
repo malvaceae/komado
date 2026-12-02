@@ -1,6 +1,7 @@
 package me.mallows.komado.network
 
 import me.mallows.komado.protocol.HostPermission
+import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.SignalFrame
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SignalMessageCodec
@@ -31,6 +32,7 @@ class DeviceAuthenticationRejected : SecurityException("The host rejected device
 
 class HostSessionInactiveException : IOException("Host user session is inactive")
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
+class HostSessionEndedException(val reason: HostSessionEndReason) : IOException("Host ended the session")
 
 class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
@@ -570,6 +572,7 @@ class AuthenticatedHostConnection private constructor(
             return SignalMessageCodec.decode(payload).also {
                 if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
                 if (it == SignalMessage.SessionInactive) throw HostSessionInactiveException()
+                if (it is SignalMessage.SessionEnded) throw HostSessionEndedException(it.reason)
             }
         }
 

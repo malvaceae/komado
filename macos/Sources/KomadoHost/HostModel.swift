@@ -291,6 +291,9 @@ final class HostModel: ObservableObject {
         settings.removeObject(forKey: Self.restoreListeningKey)
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
+        let peer = mediaSession
+        peer?.audioCapture.setEnabled(false)
+        mediaSession = nil
         let cleanup = stopMedia()
         allowClipboardSharing = false
         let current = server
@@ -307,14 +310,15 @@ final class HostModel: ObservableObject {
         invitationGeneration = UUID()
         invitationExpiry?.cancel()
         invitationExpiry = nil
-        if let current { await current.stop() }
+        if let current { await current.stop(notifying: .sessionEnded(.hostStopped)) }
+        peer?.close()
         _ = await cleanup?.value
         if let invitationCleanup { await invitationCleanup.value }
         try? await pairing.cancelInvitation()
         refresh()
     }
 
-    func disconnectDevice(notifying notice: SignalMessage? = nil) async {
+    func disconnectDevice(notifying notice: SignalMessage = .sessionEnded(.hostStopped)) async {
         guard let connection = connectedSession, let current = server else { return }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
@@ -731,6 +735,8 @@ final class HostModel: ObservableObject {
                 case .userStopped, .permissionRequired:
                     route.endCapture()
                     onStopped(reason)
+                case .failed where error is SCStreamError || error is DisplayCapture.CaptureError:
+                    await self?.screenConfigurationChanged(id: id, stopped: .failed)
                 case .audioUnavailable, .failed:
                     if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
                 }
@@ -765,7 +771,7 @@ final class HostModel: ObservableObject {
             default: break
             }
             error = .capture
-            await disconnectDevice()
+            await disconnectDevice(notifying: .sessionEnded(.captureFailed))
             return
         case .sourceUnavailable, .audioUnavailable, nil: break
         }

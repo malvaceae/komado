@@ -137,7 +137,7 @@ public actor SignalingServer {
         for (id, slot) in listeners { startListener(id: id, slot: slot) }
     }
 
-    public func stop() async {
+    public func stop(notifying notice: SignalMessage? = nil) async {
         guard !stopped else { return }
         stopped = true
         retry?.cancel()
@@ -147,7 +147,10 @@ public actor SignalingServer {
         listeners.removeAll()
         let current = active
         active = nil
-        if let current { await current.session.close() }
+        if let current {
+            if let notice { await current.session.end(with: notice) }
+            else { await current.session.close() }
+        }
         onEvent(.stopped)
     }
 
