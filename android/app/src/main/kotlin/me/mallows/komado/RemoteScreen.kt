@@ -79,7 +79,7 @@ internal class RemoteScreenState {
     var controlMode by mutableStateOf(false)
     var available by mutableStateOf(false)
     var videoReady by mutableStateOf(false)
-    var retryAvailable by mutableStateOf(false)
+    var retryLabel by mutableStateOf<Int?>(null)
     var zoomAvailable by mutableStateOf(false)
     var trackpadAvailable by mutableStateOf(false)
     var trackpadEnabled by mutableStateOf(false)
@@ -172,8 +172,10 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Text(stringResource(R.string.text_delivery_unconfirmed), Modifier.padding(top = 8.dp),
                             style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     }
-                    if (state.retryAvailable) Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
-                        Text(stringResource(R.string.retry_application_selection))
+                    state.retryLabel?.let { label ->
+                        Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
+                            Text(stringResource(label))
+                        }
                     }
                 }
                 if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)

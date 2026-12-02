@@ -108,9 +108,12 @@
     <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
     <string name="mac_accessibility_required">Macのシステム設定で、Komadoにアクセシビリティを許可してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。ホームに戻り、MacのQRコードで登録し直してください。</string>
+    <string name="device_signing_key_unavailable">端末の登録に使う鍵を利用できません。ホームに戻り、古い登録を削除してからMacのQRコードで登録し直してください。</string>
     <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、古い登録を削除し、新しいQRコードを読み取ってください。</string>
+    <string name="mac_connection_failed">Macに接続できませんでした。ネットワーク接続と、MacのKomadoで「接続を受け付ける」がオンになっていることを確認してください。</string>
     <string name="screen_failed">画面に接続できませんでした。</string>
     <string name="first_frame_unavailable">Macで画面共有を開始しましたが、映像を表示できませんでした。</string>
+    <string name="retry_connection">接続し直す</string>
     <string name="retry_application_selection">アプリを選び直す</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>

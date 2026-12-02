@@ -49,6 +49,10 @@ import org.webrtc.VideoTrack
 import java.io.EOFException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.InvalidKeyException
+import java.security.KeyStoreException
+import java.security.UnrecoverableKeyException
 import java.security.cert.CertificateException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -228,7 +232,14 @@ class VideoActivity : ComponentActivity() {
                 runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
                 prepareTarget(established, target)
             } catch (error: Exception) {
-                runOnUiThread { if (active) stopAfterAuthenticationFailure(registrationError(error)) }
+                runOnUiThread {
+                    if (!active) return@runOnUiThread
+                    stopAfterAuthenticationFailure(registrationError(error))
+                    if (error is SocketException || error is SocketTimeoutException || error is UnknownHostException) {
+                        remote.status = R.string.mac_connection_failed
+                        remote.retryLabel = R.string.retry_connection
+                    }
+                }
             }
         }
     }
@@ -924,17 +935,16 @@ class VideoActivity : ComponentActivity() {
 
     private fun registrationError(error: Exception): Int? = when {
         error is DeviceAuthenticationRejected -> R.string.device_authentication_rejected
+        error is KeyStoreException || error is UnrecoverableKeyException || error is InvalidKeyException ->
+            R.string.device_signing_key_unavailable
         error is SSLHandshakeException && generateSequence<Throwable>(error) { it.cause }.any { it is CertificateException } ->
             R.string.host_certificate_untrusted
         else -> null
     }
 
     private fun stopAfterAuthenticationFailure(message: Int?) {
-        stopSession(failed = true)
-        if (message != null) {
-            remote.retryAvailable = false
-            remote.status = message
-        }
+        stopSession(failed = true, offerRetry = message == null)
+        if (message != null) remote.status = message
     }
 
     private fun showFailure() {
@@ -1338,7 +1348,7 @@ class VideoActivity : ComponentActivity() {
         keyboard?.close()
         keyboard = null
         remote.zoomAvailable = false
-        remote.retryAvailable = offerRetry && sessionHost != null
+        remote.retryLabel = if (offerRetry && sessionHost != null) R.string.retry_application_selection else null
         runCatching { renderer?.close() }
         renderer = null
         remote.status = if (remote.textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed
