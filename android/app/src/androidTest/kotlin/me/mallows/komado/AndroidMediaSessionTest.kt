@@ -298,6 +298,7 @@ class AndroidMediaSessionTest {
         val remoteVideo = CompletableFuture<VideoTrack>()
         val frames = CountDownLatch(1)
         val captureReady = CountDownLatch(1)
+        val clickBlocked = CountDownLatch(1)
         val failed = CountDownLatch(1)
         val transportFailed = CountDownLatch(1)
         val textUnconfirmed = CountDownLatch(1)
@@ -320,6 +321,7 @@ class AndroidMediaSessionTest {
                     override fun onAnswer(sdp: String) { answer.complete(sdp) }
                     override fun onCaptureReady(revision: Long) { if (revision == 1L) captureReady.countDown() }
                     override fun onTextRejected(partial: Boolean) { textRejected.add(partial) }
+                    override fun onPointerClickBlocked() { clickBlocked.countDown() }
                     override fun onClipboardResponse(response: ClipboardResponse) {
                         if (response.sequence == 9L) clipboardGetReply.complete(response)
                         if (response.sequence == 10L) clipboardPrepareReply.complete(response)
@@ -382,6 +384,9 @@ class AndroidMediaSessionTest {
                 assertTrue(!current.sendMove(move))
             }
             assertTrue(clickReceived.get(5, TimeUnit.SECONDS) == click)
+            val blockedNotice = "[\"1\",\"pointer.click.blocked\"]".toByteArray()
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(blockedNotice), false)))
+            assertTrue("Blocked click notice was not received", clickBlocked.await(5, TimeUnit.SECONDS))
             assertEquals(text, textReceived.get(5, TimeUnit.SECONDS))
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).hasUnconfirmedText()) }
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))), false)))

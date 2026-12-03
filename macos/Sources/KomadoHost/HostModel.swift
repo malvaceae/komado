@@ -982,6 +982,9 @@ final class HostModel: ObservableObject {
                         allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
                                                                focusedElement: owner.element, windows: windows)
                     } else { allowed = false }
+                    if !allowed, case .click = input, let hit, hit.id != current.id, current.bounds.contains(point) {
+                        route.whileConnected { mediaSession?.notifyPointerClickBlocked() }
+                    }
                 } else { allowed = false }
             case .clipboard: allowed = false
             }

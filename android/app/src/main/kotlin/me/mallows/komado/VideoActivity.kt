@@ -785,6 +785,10 @@ class VideoActivity : ComponentActivity() {
                             val message = if (partial) R.string.text_partially_rejected else R.string.text_rejected
                             Toast.makeText(this@VideoActivity, message, Toast.LENGTH_LONG).show()
                         }
+                        override fun onPointerClickBlocked() {
+                            if (!isCurrent(established) || media !== owner || switching || !firstFrameShown) return
+                            Toast.makeText(this@VideoActivity, R.string.pointer_click_blocked, Toast.LENGTH_SHORT).show()
+                        }
                         override fun onClipboardResponse(response: ClipboardResponse) {
                             if (isCurrent(established) && media === owner) handleClipboardResponse(response)
                         }

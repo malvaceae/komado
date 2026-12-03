@@ -1,0 +1,11 @@
+{
+  "valid": ["[\"1\",\"pointer.click.blocked\"]"],
+  "invalid": [
+    "[1,\"pointer.click.blocked\"]",
+    "[\"1\",\"pointer.click.blocked\",\"2\"]",
+    "[\"1\",\"pointer.click.blocked\",]",
+    "[\"1\",\"pointer.click.blocked\"] []",
+    "[\"2\",\"pointer.click.blocked\"]",
+    "[\"1\",\"pointer.click\"]"
+  ]
+}

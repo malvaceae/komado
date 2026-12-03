@@ -21,6 +21,7 @@ final class HostMediaSession {
     private var pendingRevision: UInt64?
     private var announced = false
     private var announceTimeout: Task<Void, Never>?
+    private var nextPointerNotice: ContinuousClock.Instant?
 
     var sendsVP8: Bool { videoSender.parameters.codecs.first?.name == "VP8" }
 
@@ -107,6 +108,14 @@ final class HostMediaSession {
         guard state == .answerApplied, announced, dataChannel.readyState == .open,
               let data = try? result.encode() else { return false }
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
+    }
+
+    func notifyPointerClickBlocked() {
+        let now = ContinuousClock.now
+        guard state == .answerApplied, announced, dataChannel.readyState == .open,
+              nextPointerNotice.map({ now >= $0 }) ?? true else { return }
+        nextPointerNotice = now + .seconds(3)
+        _ = dataChannel.sendData(LKRTCDataBuffer(data: PointerClickBlocked.message, isBinary: false))
     }
 
     func makeOffer() async throws -> String {
