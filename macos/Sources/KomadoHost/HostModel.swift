@@ -1047,7 +1047,8 @@ final class HostModel: ObservableObject {
             if let application = controlApplication {
                 guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
                       (running.bundleIdentifier ?? "") == application.bundleIdentifier else {
-                    mediaFailed(id: id)
+                    route.endCapture()
+                    Task { [weak self] in await self?.invalidateCapture(id: id, unavailable: true) }
                     return
                 }
                 let allowed: Bool
