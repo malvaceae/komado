@@ -7,6 +7,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -117,6 +119,7 @@ class ApplicationWindowSelectionTest {
         }
         val watchingAfterSelection = CountDownLatch(1)
         val update = CountDownLatch(1)
+        val selectionChecked = CountDownLatch(1)
         val first = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
         val second = WindowInfo(2, 300, 200, "Editor", "Second", true, 123)
         val third = WindowInfo(3, 300, 200, "Browser", "Third", true, 456)
@@ -147,7 +150,7 @@ class ApplicationWindowSelectionTest {
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first, second)))
-                    assertEquals(SignalMessage.StartWindow(second.id), receiveSignal(socket))
+                    assertEquals(SignalMessage.StartWindowControl(second.id), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.TargetUnavailable)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
@@ -160,14 +163,15 @@ class ApplicationWindowSelectionTest {
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
-                    assertEquals(SignalMessage.StartWindow(1), receiveSignal(socket))
+                    assertEquals(SignalMessage.StartWindowControl(1), receiveSignal(socket))
+                    assertTrue(selectionChecked.await(10, TimeUnit.SECONDS))
                 }
             }
             val fingerprint = server.fingerprint.joinToString("") { "%02X".format(it) }
             assertTrue(HostStore(context).add(Host(hostId, "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(deviceId.toString(), fingerprint, alias))))
             val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
-                .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
             ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                 fun keyboardVisible(): Boolean {
                     var visible = false
@@ -211,11 +215,18 @@ class ApplicationWindowSelectionTest {
                 compose.onNodeWithText("Second").performClick()
                 assertTrue(watchingAfterSelection.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithText("Second").assertDoesNotExist()
-                compose.onNodeWithText("First").performClick()
+                val restoredSearch = compose.onNodeWithText(context.getString(R.string.application_search))
+                restoredSearch.performClick()
+                compose.waitUntil(5_000) { keyboardVisible() }
+                restoredSearch.performTextInput("First")
+                compose.onNode(hasText("First") and !hasSetTextAction()).performClick()
+                compose.waitUntil(5_000) { !keyboardVisible() }
+                selectionChecked.countDown()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {
             update.countDown()
+            selectionChecked.countDown()
             server.close()
             executor.shutdownNow()
             executor.awaitTermination(10, TimeUnit.SECONDS)

@@ -594,6 +594,7 @@ class VideoActivity : ComponentActivity() {
         windowPicker = null
         stopWindowWatch()
         if (showingApplicationPicker) {
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
             showingApplicationPicker = false
             renderRemoteScreen()
         }
