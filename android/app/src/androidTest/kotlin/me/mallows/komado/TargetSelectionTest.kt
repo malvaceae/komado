@@ -505,6 +505,8 @@ class TargetSelectionTest {
 
     @Test fun systemBackWhileWaitingForAnOfferReturnsToApps() = cancelWhileOpening(beforeOffer = true)
     @Test fun toolbarBackBeforeTheFirstFrameReturnsToApps() = cancelWhileOpening(beforeOffer = false)
+    @Test fun secondBackClosesTheConnectionBeforeTheOffer() = cancelWhileOpening(beforeOffer = true, leaveAfterBack = true)
+    @Test fun secondBackClosesTheConnectionBeforeTheStopResponse() = cancelWhileOpening(beforeOffer = false, leaveAfterBack = true)
 
     @Test fun backWhileStoppingThePreviousShareReturnsToApps() {
         val device = UUID.randomUUID()
@@ -581,7 +583,7 @@ class TargetSelectionTest {
         }
     }
 
-    private fun cancelWhileOpening(beforeOffer: Boolean) {
+    private fun cancelWhileOpening(beforeOffer: Boolean, leaveAfterBack: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -590,6 +592,7 @@ class TargetSelectionTest {
         val requested = CountDownLatch(1)
         val releaseOffer = CountDownLatch(1)
         val answered = CountDownLatch(1)
+        val stopping = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -597,7 +600,7 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
+                    server.acceptAuthenticated(device).use connection@{ socket ->
                         fun servePickerUntilSelected() {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, emptyList()))
@@ -609,12 +612,19 @@ class TargetSelectionTest {
                         servePickerUntilSelected()
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         requested.countDown()
+                        if (beforeOffer && leaveAfterBack) {
+                            assertEquals(-1, socket.inputStream.read())
+                            return@connection
+                        }
                         if (beforeOffer) assertTrue(releaseOffer.await(10, TimeUnit.SECONDS))
                         streamTestVideo(socket, codec = "VP8", sendFrames = { false }) {
                             answered.countDown()
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.MediaStopped)
+                            stopping.countDown()
+                            if (leaveAfterBack) assertEquals(-1, socket.inputStream.read())
+                            else sendSignal(socket, SignalMessage.MediaStopped)
                         }
+                        if (leaveAfterBack) return@connection
                         servePickerUntilSelected()
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
@@ -626,7 +636,7 @@ class TargetSelectionTest {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
+                ActivityScenario.launch<VideoActivity>(intent).use screen@{ scenario ->
                     val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
@@ -635,10 +645,17 @@ class TargetSelectionTest {
                         compose.onNode(hasText(context.getString(R.string.screen_waiting))).assertIsDisplayed()
                         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                         compose.onNode(hasText(context.getString(R.string.returning_to_apps))).assertIsDisplayed()
-                        releaseOffer.countDown()
+                        if (!leaveAfterBack) releaseOffer.countDown()
                     } else {
                         assertTrue(answered.await(18, TimeUnit.SECONDS))
                         compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                        assertTrue(stopping.await(10, TimeUnit.SECONDS))
+                    }
+                    if (leaveAfterBack) {
+                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                        task.get(5, TimeUnit.SECONDS)
+                        compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+                        return@screen
                     }
                     compose.waitUntil(15_000) {
                         runCatching { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)

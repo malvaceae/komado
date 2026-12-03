@@ -422,7 +422,7 @@ class VideoActivity : ComponentActivity() {
         clipboardRequestOnFocus = null
         removeClipboardListener()
         updateControlAvailability()
-        remote.status = R.string.switching_target
+        remote.status = if (target is Picker.Windows) R.string.returning_to_apps else R.string.switching_target
         switchExecutor.execute {
             try { current.requestMediaStop() } catch (error: Exception) { signalingFailed(current, error) }
         }
@@ -781,8 +781,11 @@ class VideoActivity : ComponentActivity() {
             dismissStreamingApplications()
             return
         }
-        if (returningToApps) return
         val request = targetState
+        if (request?.returnToApps == true || (request?.phase == TargetPhase.STOPPING && request.target is Picker.Windows)) {
+            finish()
+            return
+        }
         val appPicker = request?.target as? Picker.Applications
         val previous = appPicker?.returnTo as? Selection
         if (active && appPicker != null && previous != null) {
@@ -800,10 +803,8 @@ class VideoActivity : ComponentActivity() {
             return
         }
         if (request?.phase == TargetPhase.STOPPING) {
-            if (request.target !is Picker.Windows) {
-                targetState = request.copy(target = Picker.Windows(), size = null)
-                remote.status = R.string.returning_to_apps
-            }
+            targetState = request.copy(target = Picker.Windows(), size = null)
+            remote.status = R.string.returning_to_apps
             return
         }
         if (!active || request?.target !is Selection) {

@@ -156,7 +156,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            Task { await self?.sentCatalog(error: error) }
+            if error != nil { Task { await self?.close() } }
         })
     }
 
@@ -250,6 +250,7 @@ actor SignalingSession {
                             await self?.close()
                         }
                         await onMediaStopRequested(device)
+                        if !closed { receive() }
                         return
                     }
                     if message == .listDisplays && (mediaState == .idle || mediaState == .complete) {
