@@ -68,6 +68,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var audioSharingFailed = false
     @Published var allowAudioSharing = false {
         didSet {
+            if allowAudioSharing != oldValue { audioSettingRevision &+= 1 }
             if allowAudioSharing { audioSharingFailed = false }
             else { mediaSession?.audioCapture.setEnabled(false) }
             updateAudioCapture()
@@ -116,6 +117,7 @@ final class HostModel: ObservableObject {
     private var mediaTask: Task<Void, Never>?
     private var mediaCleanup: Task<Void, Never>?
     private var audioUpdate: Task<Void, Never>?
+    private var audioSettingRevision: UInt64 = 0
     private var capture: DisplayCapture?
     private var captureDisplay: CaptureDisplay?
     private var captureInvalidated = false
@@ -894,10 +896,13 @@ final class HostModel: ObservableObject {
             defer { if self.mediaID == id { self.audioUpdate = nil } }
             while !Task.isCancelled && self.mediaID == id && !self.captureInvalidated {
                 let enabled = self.allowAudioSharing
+                let revision = self.audioSettingRevision
                 do { try await captured.setAudioEnabled(enabled) }
                 catch {
                     guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                    self.audioCaptureFailed()
+                    let superseded = revision != self.audioSettingRevision
+                    if enabled && superseded { continue }
+                    if !superseded { self.audioCaptureFailed() }
                     if !enabled { await self.invalidateCapture(id: id, notifying: .captureChanged) }
                     return
                 }
