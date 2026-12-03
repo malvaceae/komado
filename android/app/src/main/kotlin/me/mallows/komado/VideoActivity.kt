@@ -795,16 +795,19 @@ class VideoActivity : ComponentActivity() {
             return
         }
         val appPicker = request?.target as? Picker.Applications
-        val previous = appPicker?.returnTo as? Selection
+        val previous = appPicker?.returnTo
         if (active && appPicker != null && previous != null) {
             when (request.phase) {
                 TargetPhase.STOPPING -> {
                     targetState = request.copy(target = previous, size = appPicker.returnSize)
-                    remote.status = R.string.screen_waiting
+                    remote.status = if (previous is Picker) R.string.returning_to_apps else R.string.screen_waiting
                 }
                 TargetPhase.OPENING -> {
                     val established = synchronized(lock) { connection } ?: return
-                    openSelection(established, previous, restoreFrom = appPicker)
+                    when (previous) {
+                        is Picker -> loadPicker(established, previous)
+                        is Selection -> openSelection(established, previous, restoreFrom = appPicker)
+                    }
                 }
                 TargetPhase.RECONNECTING -> {
                     targetState = request.copy(target = previous, size = appPicker.returnSize)

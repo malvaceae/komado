@@ -1030,7 +1030,15 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun reconnectReloadsLaunchableAppsWithoutRepeatingLaunch() {
+    @Test fun reconnectReloadsLaunchableAppsWithoutRepeatingLaunch() = reconnectLaunchableApps()
+
+    @Test fun backFromLaunchableAppsDuringResumeCheckRestoresPreviousPicker() =
+        reconnectLaunchableApps(cancelAt = ApplicationPickerCancelPoint.RESUME_CHECK)
+
+    @Test fun backFromLaunchableAppsDuringReloadRestoresPreviousPicker() =
+        reconnectLaunchableApps(cancelAt = ApplicationPickerCancelPoint.LIST_REQUEST)
+
+    private fun reconnectLaunchableApps(cancelAt: ApplicationPickerCancelPoint? = null) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1038,6 +1046,13 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val launchable = ApplicationInfo(70, "Test Launchable App")
         val replacement = ApplicationInfo(71, "New Launchable App")
+        val waitingForBack = CountDownLatch(1)
+        val backSent = CountDownLatch(1)
+        fun pauseAt(point: ApplicationPickerCancelPoint) {
+            if (cancelAt != point) return
+            waitingForBack.countDown()
+            assertTrue(backSent.await(15, TimeUnit.SECONDS))
+        }
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1065,11 +1080,25 @@ class TargetSelectionTest {
                         }
                         assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
                     }
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.LaunchApplication(launchable.id), launchableList(socket, launchable))
+                    if (cancelAt == null) {
+                        server.acceptAuthenticated(device).use { socket ->
+                            assertEquals(SignalMessage.LaunchApplication(launchable.id), launchableList(socket, launchable))
+                        }
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ListApplications(0), launchableList(socket, replacement))
+                        if (cancelAt == null) {
+                            assertEquals(SignalMessage.ListApplications(0), launchableList(socket, replacement))
+                        } else {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            pauseAt(ApplicationPickerCancelPoint.RESUME_CHECK)
+                            sendSignal(socket, SignalMessage.ResumeAllowed)
+                            if (cancelAt == ApplicationPickerCancelPoint.LIST_REQUEST) {
+                                assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                                pauseAt(ApplicationPickerCancelPoint.LIST_REQUEST)
+                                sendSignal(socket, SignalMessage.LaunchableApplications(0, listOf(launchable)))
+                            }
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        }
                         sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
                         var request = receiveSignal(socket)
                         if (request == SignalMessage.ApplicationIcon(app.id)) {
@@ -1099,12 +1128,15 @@ class TargetSelectionTest {
                     search.performTextReplacement("Edit")
                     compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
                     click(R.string.launch_application)
-                    waitForText(launchable.name)
-                    search.performTextReplacement("Launchable")
-                    compose.onNodeWithText(launchable.name).performClick()
-                    waitForText(replacement.name)
-                    search.assertTextContains("Launchable")
+                    if (cancelAt == null) {
+                        waitForText(launchable.name)
+                        search.performTextReplacement("Launchable")
+                        compose.onNodeWithText(launchable.name).performClick()
+                        waitForText(replacement.name)
+                        search.assertTextContains("Launchable")
+                    } else assertTrue(waitingForBack.await(15, TimeUnit.SECONDS))
                     compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                    backSent.countDown()
                     waitForText(app.name)
                     search.assertTextContains("Edit")
                     compose.onNodeWithText(app.name).performClick()
@@ -1114,6 +1146,7 @@ class TargetSelectionTest {
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
+                backSent.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()
