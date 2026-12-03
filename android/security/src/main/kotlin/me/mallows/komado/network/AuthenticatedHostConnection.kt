@@ -44,9 +44,31 @@ class AuthenticatedHostConnection private constructor(
     val deviceID: UUID,
 ) : Closeable {
     private enum class MediaState { IDLE, EXPECTING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED }
+    private class ApplicationPages {
+        val values = mutableListOf<ApplicationInfo>()
+        private val ids = mutableSetOf<Long>()
+
+        fun append(page: SignalMessage.Applications) {
+            if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate application")
+            values.addAll(page.values)
+            if (values.size > 65_535) throw IOException("Application list too large")
+            if (page.next != 0 && (page.values.size != 32 || page.next != values.size || page.next >= 65_535)) {
+                throw IOException("Invalid application pagination")
+            }
+        }
+    }
+
+    private sealed class StreamingRequest(val message: SignalMessage) {
+        data object Displays : StreamingRequest(SignalMessage.ListDisplays)
+        class Applications : StreamingRequest(SignalMessage.ListApplications(0)) {
+            val pages = ApplicationPages()
+        }
+        class Icon(val id: Long) : StreamingRequest(SignalMessage.ApplicationIcon(id))
+    }
+
     private val mediaLock = Any()
     private var mediaState = MediaState.IDLE
-    private var awaitingDisplays = false
+    private val streamingRequests = ArrayDeque<StreamingRequest>()
     private var windowsRequested = false
     private var applicationsRequested = false
     private var launchableApplicationsRequested = false
@@ -106,24 +128,18 @@ class AuthenticatedHostConnection private constructor(
         applicationsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
-            val applications = mutableListOf<ApplicationInfo>()
-            val ids = mutableSetOf<Long>()
+            val applications = ApplicationPages()
             var offset = 0
             do {
                 send(socket, SignalMessage.ListApplications(offset))
                 val response = receive(socket)
                 if (response == SignalMessage.CatalogUnavailable) throw HostCatalogUnavailableException()
                 val page = response as? SignalMessage.Applications ?: throw IOException("Expected application list")
-                if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate application")
-                applications.addAll(page.values)
-                if (applications.size > 65_535) throw IOException("Application list too large")
-                if (page.next != 0 && (page.values.size != 32 || page.next != applications.size || page.next >= 65_535)) {
-                    throw IOException("Invalid application pagination")
-                }
+                applications.append(page)
                 offset = page.next
             } while (offset != 0)
             applicationsRequested = true
-            applications
+            applications.values
         } catch (error: Exception) {
             if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
@@ -405,18 +421,30 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun requestStreamingDisplays() = synchronized(mediaLock) {
+    fun requestStreamingDisplays() = requestStreamingCatalog(StreamingRequest.Displays)
+
+    fun requestStreamingApplications() = requestStreamingCatalog(StreamingRequest.Applications())
+
+    fun requestStreamingApplicationIcon(id: Long) = requestStreamingCatalog(StreamingRequest.Icon(id))
+
+    private fun requestStreamingCatalog(request: StreamingRequest) = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Media is not streaming")
-        if (!awaitingDisplays) {
-            send(socket, SignalMessage.ListDisplays)
-            awaitingDisplays = true
-        }
+        if (streamingRequests.any { it.message == request.message }) return@synchronized
+        streamingRequests.addLast(request)
+        if (streamingRequests.size == 1) send(socket, request.message)
+    }
+
+    fun discardQueuedStreamingIcons() = synchronized(mediaLock) {
+        val requested = streamingRequests.removeFirstOrNull() ?: return@synchronized
+        streamingRequests.removeAll { it is StreamingRequest.Icon }
+        streamingRequests.addFirst(requested)
     }
 
     fun requestMediaStop() = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
         try {
-            if (!awaitingDisplays) send(socket, SignalMessage.StopMedia)
+            while (streamingRequests.size > 1) streamingRequests.removeLast()
+            if (streamingRequests.isEmpty()) send(socket, SignalMessage.StopMedia)
             mediaState = MediaState.STOP_REQUESTED
             stopTimeout = timeouts.schedule({ runCatching { close() } }, 20, TimeUnit.SECONDS)
         } catch (error: Exception) {
@@ -426,6 +454,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun awaitClosure(onCaptureChanged: () -> Unit, onCaptureUnavailable: (SignalMessage) -> Unit,
+                     onApplications: (List<ApplicationInfo>?) -> Unit = {}, onApplicationIcon: (Long, ByteArray) -> Unit = { _, _ -> },
                      onDisplays: (List<DisplayInfo>?) -> Unit): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
@@ -437,13 +466,14 @@ class AuthenticatedHostConnection private constructor(
             val first = socket.inputStream.read()
             if (first == -1) return false
             when (val message = receiveFrame(socket, first)) {
-                is SignalMessage.Displays, SignalMessage.CatalogUnavailable -> {
-                    synchronized(mediaLock) {
-                        if (!awaitingDisplays) throw IOException("Unexpected display list")
-                        awaitingDisplays = false
-                        if (mediaState == MediaState.STOP_REQUESTED) send(socket, SignalMessage.StopMedia)
+                is SignalMessage.Displays, is SignalMessage.Applications,
+                is SignalMessage.ApplicationIconResult, SignalMessage.CatalogUnavailable -> {
+                    val request = synchronized(mediaLock) { receiveStreamingCatalog(message) } ?: continue
+                    when (request) {
+                        StreamingRequest.Displays -> onDisplays((message as? SignalMessage.Displays)?.values)
+                        is StreamingRequest.Applications -> onApplications(request.pages.values.takeIf { message is SignalMessage.Applications })
+                        is StreamingRequest.Icon -> onApplicationIcon(request.id, (message as SignalMessage.ApplicationIconResult).data)
                     }
-                    onDisplays((message as? SignalMessage.Displays)?.values)
                 }
                 SignalMessage.CaptureChanged -> onCaptureChanged()
                 SignalMessage.TargetUnavailable, SignalMessage.CaptureFailed -> onCaptureUnavailable(message)
@@ -452,7 +482,7 @@ class AuthenticatedHostConnection private constructor(
             }
         }
         synchronized(mediaLock) {
-            if (closed || mediaState != MediaState.STOP_REQUESTED || awaitingDisplays) {
+            if (closed || mediaState != MediaState.STOP_REQUESTED || streamingRequests.isNotEmpty()) {
                 throw IOException("Unexpected signaling data")
             }
             stopTimeout?.cancel(false)
@@ -464,6 +494,34 @@ class AuthenticatedHostConnection private constructor(
             launchableApplicationsRequested = false
         }
         return true
+    }
+
+    private fun receiveStreamingCatalog(message: SignalMessage): StreamingRequest? {
+        val request = streamingRequests.firstOrNull() ?: throw IOException("Unexpected catalog response")
+        when (request) {
+            StreamingRequest.Displays -> if (message !is SignalMessage.Displays && message != SignalMessage.CatalogUnavailable) {
+                throw IOException("Expected display list")
+            }
+            is StreamingRequest.Applications -> {
+                if (message is SignalMessage.Applications) {
+                    request.pages.append(message)
+                    if (message.next != 0 && mediaState != MediaState.STOP_REQUESTED) {
+                        send(socket, SignalMessage.ListApplications(message.next))
+                        return null
+                    }
+                } else if (message != SignalMessage.CatalogUnavailable) throw IOException("Expected application list")
+            }
+            is StreamingRequest.Icon -> if (message !is SignalMessage.ApplicationIconResult || message.id != request.id) {
+                throw IOException("Unexpected application icon")
+            }
+        }
+        streamingRequests.removeFirst()
+        if (mediaState == MediaState.STOP_REQUESTED) {
+            send(socket, SignalMessage.StopMedia)
+            return request.takeUnless { message is SignalMessage.Applications && message.next != 0 }
+        }
+        streamingRequests.firstOrNull()?.let { send(socket, it.message) }
+        return request
     }
 
     override fun close() {

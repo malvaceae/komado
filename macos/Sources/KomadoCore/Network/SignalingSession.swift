@@ -260,7 +260,7 @@ actor SignalingSession {
                         try sendCatalogResponse(.displays(displays))
                         return
                     }
-                    if case let .listApplications(offset) = message, mediaState == .idle {
+                    if case let .listApplications(offset) = message, mediaState == .idle || mediaState == .complete {
                         if offset == 0 && nextApplicationOffset == nil {
                             applicationSnapshot = nil
                             nextApplicationOffset = 0
@@ -272,7 +272,7 @@ actor SignalingSession {
                         else {
                             guard offset == 0 else { await close(); return }
                             snapshot = try await ApplicationCatalog.all()
-                            guard !closed, mediaState == .idle else { return }
+                            guard !closed, mediaState == .idle || mediaState == .complete else { return }
                             applicationSnapshot = snapshot
                         }
                         let start = Int(offset), end = min(Int(offset) + 32, snapshot.count)
@@ -287,11 +287,11 @@ actor SignalingSession {
                         })
                         return
                     }
-                    if case let .applicationIcon(id) = message, mediaState == .idle {
+                    if case let .applicationIcon(id) = message, mediaState == .idle || mediaState == .complete {
                         guard let snapshot = applicationSnapshot,
                               let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
                         let icon = await ApplicationCatalog.icon(processID: Int32(id), bundleIdentifier: selected.bundleIdentifier)
-                        guard !closed, mediaState == .idle else { return }
+                        guard !closed, mediaState == .idle || mediaState == .complete else { return }
                         let response = try SignalFrame.encode(SignalMessage.applicationIconResult(id, icon).encode())
                         connection.send(content: response, completion: .contentProcessed { [weak self] error in
                             Task { await self?.sentCatalog(error: error) }

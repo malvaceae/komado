@@ -142,7 +142,7 @@ internal fun ApplicationSelectionScreen(
                 }
             }
             if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (applications == null) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (applications == null && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Text(stringResource(R.string.capture_catalog_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = onRefresh, enabled = !loading) {

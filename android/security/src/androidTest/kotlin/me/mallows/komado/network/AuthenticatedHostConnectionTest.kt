@@ -491,6 +491,19 @@ class AuthenticatedHostConnectionTest {
                     assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
                     send(socket, SignalMessage.ApplicationIconResult(34, icon))
                     assertEquals(SignalMessage.StartApplicationControl(34), receive(socket))
+                    send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
+                    receive(socket) as SignalMessage.Answer
+                    assertEquals(SignalMessage.ListApplications(0), receive(socket))
+                    send(socket, SignalMessage.Applications(32, refreshed.take(32)))
+                    assertEquals(SignalMessage.ListApplications(32), receive(socket))
+                    send(socket, SignalMessage.CaptureChanged)
+                    send(socket, SignalMessage.Applications(0, refreshed.drop(32)))
+                    assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
+                    send(socket, SignalMessage.ApplicationIconResult(34, icon))
+                    assertEquals(SignalMessage.ListDisplays, receive(socket))
+                    send(socket, SignalMessage.Displays(emptyList()))
+                    assertEquals(SignalMessage.StopMedia, receive(socket))
+                    send(socket, SignalMessage.MediaStopped)
                 }
             }
             try {
@@ -501,6 +514,33 @@ class AuthenticatedHostConnectionTest {
                 assertEquals(refreshed, connection.listApplications())
                 assertTrue(icon.contentEquals(connection.applicationIcon(34)))
                 connection.requestMedia(control = true, applicationId = 34)
+                connection.receiveOffer()
+                connection.sendAnswer("v=0\r\ns=answer\r\n")
+                connection.requestStreamingApplications()
+                var captureChanged = false
+                var displaysReceived = false
+                assertTrue(connection.awaitClosure(
+                    onCaptureChanged = { captureChanged = true },
+                    onCaptureUnavailable = { error("Unexpected capture error") },
+                    onApplications = { streamed ->
+                        assertTrue(captureChanged)
+                        assertEquals(refreshed, streamed)
+                        connection.requestStreamingApplicationIcon(34)
+                        connection.requestStreamingApplicationIcon(33)
+                        connection.requestStreamingDisplays()
+                        connection.discardQueuedStreamingIcons()
+                    },
+                    onApplicationIcon = { appID, bytes ->
+                        assertEquals(34L, appID)
+                        assertTrue(icon.contentEquals(bytes))
+                        connection.requestMediaStop()
+                    },
+                    onDisplays = { displays ->
+                        assertEquals(emptyList<DisplayInfo>(), displays)
+                        displaysReceived = true
+                    },
+                ))
+                assertTrue(displaysReceived)
                 connection.close()
                 task.get(20, TimeUnit.SECONDS)
             } finally {

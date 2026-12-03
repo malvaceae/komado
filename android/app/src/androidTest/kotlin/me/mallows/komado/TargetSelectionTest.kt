@@ -93,28 +93,23 @@ class TargetSelectionTest {
                 val task = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        repeat(3) { attempt ->
-                            streamTestVideo(socket, codec = "VP8") { channel ->
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            fun receiveTap() {
                                 val point = PointerClickCodec.decode(channel.nextMessage().get(30, TimeUnit.SECONDS))
                                 assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
-                                if (attempt < 2) {
-                                    assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                                    sendSignal(socket, SignalMessage.MediaStopped)
-                                }
                             }
-                            if (attempt == 2) return@repeat
+                            receiveTap()
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            if (attempt == 1) {
-                                secondListRequested.countDown()
-                                assertTrue(releaseSecondList.await(15, TimeUnit.SECONDS))
-                            }
+                            val firstPage = listOf(app) + (100L..130L).map { ApplicationInfo(it, "Application $it") }
+                            sendSignal(socket, SignalMessage.Applications(32, firstPage))
+                            assertEquals(SignalMessage.ListApplications(32), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(131, "Last application"))))
+                            receiveTap()
+                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
+                            secondListRequested.countDown()
+                            assertTrue(releaseSecondList.await(15, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
-                            var request = receiveSignal(socket)
-                            if (request == SignalMessage.ApplicationIcon(app.id)) {
-                                sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
-                                request = receiveSignal(socket)
-                            }
-                            assertEquals(SignalMessage.StartControl, request)
+                            receiveTap()
                         }
                     }
                 }
@@ -185,29 +180,23 @@ class TargetSelectionTest {
                 val task = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.MediaStopped)
-                        }
                         val other = ApplicationInfo(43, "Terminal")
                         fun respondAfterRetry() {
                             sendSignal(socket, SignalMessage.CatalogUnavailable)
                             assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
                         }
-                        fun nextAction(): SignalMessage {
-                            var request = receiveSignal(socket)
-                            while (request is SignalMessage.ApplicationIcon) {
-                                sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
-                                request = receiveSignal(socket)
-                            }
-                            return request
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            respondAfterRetry()
+                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
+                            respondAfterRetry()
+                            assertEquals(SignalMessage.StopMedia, receiveWithoutApplicationIcons(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
                         }
                         assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        respondAfterRetry()
-                        assertEquals(SignalMessage.ListApplications(0), nextAction())
-                        respondAfterRetry()
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextAction())
+                        sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
@@ -814,11 +803,11 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, emptyList()))
                         assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
                     }
                     server.acceptAuthenticated(device).use { socket ->
@@ -1755,11 +1744,16 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket) {
-                            if (displayTarget) repeat(2) { attempt ->
-                                assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                                sendSignal(socket, SignalMessage.Displays(if (attempt == 0) emptyList() else listOf(display)))
+                            if (displayTarget) {
+                                repeat(2) { attempt ->
+                                    assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.Displays(if (attempt == 0) emptyList() else listOf(display)))
+                                }
+                            } else {
+                                assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
                             }
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            assertEquals(SignalMessage.StopMedia, receiveWithoutApplicationIcons(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
                         if (displayTarget) {
@@ -1986,5 +1980,14 @@ class TargetSelectionTest {
     private fun waitForControls() {
         val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
         compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun receiveWithoutApplicationIcons(socket: SSLSocket): SignalMessage {
+        var request = receiveSignal(socket)
+        while (request is SignalMessage.ApplicationIcon) {
+            sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
+            request = receiveSignal(socket)
+        }
+        return request
     }
 }
