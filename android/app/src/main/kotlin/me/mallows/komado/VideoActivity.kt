@@ -622,8 +622,15 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun backFromRemote() {
-        if (switching || returningToApps) return
+        if (returningToApps) return
         val request = targetState
+        if (request?.phase == TargetPhase.STOPPING) {
+            if (request.target !is Picker.Windows) {
+                targetState = request.copy(target = Picker.Windows(), size = null)
+                remote.status = R.string.returning_to_apps
+            }
+            return
+        }
         if (!active || request?.target !is Selection) {
             finish()
             return
