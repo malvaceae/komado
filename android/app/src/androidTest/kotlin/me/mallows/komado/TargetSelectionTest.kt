@@ -1242,12 +1242,6 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY))
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
-                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.WindowsWatching)
-                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartMedia, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
                             assertTrue(viewing.await(25, TimeUnit.SECONDS))
@@ -1266,12 +1260,85 @@ class TargetSelectionTest {
                     }
                     waitForText(R.string.mac_accessibility_required)
                     compose.onNodeWithText(context.getString(R.string.retry_view_only)).performClick()
-                    waitForText(R.string.application_search)
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForText(R.string.view_only_status)
                     compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
                     viewing.countDown()
                     waitForText(R.string.mac_sharing_stopped)
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    request.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                viewing.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun viewingAfterPermissionDenialReturnsToTheListWhenTheWindowIsGone() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val viewing = CountDownLatch(1)
+        val store = HostStore(context)
+        val original = WindowInfo(7, 320, 240, app.name, "Original Doc", true, app.id)
+        val replacement = original.copy(application = "Other App", title = "Other Doc", applicationId = app.id + 1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(original)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(original)))
+                        assertEquals(SignalMessage.StartWindowControl(original.id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(replacement)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(replacement)))
+                        assertEquals(SignalMessage.StartWindow(replacement.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(viewing.await(25, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED))
+                            assertEquals(-1, socket.inputStream.read())
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    compose.waitUntil(20_000) { compose.onAllNodes(hasText(original.title)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(original.title).performClick()
+                    val viewOnly = context.getString(R.string.retry_view_only)
+                    compose.waitUntil(20_000) { compose.onAllNodes(hasText(viewOnly)).fetchSemanticsNodes().isNotEmpty() }
+                    scenario.recreate()
+                    compose.onNodeWithText(viewOnly).performClick()
+                    compose.waitUntil(20_000) { compose.onAllNodes(hasText(replacement.title)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.target_unavailable)).assertIsDisplayed()
+                    compose.onNodeWithText(original.title).assertDoesNotExist()
+                    compose.onNodeWithText(replacement.title).performClick()
+                    val viewOnlyStatus = context.getString(R.string.view_only_status)
+                    compose.waitUntil(30_000) { compose.onAllNodes(hasText(viewOnlyStatus)).fetchSemanticsNodes().isNotEmpty() }
+                    viewing.countDown()
+                    val stopped = context.getString(R.string.mac_sharing_stopped)
+                    compose.waitUntil(20_000) { compose.onAllNodes(hasText(stopped)).fetchSemanticsNodes().isNotEmpty() }
                     InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     request.get(15, TimeUnit.SECONDS)
                 }

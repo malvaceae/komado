@@ -37,6 +37,7 @@ import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.SignalMessage
+import me.mallows.komado.protocol.SignalMessageCodec
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
@@ -146,13 +147,14 @@ class VideoActivity : ComponentActivity() {
         data class Application(val info: ApplicationInfo) : Selection
         data class Window(val info: WindowInfo, val viewOnly: Boolean = false) : Selection
     }
+    private var permissionRecoveryTarget: Selection? = null
     private var sessionHost: Host? = null
     private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
     private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!active && remote.status == R.string.local_network_connection_failed && !needsLocalNetworkPermission()) {
-            reopenPicker(controlMode)
+            reopenConnection(controlMode)
         }
     }
     private enum class TargetPhase { STOPPING, OPENING, WAITING_FOR_FRAME, PICKING, RECONNECTING, SHARING }
@@ -189,6 +191,7 @@ class VideoActivity : ComponentActivity() {
             active = false
             remote.ended = true
             sessionHost = host?.takeIf { it.pairing != null }
+            permissionRecoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET))
             remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
             if (sessionHost != null) {
                 remote.status = savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed)
@@ -255,8 +258,10 @@ class VideoActivity : ComponentActivity() {
             keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
                 onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
-        if (intent.getBooleanExtra(CHOOSE_APPLICATION, false)) {
-            showingApplicationPicker = true
+        val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
+        val recoveryTarget = decodeRecoveryTarget(recoveryData)
+        showingApplicationPicker = intent.getBooleanExtra(CHOOSE_APPLICATION, false) || (recoveryData != null && recoveryTarget == null)
+        if (showingApplicationPicker) {
             setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), remote.status, onBack = { finish() }) } }
         } else renderRemoteScreen()
         if (host == null || pairing == null || !active) {
@@ -264,7 +269,8 @@ class VideoActivity : ComponentActivity() {
             return
         }
         sessionHost = host
-        val target = if (showingApplicationPicker) Picker.Windows() else Selection.Main
+        val target = recoveryTarget ?: if (showingApplicationPicker) Picker.Windows() else Selection.Main
+        remote.windowSelected = target is Selection.Window
         targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
@@ -793,9 +799,9 @@ class VideoActivity : ComponentActivity() {
                         setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
                         finish()
                     }
-                } else reopenPicker(controlMode)
+                } else reopenConnection(controlMode, target = permissionRecoveryTarget)
             },
-            retryViewing = { reopenPicker(control = false) },
+            retryViewing = { reopenConnection(control = false, target = permissionRecoveryTarget) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
@@ -863,12 +869,31 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun reopenPicker(control: Boolean) {
+    private fun reopenConnection(control: Boolean, target: Selection? = null) {
         val host = sessionHost ?: return
         if (isFinishing) return
         startActivity(Intent(this, VideoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT).putExtra(HOST_ID, host.id)
-            .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control).putExtra(WINDOW_QUERY, windowQuery))
+            .putExtra(CHOOSE_APPLICATION, target == null).putExtra(CONTROL_MODE, control).putExtra(WINDOW_QUERY, windowQuery)
+            .putExtra(RECOVERY_TARGET, target?.encodeRecoveryTarget()))
         finish()
+    }
+
+    private fun Selection.encodeRecoveryTarget(): ByteArray = SignalMessageCodec.encode(when (this) {
+        Selection.Main -> SignalMessage.StartMedia
+        is Selection.Display -> SignalMessage.Displays(listOf(info))
+        is Selection.Application -> SignalMessage.Applications(0, listOf(info))
+        is Selection.Window -> SignalMessage.Windows(0, listOf(info))
+    })
+
+    private fun decodeRecoveryTarget(data: ByteArray?): Selection? {
+        val message = data?.let { runCatching { SignalMessageCodec.decode(it) }.getOrNull() }
+        return when (message) {
+            SignalMessage.StartMedia -> Selection.Main
+            is SignalMessage.Displays -> message.values.singleOrNull()?.let { Selection.Display(it) }
+            is SignalMessage.Applications -> message.values.singleOrNull()?.let { Selection.Application(it) }
+            is SignalMessage.Windows -> message.values.singleOrNull()?.let { Selection.Window(it) }
+            else -> null
+        }
     }
 
     @Composable
@@ -1083,6 +1108,9 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
         val stoppedByHost = error is HostSessionEndedException && error.reason == HostSessionEndReason.HOST_STOPPED
+        if (error is HostPermissionException && error.permission == HostPermission.ACCESSIBILITY) {
+            permissionRecoveryTarget = selected
+        }
         stopSession(failed = !stoppedByHost)
         remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
     }
@@ -1232,6 +1260,7 @@ class VideoActivity : ComponentActivity() {
         outState.putInt(RECOVERY_STATUS, status)
         outState.putInt(RECOVERY_ACTION, action ?: 0)
         outState.putBoolean(TEXT_DELIVERY_UNCONFIRMED, textUnconfirmed)
+        outState.putByteArray(RECOVERY_TARGET, permissionRecoveryTarget?.encodeRecoveryTarget())
     }
 
     override fun onStop() {
@@ -1686,6 +1715,7 @@ class VideoActivity : ComponentActivity() {
         private const val WINDOW_QUERY = "me.mallows.komado.window_query"
         private const val RECOVERY_STATUS = "me.mallows.komado.recovery_status"
         private const val RECOVERY_ACTION = "me.mallows.komado.recovery_action"
+        private const val RECOVERY_TARGET = "me.mallows.komado.recovery_target"
         private const val TEXT_DELIVERY_UNCONFIRMED = "me.mallows.komado.text_delivery_unconfirmed"
     }
 }
