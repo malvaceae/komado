@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -288,12 +290,13 @@ class VideoActivityFullscreenTest {
     @Test fun hostStoppingSharingDismissesTheMenuAndOffersReturnToMacs() {
         withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED)) { scenario, disconnect ->
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            val back = hasText(context.getString(R.string.back))
             compose.waitUntil(10_000) {
-                var landscape = false
-                scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                landscape
+                compose.onAllNodes(back).fetchSemanticsNodes().isNotEmpty() &&
+                    video.fetchSemanticsNode().boundsInWindow.run { width > height }
             }
-            textNode(R.string.more).performClick()
+            // 回転アニメーション中はタップが別のボタンに当たることがある。
+            textNode(R.string.more).performSemanticsAction(SemanticsActions.OnClick)
             val menu = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
             menu.assertIsDisplayed()
             disconnect.countDown()
