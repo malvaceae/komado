@@ -29,6 +29,18 @@ final class WindowControlSafetyTests: XCTestCase {
         XCTAssertFalse(safety.permitsKeyboard(focusedProcessID: 10, focusedBounds: bounds.offsetBy(dx: 500, dy: 0), displayBounds: bounds))
     }
 
+    func testApplicationOverlapRequiresAWindowOfTheSharedAppAtTheClick() {
+        let target = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 100, y: 100, width: 120, height: 100))
+        let cover = ControlWindowSnapshot(id: 2, processID: 20, bounds: CGRect(x: 180, y: 140, width: 100, height: 100))
+        let overlap = CGPoint(x: 200, y: 160)
+        let safety = ApplicationControlSafety(processID: target.processID)
+        XCTAssertTrue(safety.isCovered(at: overlap, by: cover, windows: [cover, target]))
+        XCTAssertFalse(safety.isCovered(at: CGPoint(x: 250, y: 160), by: cover, windows: [cover, target]))
+        XCTAssertFalse(safety.isCovered(at: CGPoint(x: 150, y: 160), by: cover, windows: [cover, target]))
+        XCTAssertFalse(safety.isCovered(at: overlap, by: target, windows: [cover, target]))
+        XCTAssertFalse(safety.isCovered(at: overlap, by: cover, windows: [cover]))
+    }
+
     func testTargetChangeIsDetectedWithoutConfusingOtherWindows() {
         let target = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 100, y: 100, width: 200, height: 200))
         let other = ControlWindowSnapshot(id: 2, processID: 20, bounds: target.bounds)

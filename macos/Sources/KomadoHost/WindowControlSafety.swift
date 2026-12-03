@@ -114,6 +114,11 @@ struct ApplicationControlSafety {
 
     func permits(hitProcessID: Int32) -> Bool { hitProcessID == processID }
 
+    func isCovered(at point: CGPoint, by hit: ControlWindowSnapshot, windows: [ControlWindowSnapshot]) -> Bool {
+        hit.processID != processID && hit.bounds.contains(point) &&
+            windows.contains { $0.processID == processID && $0.bounds.contains(point) }
+    }
+
     func permitsKeyboard(focusedProcessID: Int32, focusedBounds: CGRect, displayBounds: CGRect) -> Bool {
         focusedProcessID == processID && displayBounds.contains(CGPoint(x: focusedBounds.midX, y: focusedBounds.midY))
     }

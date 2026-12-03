@@ -1071,9 +1071,12 @@ final class HostModel: ObservableObject {
                     if let coordinate = input.pointerCoordinate,
                        let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
                                                                         y: Double(coordinate.y) / 1_000_000),
-                       let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision),
-                       let processID = FocusedWindow.processID(at: point) {
-                        allowed = safety.permits(hitProcessID: processID)
+                       let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
+                        allowed = FocusedWindow.processID(at: point).map { safety.permits(hitProcessID: $0) } ?? false
+                        if !allowed, case .click = input, let hit = ControlWindowSnapshot.at(point),
+                           let windows = ControlWindowSnapshot.onScreen(), safety.isCovered(at: point, by: hit, windows: windows) {
+                            route.whileConnected { mediaSession?.notifyInputBlocked(.pointerClick) }
+                        }
                     } else { allowed = false }
                 case .clipboard: allowed = false
                 }
