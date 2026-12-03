@@ -135,12 +135,8 @@ internal fun ApplicationSelectionScreen(
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(if (launchable) R.string.launch_picker_title else R.string.applications),
-                        style = MaterialTheme.typography.titleMedium)
-                }
+            if (!launchable) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium)
             }
             if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (applications == null && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
