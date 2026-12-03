@@ -828,7 +828,7 @@ final class HostModel: ObservableObject {
             default: break
             }
             error = .capture
-            await disconnectDevice(notifying: .sessionEnded(.captureFailed))
+            await invalidateCapture(id: id, unavailable: true)
             return
         case .sourceUnavailable, .audioUnavailable, nil: break
         }
