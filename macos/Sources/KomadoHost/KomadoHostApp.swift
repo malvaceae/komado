@@ -8,8 +8,7 @@ struct KomadoHostApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        MenuBarExtra(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "Komado",
-                     systemImage: model.sharingScreen ? "rectangle.on.rectangle" : "macwindow") {
+        MenuBarExtra {
             Text(model.running ? (model.connectedDevice != nil ? "接続中" : (model.ready ? "接続待機中" : "準備中")) : (model.restoreListening ? "待ち受け再開待ち" : "停止中"))
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
@@ -29,6 +28,12 @@ struct KomadoHostApp: App {
             Divider()
             Button("終了") { Task { await model.stop(); NSApp.terminate(nil) } }
                 .keyboardShortcut("q")
+        } label: {
+            Label {
+                Text(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "Komado")
+            } icon: {
+                Image(nsImage: model.sharingScreen ? KomadoIcon.sharing : KomadoIcon.standby)
+            }
         }
         Window("Komado", id: "host") {
             HostView(model: model)
@@ -121,7 +126,11 @@ private struct HostView: View {
                         Text(connectionStatus).font(.headline)
                         Text(connectionDetail).foregroundStyle(.secondary)
                         if model.sharingScreen {
-                            Label("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")", systemImage: "rectangle.on.rectangle")
+                            Label {
+                                Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")")
+                            } icon: {
+                                Image(nsImage: KomadoIcon.sharing)
+                            }
                         }
                     }
                     Spacer()

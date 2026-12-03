@@ -24,8 +24,9 @@ if [[ "$configuration" == release ]]; then
 else
     app_dir="$project_dir/.build/Komado.app"
 fi
-mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Frameworks"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Frameworks" "$app_dir/Contents/Resources"
 cp "$project_dir/app/Info.plist" "$app_dir/Contents/Info.plist"
+cp "$project_dir/app/AppIcon.icns" "$app_dir/Contents/Resources/AppIcon.icns"
 cp "$binary_dir/KomadoHost" "$app_dir/Contents/MacOS/KomadoHost"
 ditto "$binary_dir/LiveKitWebRTC.framework" "$app_dir/Contents/Frameworks/LiveKitWebRTC.framework"
 codesign --force --sign - "$app_dir/Contents/Frameworks/LiveKitWebRTC.framework"
