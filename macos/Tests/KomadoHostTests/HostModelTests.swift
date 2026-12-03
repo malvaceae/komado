@@ -23,7 +23,8 @@ final class HostModelTests: XCTestCase {
         let registry = PairedDeviceRegistry(service: "\(service).devices")
         let model = HostModel(identityStore: identity, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
-                              authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+                              authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings,
+                              accessibilityStatus: { false }, accessibilityPrompt: {})
         XCTAssertFalse(model.networkReady)
         await model.start()
         XCTAssertEqual(model.error, .noAddress)
@@ -31,6 +32,10 @@ final class HostModelTests: XCTestCase {
         XCTAssertTrue(model.waitingForNetwork)
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
         XCTAssertFalse(model.ready)
+
+        model.requestAccessibilityPermission()
+        XCTAssertEqual(model.error, .noAddress)
+        XCTAssertTrue(model.waitingForNetwork)
 
         await model.stop()
         XCTAssertNil(model.error)
@@ -183,7 +188,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(requests, 0)
         model.requestAccessibilityPermission()
         XCTAssertEqual(requests, 1)
-        XCTAssertEqual(model.error, .accessibilityPermission)
+        XCTAssertNil(model.error)
         XCTAssertFalse(model.accessibilityPermission)
         trusted = true
         model.refreshPermissions()

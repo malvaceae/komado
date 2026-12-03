@@ -216,13 +216,11 @@ final class HostModel: ObservableObject {
     func requestAccessibilityPermission() {
         accessibilityPrompt()
         refreshPermissions()
-        if !accessibilityPermission { error = .accessibilityPermission }
     }
 
     func requestScreenPermission() {
         _ = CGRequestScreenCaptureAccess()
         refreshPermissions()
-        if !screenPermission { error = .screenPermission }
     }
 
     func createIdentity() {

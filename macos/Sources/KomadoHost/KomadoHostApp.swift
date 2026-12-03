@@ -205,6 +205,8 @@ private struct HostView: View {
                     .padding(8)
                 }
                 if !model.screenPermission || !model.accessibilityPermission {
+                    Text("システム設定の「プライバシーとセキュリティ」でKomadoを許可できます。")
+                        .font(.caption).foregroundStyle(.secondary)
                     Button("システム設定を開く") {
                         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
                             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
@@ -236,13 +238,17 @@ private struct HostView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 30, height: 30)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                 Text(description).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if allowed { Text("許可済み").foregroundStyle(.secondary) }
-            else { Button("許可を確認", action: action) }
+            Text(allowed ? "許可済み" : "未許可").foregroundStyle(.secondary)
+            if !allowed {
+                Button("許可を求める…", action: action)
+                    .accessibilityLabel("\(title)の許可を求める")
+            }
         }
     }
 
