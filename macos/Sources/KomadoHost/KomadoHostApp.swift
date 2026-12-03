@@ -29,7 +29,7 @@ struct KomadoHostApp: App {
                 Button("接続の受付をオフにする") { Task { await model.stop() } }
             }
             Divider()
-            Button("終了") { Task { await model.stop(); NSApp.terminate(nil) } }
+            Button("終了") { Task { await model.shutdown(); NSApp.terminate(nil) } }
                 .keyboardShortcut("q")
         } label: {
             Label {

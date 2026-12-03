@@ -42,7 +42,7 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
-    func testRestoresListeningAfterInterruptedRunAndStopCancelsIt() async throws {
+    func testQuittingPreservesListeningAndTurningItOffClearsTheSetting() async throws {
         let service = "me.mallows.komado.test.restore.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
@@ -67,9 +67,18 @@ final class HostModelTests: XCTestCase {
         XCTAssertNil(restored.error)
         XCTAssertTrue(restored.running)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), deviceID.uuidString)
-        await restored.stop()
-        XCTAssertFalse(settings.bool(forKey: "restoreListening"))
+        await restored.shutdown()
+        XCTAssertFalse(restored.running)
+        XCTAssertFalse(restored.ready)
+        XCTAssertTrue(settings.bool(forKey: "restoreListening"))
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
+
+        let reopened = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        try await waitFor { reopened.ready || reopened.error != nil }
+        XCTAssertTrue(reopened.ready)
+        XCTAssertNil(reopened.error)
+        await reopened.stop()
+        XCTAssertFalse(settings.bool(forKey: "restoreListening"))
         let stopped = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { stopped.networkReady }
         XCTAssertFalse(stopped.running)

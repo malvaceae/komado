@@ -294,8 +294,17 @@ final class HostModel: ObservableObject {
     }
 
     func stop() async {
-        restoreListening = false
         settings.removeObject(forKey: Self.restoreListeningKey)
+        await stopListening()
+    }
+
+    func shutdown() async {
+        monitor.cancel()
+        await stopListening()
+    }
+
+    private func stopListening() async {
+        restoreListening = false
         if error == .noAddress || error == .listener { error = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
