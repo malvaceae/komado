@@ -146,7 +146,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val sendKey: (SpecialKey) -> Unit = { key ->
         if (actions.key(key, modifiers) && modifiers != 0) finishShortcut(restore = true)
     }
-    BackHandler(enabled = shortcutOpen || state.fullscreen || state.videoReady) {
+    BackHandler {
         when {
             shortcutOpen -> finishShortcut(restore = true)
             state.fullscreen -> actions.fullscreen(false)

@@ -83,6 +83,86 @@ class TargetSelectionTest {
     @Test fun systemBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.SYSTEM_BACK)
     @Test fun captureTimeoutReturnsToAppsOnTheSameConnection() = returnToAppsBeforeCaptureIsReady(PickerEntry.CAPTURE_TIMEOUT)
 
+    @Test fun systemBackWhileWaitingForAnOfferReturnsToApps() = cancelWhileOpening(beforeOffer = true)
+    @Test fun toolbarBackBeforeTheFirstFrameReturnsToApps() = cancelWhileOpening(beforeOffer = false)
+
+    private fun cancelWhileOpening(beforeOffer: Boolean) {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val requested = CountDownLatch(1)
+        val releaseOffer = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        fun servePickerUntilSelected() {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        }
+                        servePickerUntilSelected()
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        requested.countDown()
+                        if (beforeOffer) assertTrue(releaseOffer.await(10, TimeUnit.SECONDS))
+                        streamTestVideo(socket, codec = "VP8", sendFrames = { false }) {
+                            answered.countDown()
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        servePickerUntilSelected()
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val search = hasText(context.getString(R.string.application_search))
+                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    assertTrue(requested.await(10, TimeUnit.SECONDS))
+                    if (beforeOffer) {
+                        compose.onNode(hasText(context.getString(R.string.screen_waiting))).assertIsDisplayed()
+                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                        compose.onNode(hasText(context.getString(R.string.returning_to_apps))).assertIsDisplayed()
+                        releaseOffer.countDown()
+                    } else {
+                        assertTrue(answered.await(18, TimeUnit.SECONDS))
+                        compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                    }
+                    compose.waitUntil(15_000) {
+                        runCatching { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
+                    }
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                releaseOffer.countDown()
+                executor.shutdownNow()
+                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
+                key.delete()
+            }
+        }
+    }
+
     private fun returnToAppsBeforeCaptureIsReady(entry: PickerEntry) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"

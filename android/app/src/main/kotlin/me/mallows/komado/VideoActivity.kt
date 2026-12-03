@@ -141,13 +141,14 @@ class VideoActivity : ComponentActivity() {
             reopenPicker(controlMode)
         }
     }
-    private enum class TargetPhase { STOPPING, OPENING, PICKING, RECONNECTING, SHARING }
-    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase)
+    private enum class TargetPhase { STOPPING, OPENING, WAITING_FOR_FRAME, PICKING, RECONNECTING, SHARING }
+    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase, val returnToApps: Boolean = false)
     @Volatile private var targetState: TargetState? = null
     private val selected get() = targetState?.target as? Selection
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
+    private val returningToApps get() = targetState?.returnToApps == true
     private var lastVideoTapSent = false
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
     private val resizeForLayout = object : Runnable {
@@ -173,7 +174,7 @@ class VideoActivity : ComponentActivity() {
             val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() {
                     val current = targetState
-                    if (!active || switching || current?.target !is Selection) return
+                    if (!active || switching || current?.target !is Selection || current.returnToApps) return
                     viewport?.cancelGesture()
                     targetState = current.copy(phase = TargetPhase.SHARING)
                     mainHandler.removeCallbacks(retryConnection)
@@ -317,7 +318,7 @@ class VideoActivity : ComponentActivity() {
     private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo> = established.listWindows()) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            chooseWindows(established, windows, pickerAfterUnavailable())
+            chooseWindows(established, windows, if (returningToApps) Picker.Windows() else pickerAfterUnavailable())
         }
     }
 
@@ -609,9 +610,26 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
+    private fun backFromRemote() {
+        if (switching || returningToApps) return
+        val request = targetState
+        if (!active || request?.target !is Selection) {
+            finish()
+            return
+        }
+        when (request.phase) {
+            TargetPhase.OPENING -> {
+                targetState = request.copy(returnToApps = true)
+                remote.status = R.string.returning_to_apps
+            }
+            TargetPhase.WAITING_FOR_FRAME, TargetPhase.SHARING -> beginTargetSwitch(Picker.Windows())
+            else -> finish()
+        }
+    }
+
     private fun renderRemoteScreen() {
         val actions = RemoteScreenActions(
-            back = { if (remote.videoReady) beginTargetSwitch(Picker.Windows()) else finish() },
+            back = ::backFromRemote,
             close = { finish() },
             retry = ::reopenPicker,
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
@@ -692,6 +710,10 @@ class VideoActivity : ComponentActivity() {
 
     private fun startMedia(established: AuthenticatedHostConnection, selection: Selection, size: WindowSize? = null) {
         if (!isCurrent(established)) return
+        if (returningToApps) {
+            prepareTarget(established, Picker.Windows())
+            return
+        }
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState ?: return@runOnUiThread
@@ -702,8 +724,8 @@ class VideoActivity : ComponentActivity() {
                 is Selection.Application -> { remote.title = selection.info.name; remote.subtitle = "" }
                 is Selection.Window -> { remote.title = selection.info.application; remote.subtitle = selection.info.title }
             }
+            if (!reconnecting && !returningToApps) remote.status = R.string.screen_waiting
         }
-        if (!reconnecting) showProgress(R.string.screen_waiting)
         try {
             established.requestMedia(
                 displayId = (selection as? Selection.Display)?.info?.id,
@@ -725,6 +747,13 @@ class VideoActivity : ComponentActivity() {
                                 try {
                                     if (!isCurrent(established)) return@execute
                                     established.sendAnswer(sdp)
+                                    runOnUiThread {
+                                        if (isCurrent(established) && media === owner && !switching) {
+                                            val opening = targetState?.takeIf { it.phase == TargetPhase.OPENING }
+                                            if (opening?.returnToApps == true) beginTargetSwitch(Picker.Windows())
+                                            else if (opening != null) targetState = opening.copy(phase = TargetPhase.WAITING_FOR_FRAME)
+                                        }
+                                    }
                                     val stopped = established.awaitClosure(onCaptureChanged = {
                                         runOnUiThread {
                                             if (isCurrent(established) && media === owner && !switching && pendingCaptureTarget !is Picker.Windows) {
@@ -757,14 +786,14 @@ class VideoActivity : ComponentActivity() {
                             }
                         }
                         override fun onCaptureReady(revision: Long) {
-                            if (switching || pendingCaptureTarget != null || media !== owner || !isCurrent(established)) return
+                            if (switching || returningToApps || pendingCaptureTarget != null || media !== owner || !isCurrent(established)) return
                             viewport?.cancelGesture()
                             captureRevision = revision
                             firstFrameDeadline.start()
                             updateControlAvailability()
                         }
                         override fun onVideo(track: VideoTrack?) {
-                            if (media === owner && (track == null || (isCurrent(established) && !switching))) renderer?.show(track)
+                            if (media === owner && (track == null || (isCurrent(established) && !switching && !returningToApps))) renderer?.show(track)
                         }
                         override fun onFailure() {
                             if (isCurrent(established) && media === owner && !switching) stopSession(failed = true)
@@ -858,13 +887,13 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
-            val target = pendingCaptureTarget ?: current?.target
+            val target = pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
             if (target == null || remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
             }
             val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
-            val size = if (pendingCaptureTarget != null) null else current?.size
+            val size = if (target is Selection && pendingCaptureTarget == null) current?.size else null
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
             pauseVideoStatistics()
             if (showingApplicationPicker) showRemoteView()
