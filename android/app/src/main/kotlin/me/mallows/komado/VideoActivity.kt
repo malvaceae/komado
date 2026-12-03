@@ -173,12 +173,24 @@ class VideoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        windowQuery = savedInstanceState?.getString(WINDOW_QUERY).orEmpty()
+        windowQuery = (savedInstanceState?.getString(WINDOW_QUERY) ?: intent.getStringExtra(WINDOW_QUERY)).orEmpty()
         controlMode = intent.getBooleanExtra(CONTROL_MODE, false)
         val host = runCatching { HostStore(applicationContext).load().firstOrNull { it.id == intent.getStringExtra(HOST_ID) } }.getOrNull()
         val pairing = host?.pairing
         remote.hostName = host?.name.orEmpty()
         remote.controlMode = controlMode
+        if (savedInstanceState != null) {
+            active = false
+            sessionHost = host?.takeIf { it.pairing != null }
+            remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
+            if (sessionHost != null) {
+                remote.status = savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed)
+                remote.retryLabel = savedInstanceState.getInt(RECOVERY_ACTION, R.string.retry_application_selection)
+                    .takeUnless { it == 0 }
+            } else remote.status = R.string.screen_failed
+            renderRemoteScreen()
+            return
+        }
         try {
             val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() {
@@ -737,7 +749,7 @@ class VideoActivity : ComponentActivity() {
         val host = sessionHost ?: return
         if (isFinishing) return
         startActivity(Intent(this, VideoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT).putExtra(HOST_ID, host.id)
-            .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control))
+            .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control).putExtra(WINDOW_QUERY, windowQuery))
         finish()
     }
 
@@ -1071,6 +1083,16 @@ class VideoActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(WINDOW_QUERY, windowQuery)
+        val textUnconfirmed = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
+        val status = when {
+            !active -> remote.status
+            textUnconfirmed -> R.string.text_delivery_unconfirmed
+            else -> R.string.screen_closed
+        }
+        val action = if (active) R.string.retry_application_selection else remote.retryLabel
+        outState.putInt(RECOVERY_STATUS, status)
+        outState.putInt(RECOVERY_ACTION, action ?: 0)
+        outState.putBoolean(TEXT_DELIVERY_UNCONFIRMED, textUnconfirmed)
     }
 
     override fun onStop() {
@@ -1522,5 +1544,8 @@ class VideoActivity : ComponentActivity() {
         const val CHOOSE_APPLICATION = "me.mallows.komado.choose_application"
         const val CONTROL_MODE = "me.mallows.komado.control_mode"
         private const val WINDOW_QUERY = "me.mallows.komado.window_query"
+        private const val RECOVERY_STATUS = "me.mallows.komado.recovery_status"
+        private const val RECOVERY_ACTION = "me.mallows.komado.recovery_action"
+        private const val TEXT_DELIVERY_UNCONFIRMED = "me.mallows.komado.text_delivery_unconfirmed"
     }
 }

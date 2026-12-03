@@ -187,6 +187,11 @@ class VideoActivityFullscreenTest {
                 textNode(R.string.retry_view_only).assertIsDisplayed()
                 textNode(R.string.retry_control).assertIsDisplayed()
             }
+            scenario.recreate()
+            compose.onNode(warning).assertIsDisplayed()
+            compose.onNode(permission).assertIsDisplayed()
+            textNode(R.string.retry_view_only).assertIsDisplayed()
+            textNode(R.string.retry_control).assertIsDisplayed()
         }
     }
 

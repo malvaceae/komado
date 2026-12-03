@@ -72,7 +72,7 @@ class VideoActivityConnectionFailureTest {
                         assertEquals(-1, socket.inputStream.read())
                     }
                 }
-                ActivityScenario.launch<VideoActivity>(intent(host)).use {
+                ActivityScenario.launch<VideoActivity>(intent(host)).use { scenario ->
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                     compose.waitUntil(25_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
                     key.delete()
@@ -84,6 +84,9 @@ class VideoActivityConnectionFailureTest {
                     compose.onNodeWithText(context.getString(R.string.retry_application_selection)).assertDoesNotExist()
                     compose.onNodeWithText(context.getString(R.string.reregister_mac)).assertIsDisplayed()
                     request.get(15, TimeUnit.SECONDS)
+                    scenario.recreate()
+                    compose.onNode(status).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.reregister_mac)).assertIsDisplayed()
                 }
             } finally {
                 disconnect.countDown()

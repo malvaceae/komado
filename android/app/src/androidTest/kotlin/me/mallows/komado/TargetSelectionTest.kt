@@ -921,7 +921,10 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun canChooseAnAppAgainAfterLeavingSharing() {
+    @Test fun canChooseAnAppAgainAfterLeavingSharing() = chooseAgainAfterLeavingSharing(recreate = false)
+    @Test fun canChooseAnAppAgainAfterActivityRecreation() = chooseAgainAfterLeavingSharing(recreate = true)
+
+    private fun chooseAgainAfterLeavingSharing(recreate: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -957,9 +960,10 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     waitForControls()
-                    scenario.moveToState(Lifecycle.State.CREATED)
+                    if (recreate) scenario.recreate()
+                    else scenario.moveToState(Lifecycle.State.CREATED)
                     assertTrue(disconnected.await(15, TimeUnit.SECONDS))
-                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    if (!recreate) scenario.moveToState(Lifecycle.State.RESUMED)
                     compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
                     assertTrue(watching.await(15, TimeUnit.SECONDS))
