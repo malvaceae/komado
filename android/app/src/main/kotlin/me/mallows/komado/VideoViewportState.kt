@@ -349,6 +349,7 @@ internal class VideoViewportState(context: Context) {
         val change = event.changes.first()
         val point = change.position
         if (event.type == PointerEventType.Exit) { cancelHover(); return }
+        if (trackpadMode) moveCursor(point)
         if (event.type == PointerEventType.Scroll && mouseButton == null) {
             val delta = change.scrollDelta
             if (delta.x.isFinite() && delta.y.isFinite() && delta != Offset.Zero) {
@@ -388,10 +389,7 @@ internal class VideoViewportState(context: Context) {
         } else if (event.type == PointerEventType.Move) {
             val button = mouseButton
             if (button == null) {
-                if (!change.pressed) {
-                    if (trackpadMode) moveCursor(point)
-                    scheduleHover(point)
-                }
+                if (!change.pressed) scheduleHover(point)
             } else {
                 val sameButton = when (button) {
                     PointerClick.Button.LEFT -> event.buttons.isPrimaryPressed && !event.buttons.isSecondaryPressed && !event.buttons.isTertiaryPressed

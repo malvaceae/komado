@@ -522,6 +522,38 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun trackpadCursorFollowsAnExternalMouseDragAndItsEndpoint() = withSurface { viewport ->
+        val clicks = mutableListOf<PointerClick>()
+        val mapper = TapClickMapper()
+        var dragMove: Offset? = null
+        var dragEnd: Offset? = null
+        compose.runOnIdle {
+            viewport.setTrackpadMode(true)
+            viewport.zoomBy(2.0)
+            viewport.onVideoDrag = { phase, x, y ->
+                if (phase == PointerDrag.Phase.MOVE) dragMove = Offset(x, y)
+                if (phase == PointerDrag.Phase.END) dragEnd = Offset(x, y)
+                true
+            }
+            viewport.onVideoTap = { x, y -> clicks.add(requireNotNull(viewport.mapTap(x, y, 1, mapper))) }
+        }
+        val video = compose.onNodeWithContentDescription(label)
+        video.performMouseInput {
+            moveTo(center)
+            press(MouseButton.Primary)
+            moveTo(center + Offset(width / 4f, height / 4f))
+        }
+        compose.runOnIdle { assertEquals(requireNotNull(dragMove), viewport.cursor) }
+        video.performMouseInput { release(MouseButton.Primary) }
+        video.performTouchInput { down(center); up() }
+        compose.runOnIdle {
+            val end = requireNotNull(dragEnd)
+            val expected = requireNotNull(viewport.mapTap(end.x, end.y, 1, mapper))
+            assertEquals(expected.x, clicks.single().x)
+            assertEquals(expected.y, clicks.single().y)
+        }
+    }
+
     @Test fun touchReachesViewportWhenVideoIsAttached() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val factory = MediaFactory.create(context)
