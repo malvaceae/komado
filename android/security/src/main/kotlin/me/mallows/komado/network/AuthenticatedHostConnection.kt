@@ -48,11 +48,11 @@ class AuthenticatedHostConnection private constructor(
         val values = mutableListOf<ApplicationInfo>()
         private val ids = mutableSetOf<Long>()
 
-        fun append(page: SignalMessage.Applications) {
-            if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate application")
-            values.addAll(page.values)
+        fun append(page: List<ApplicationInfo>, next: Int) {
+            if (page.any { !ids.add(it.id) }) throw IOException("Duplicate application")
+            values.addAll(page)
             if (values.size > 65_535) throw IOException("Application list too large")
-            if (page.next != 0 && (page.values.size != 32 || page.next != values.size || page.next >= 65_535)) {
+            if (next != 0 && (page.size != 32 || next != values.size || next >= 65_535)) {
                 throw IOException("Invalid application pagination")
             }
         }
@@ -135,7 +135,7 @@ class AuthenticatedHostConnection private constructor(
                 val response = receive(socket)
                 if (response == SignalMessage.CatalogUnavailable) throw HostCatalogUnavailableException()
                 val page = response as? SignalMessage.Applications ?: throw IOException("Expected application list")
-                applications.append(page)
+                applications.append(page.values, page.next)
                 offset = page.next
             } while (offset != 0)
             applicationsRequested = true
@@ -166,24 +166,20 @@ class AuthenticatedHostConnection private constructor(
         launchableApplicationsRequested = false
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
-            val applications = mutableListOf<ApplicationInfo>()
-            val ids = mutableSetOf<Long>()
+            val applications = ApplicationPages()
             var offset = 0
             do {
                 send(socket, SignalMessage.ListLaunchableApplications(offset))
-                val page = receive(socket) as? SignalMessage.LaunchableApplications ?: throw IOException("Expected launchable applications")
-                if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate application")
-                applications.addAll(page.values)
-                if (applications.size > 65_535) throw IOException("Application list too large")
-                if (page.next != 0 && (page.values.size != 32 || page.next != applications.size || page.next >= 65_535)) {
-                    throw IOException("Invalid application pagination")
-                }
+                val response = receive(socket)
+                if (response == SignalMessage.CatalogUnavailable) throw HostCatalogUnavailableException()
+                val page = response as? SignalMessage.LaunchableApplications ?: throw IOException("Expected launchable applications")
+                applications.append(page.values, page.next)
                 offset = page.next
             } while (offset != 0)
             launchableApplicationsRequested = true
-            applications
+            applications.values
         } catch (error: Exception) {
-            runCatching { close() }
+            if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
         } finally { timeout.cancel(false) }
     }
@@ -510,7 +506,7 @@ class AuthenticatedHostConnection private constructor(
             }
             is StreamingRequest.Applications -> {
                 if (message is SignalMessage.Applications) {
-                    request.pages.append(message)
+                    request.pages.append(message.values, message.next)
                     if (message.next != 0 && mediaState != MediaState.STOP_REQUESTED) {
                         send(socket, SignalMessage.ListApplications(message.next))
                         return null

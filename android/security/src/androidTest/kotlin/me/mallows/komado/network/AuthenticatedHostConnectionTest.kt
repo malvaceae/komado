@@ -74,6 +74,8 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.Challenge(ByteArray(32)))
                     receive(socket) as SignalMessage.Proof
                     send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    assertEquals(SignalMessage.ListLaunchableApplications(0), receive(socket))
+                    send(socket, SignalMessage.CatalogUnavailable)
                     repeat(2) { attempt ->
                         assertEquals(SignalMessage.ListLaunchableApplications(0), receive(socket))
                         send(socket, SignalMessage.LaunchableApplications(32, values.take(32)))
@@ -90,6 +92,8 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                    assertThrows(IOException::class.java) { connection.launchApplication(33) }
+                    assertThrows(HostCatalogUnavailableException::class.java) { connection.listLaunchableApplications() }
                     assertThrows(IOException::class.java) { connection.launchApplication(33) }
                     assertEquals(values, connection.listLaunchableApplications())
                     assertTrue(icon.contentEquals(connection.launchableApplicationIcon(33)))
