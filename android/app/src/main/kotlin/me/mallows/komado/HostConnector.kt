@@ -158,7 +158,9 @@ internal class HostConnector(private val context: Context) : Closeable {
             override fun onServiceLost() = Unit
         }
         val request = DiscoveryRequest.Builder(SERVICE_TYPE)
-            .setServiceNameFilter(PatternMatcher(name, PatternMatcher.PATTERN_LITERAL)).build()
+            .setServiceNameFilter(PatternMatcher(name, PatternMatcher.PATTERN_LITERAL))
+            .setFlags(DiscoveryRequest.FLAG_NO_PICKER)
+            .build()
         manager.registerServiceInfoCallback(request, Runnable::run, callback)
         return try { result.get(4, TimeUnit.SECONDS) }
         finally { runCatching { manager.unregisterServiceInfoCallback(callback) } }
