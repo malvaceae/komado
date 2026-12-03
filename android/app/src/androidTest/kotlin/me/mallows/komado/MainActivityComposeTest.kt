@@ -216,7 +216,7 @@ class MainActivityComposeTest {
         }
     }
 
-    @Test fun failedQrPairingDoesNotLeaveUnpairedHost() {
+    @Test fun unreachableMacOffersRetryAndCancelWithoutLeavingUnpairedHost() {
         val activity = compose.activity
         val before = HostStore(activity).load().map { it.id }.toSet()
         val invitation = PairingInvitation("Test Mac", "127.0.0.1", 1, "A".repeat(64), "B".repeat(64))
@@ -224,10 +224,12 @@ class MainActivityComposeTest {
             activity.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
                 .apply { isAccessible = true }.invoke(activity, invitation)
         }
-        compose.waitUntil(20_000) {
-            compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled())
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        val retry = activity.getString(R.string.retry_connection)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(retry) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.pairing_connection_unavailable)).assertIsDisplayed()
+        compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
+        compose.onNodeWithText(retry).assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
         assertTrue(HostStore(activity).load().all { it.id in before })
     }
 

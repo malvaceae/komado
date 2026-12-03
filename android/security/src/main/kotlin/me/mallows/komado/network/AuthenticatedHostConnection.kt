@@ -20,6 +20,9 @@ import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,6 +32,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 
 class DeviceAuthenticationRejected : SecurityException("The host rejected device authentication")
+class PairingConnectionUnavailable(cause: IOException) : IOException("Could not connect to the host for pairing", cause)
 
 class HostSessionInactiveException : IOException("Host user session is inactive")
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
@@ -465,10 +469,20 @@ class AuthenticatedHostConnection private constructor(
         fun pair(host: String, port: Int, fingerprint: ByteArray, name: String, invitation: ByteArray,
                  signingKey: DeviceSigningKey): AuthenticatedHostConnection {
             require(invitation.size == 32) { "Invalid invitation" }
-            return connect(host, port, fingerprint) { socket ->
-                val publicKey = signingKey.getOrCreatePublicKeyDER()
-                send(socket, SignalMessage.Pair(name, invitation, publicKey))
-                completeHandshake(socket, signingKey)
+            var sendingInvitation = false
+            try {
+                return connect(host, port, fingerprint) { socket ->
+                    val publicKey = signingKey.getOrCreatePublicKeyDER()
+                    sendingInvitation = true
+                    send(socket, SignalMessage.Pair(name, invitation, publicKey))
+                    completeHandshake(socket, signingKey)
+                }
+            } catch (error: IOException) {
+                // 送信を始めた招待は、応答を受け取れなくてもMacで消費済みの場合がある。
+                if (!sendingInvitation && (error is SocketException || error is SocketTimeoutException || error is UnknownHostException)) {
+                    throw PairingConnectionUnavailable(error)
+                }
+                throw error
             }
         }
 

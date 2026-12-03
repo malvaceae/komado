@@ -94,15 +94,11 @@ class MainActivity : ComponentActivity() {
                 HomeDialogs()
                 val result = registration.state
                 LaunchedEffect(result) {
-                    when (result) {
-                        MacRegistration.State.REGISTERED -> {
-                            refresh()
-                            toast(R.string.pair_success)
-                        }
-                        MacRegistration.State.FAILED -> toast(R.string.pair_failed)
-                        null, MacRegistration.State.REGISTERING, MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> return@LaunchedEffect
+                    if (result == MacRegistration.State.REGISTERED) {
+                        refresh()
+                        toast(R.string.pair_success)
+                        registration.acknowledgeResult()
                     }
-                    registration.acknowledgeResult()
                 }
             }
         }
@@ -199,13 +195,29 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeDialogs() {
-        if (registration.state == MacRegistration.State.NETWORK_PERMISSION_REQUIRED) {
+        val registrationState = registration.state
+        if (registrationState == MacRegistration.State.NETWORK_PERMISSION_REQUIRED ||
+            registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE || registrationState == MacRegistration.State.FAILED) {
+            val (message, actionLabel) = when (registrationState) {
+                MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> R.string.pairing_network_failed_message to R.string.open_app_settings
+                MacRegistration.State.CONNECTION_UNAVAILABLE -> R.string.pairing_connection_unavailable to R.string.retry_connection
+                else -> R.string.pair_failed to R.string.scan_title
+            }
             AlertDialog(
                 onDismissRequest = registration::acknowledgeResult,
-                title = { Text(stringResource(R.string.pairing_network_failed_title)) },
-                text = { Text(stringResource(R.string.pairing_network_failed_message)) },
-                confirmButton = { TextButton(onClick = { pairingSettings.launch(appSettingsIntent()) }) {
-                    Text(stringResource(R.string.open_app_settings))
+                title = { Text(stringResource(R.string.pairing_failed_title)) },
+                text = { Text(stringResource(message)) },
+                confirmButton = { TextButton(onClick = {
+                    when (registrationState) {
+                        MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> pairingSettings.launch(appSettingsIntent())
+                        MacRegistration.State.CONNECTION_UNAVAILABLE -> registration.retry()
+                        else -> {
+                            registration.acknowledgeResult()
+                            openScanner()
+                        }
+                    }
+                }) {
+                    Text(stringResource(actionLabel))
                 } },
                 dismissButton = { TextButton(onClick = registration::acknowledgeResult) { Text(stringResource(R.string.cancel)) } },
             )

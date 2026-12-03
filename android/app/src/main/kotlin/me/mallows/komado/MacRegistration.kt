@@ -11,12 +11,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.mallows.komado.network.AuthenticatedHostConnection
+import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 import java.util.UUID
 
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
-    enum class State { REGISTERING, REGISTERED, NETWORK_PERMISSION_REQUIRED, FAILED }
+    enum class State { REGISTERING, REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
 
     private var pendingInvitation: PairingInvitation? = null
     var state by mutableStateOf<State?>(null)
@@ -27,14 +28,18 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         state = State.REGISTERING
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { register(invitation) }
-            pendingInvitation = invitation.takeIf { result == State.NETWORK_PERMISSION_REQUIRED }
+            pendingInvitation = invitation.takeIf { result == State.NETWORK_PERMISSION_REQUIRED || result == State.CONNECTION_UNAVAILABLE }
             state = result
         }
     }
 
     fun continueAfterPermissionGranted() {
-        val invitation = pendingInvitation ?: return
         if (app.needsLocalNetworkPermission()) return
+        retry()
+    }
+
+    fun retry() {
+        val invitation = pendingInvitation ?: return
         acknowledgeResult()
         start(invitation)
     }
@@ -60,10 +65,10 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
                 pairing, lastConnectedAt = System.currentTimeMillis())
             saved = HostStore(app).add(host)
             return if (saved) State.REGISTERED else State.FAILED
-        } catch (error: Exception) {
-            return if (error.isConnectionFailure() && app.needsLocalNetworkPermission()) {
-                State.NETWORK_PERMISSION_REQUIRED
-            } else State.FAILED
+        } catch (_: PairingConnectionUnavailable) {
+            return if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE
+        } catch (_: Exception) {
+            return State.FAILED
         } finally {
             token.fill(0)
             if (!saved) runCatching { key.delete() }
