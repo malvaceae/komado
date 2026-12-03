@@ -102,7 +102,8 @@ internal enum class TargetOption { DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLIC
 internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
-    val retry: (control: Boolean) -> Unit,
+    val retry: () -> Unit,
+    val retryViewing: () -> Unit,
     val openNetworkSettings: () -> Unit,
     val applications: () -> Unit,
     val keyboard: () -> Unit,
@@ -218,21 +219,21 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     }
                     state.retryLabel?.let { label ->
                         if (state.controlMode && state.status == R.string.mac_accessibility_required) {
-                            Button(onClick = { actions.retry(false) }, modifier = Modifier.padding(top = 16.dp)) {
+                            Button(onClick = actions.retryViewing, modifier = Modifier.padding(top = 16.dp)) {
                                 Text(stringResource(R.string.retry_view_only))
                             }
-                            TextButton(onClick = { actions.retry(true) }) {
+                            TextButton(onClick = actions.retry) {
                                 Text(stringResource(R.string.retry_control))
                             }
                         } else if (state.status == R.string.local_network_connection_failed) {
                             Button(onClick = actions.openNetworkSettings, modifier = Modifier.padding(top = 16.dp)) {
                                 Text(stringResource(R.string.open_app_settings))
                             }
-                            TextButton(onClick = { actions.retry(state.controlMode) }) {
+                            TextButton(onClick = actions.retry) {
                                 Text(stringResource(label))
                             }
                         } else {
-                            Button(onClick = { actions.retry(state.controlMode) }, modifier = Modifier.padding(top = 16.dp)) {
+                            Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
                                 Text(stringResource(label))
                             }
                         }

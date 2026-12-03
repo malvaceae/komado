@@ -65,7 +65,7 @@ class TargetSelectionTest {
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
-    private enum class UnavailableWindow { OFFSCREEN, VIEW_ONLY, CLOSED, VISIBLE_AGAIN }
+    private enum class UnavailableWindow { OFFSCREEN, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, CLOSED, VISIBLE_AGAIN }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -482,6 +482,9 @@ class TargetSelectionTest {
     @Test fun unavailableOffscreenWindowCanBeViewedOnSameConnection() =
         recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY)
 
+    @Test fun pickerRestoresControlAfterBackgroundingAViewOnlyWindow() =
+        recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND)
+
     @Test fun closedOffscreenWindowDoesNotSuggestOpeningTheDesktop() =
         recoverUnavailableWindow(UnavailableWindow.CLOSED)
 
@@ -489,6 +492,8 @@ class TargetSelectionTest {
         recoverUnavailableWindow(UnavailableWindow.VISIBLE_AGAIN)
 
     private fun recoverUnavailableWindow(afterFailure: UnavailableWindow) {
+        val retryAfterBackground = afterFailure == UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND
+        val openViewOnly = afterFailure == UnavailableWindow.VIEW_ONLY || retryAfterBackground
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -504,7 +509,13 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
+                    fun receiveClick(socket: SSLSocket) {
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                    server.acceptAuthenticated(device).use initial@{ socket ->
                         fun listWindow(windows: List<WindowInfo> = listOf(window)) {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, windows))
@@ -528,16 +539,21 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.TargetUnavailable)
                         listWindow(if (afterFailure == UnavailableWindow.CLOSED) emptyList() else listOf(window))
                         watch()
-                        if (afterFailure == UnavailableWindow.VIEW_ONLY) {
+                        if (openViewOnly) {
                             stopWatching()
                             listWindow()
                             assertEquals(SignalMessage.StartWindow(window.id), receiveSignal(socket))
                             streamTestVideo(socket, codec = "VP8") { channel ->
                                 val input = channel.nextMessage()
-                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                if (retryAfterBackground) {
+                                    assertEquals(-1, socket.inputStream.read())
+                                } else {
+                                    assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.MediaStopped)
+                                }
                                 assertTrue(!input.isDone)
-                                sendSignal(socket, SignalMessage.MediaStopped)
                             }
+                            if (retryAfterBackground) return@initial
                             listWindow()
                             watch()
                         }
@@ -552,15 +568,22 @@ class TargetSelectionTest {
                             stopWatching()
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         }
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
-                            assertEquals(1L, click.captureRevision)
-                        }
+                        receiveClick(socket)
+                    }
+                    if (retryAfterBackground) server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(visible)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        receiveClick(socket)
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                     .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     val title = hasText(window.title)
                     val notice = context.getString(R.string.offscreen_target_unavailable)
                     compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
@@ -584,17 +607,31 @@ class TargetSelectionTest {
                         compose.onNodeWithText(visible.title).performClick()
                     } else {
                         compose.onNodeWithText(expected).assertIsDisplayed()
-                        if (afterFailure == UnavailableWindow.VIEW_ONLY) {
+                        if (openViewOnly) {
                             viewWindow.performClick()
                             val status = hasText(context.getString(R.string.view_only_status))
                             compose.waitUntil(20_000) { compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty() }
                             compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
                             compose.onNode(hasContentDescription(context.getString(R.string.video_description)))
                                 .performTouchInput { click(center) }
-                            compose.onNodeWithText(context.getString(R.string.applications)).performClick()
-                            compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                            if (retryAfterBackground) {
+                                scenario.moveToState(Lifecycle.State.CREATED)
+                                scenario.moveToState(Lifecycle.State.RESUMED)
+                                compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
+                                compose.waitUntil(15_000) { compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty() }
+                            } else {
+                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                                compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                            }
                         }
                         compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    }
+                    if (retryAfterBackground) {
+                        val controls = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                        compose.waitUntil(20_000) {
+                            if (task.isDone) task.get()
+                            compose.onAllNodes(controls).fetchSemanticsNodes().isNotEmpty()
+                        }
                     }
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))

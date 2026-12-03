@@ -641,7 +641,8 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = ::backFromRemote,
             close = { finish() },
-            retry = ::reopenPicker,
+            retry = { reopenPicker(controlMode) },
+            retryViewing = { reopenPicker(control = false) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
