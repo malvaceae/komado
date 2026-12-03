@@ -128,6 +128,17 @@ enum FocusedWindow {
         return owner
     }
 
+    static func attachedSheetBounds(of window: AXUIElement, processID pid: Int32) -> [CGRect] {
+        guard #available(macOS 14.2, *), processID(of: window) == pid else { return [] }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &value) == .success,
+              let children = value as? [AXUIElement] else { return [] }
+        return children.compactMap { child in
+            guard role(of: child) == kAXSheetRole as String else { return nil }
+            return bounds(of: child)
+        }
+    }
+
     private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []

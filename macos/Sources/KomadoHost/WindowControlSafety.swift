@@ -93,6 +93,17 @@ struct WindowControlSafety {
                     return CGRect(origin: display.origin, size: size)
                 }
             }
+            // ScreenCaptureKitの画面上の矩形は、シートがはみ出しても親ウインドウの範囲を返す。
+            let owner = accessibilityElement ?? FocusedWindow.snapshot(resolveAttachedSheet: true)?.element
+            if let owner, let ownerBounds = FocusedWindow.bounds(of: owner),
+               matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: ownerBounds,
+                                    focusedElement: owner, windows: windows) {
+                let sheets = FocusedWindow.attachedSheetBounds(of: owner, processID: current.processID)
+                for sheet in sheets where windows.contains(where: { $0.processID == current.processID && $0.bounds == sheet }) {
+                    bounds = bounds.union(sheet)
+                }
+                if mapping.sourceSizeMatches(bounds.size) { return CGRect(origin: bounds.origin, size: size) }
+            }
             // メニューの影まで収録されるため、親ウインドウの左上が映像の原点とは限らない。
             guard let menus = ControlWindowSnapshot.onScreen(onlyPopupMenus: true) else { return nil }
             for menu in menus where menu.processID == current.processID {
