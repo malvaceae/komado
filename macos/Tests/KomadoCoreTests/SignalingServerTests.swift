@@ -591,7 +591,7 @@ final class SignalingServerTests: XCTestCase {
             try await server.sendOffer(offer)
             XCTFail("A second offer must not be accepted")
         } catch { }
-        try await server.sendCaptureChanged(sessionID: currentConnection)
+        try await server.sendCaptureNotice(.captureChanged, sessionID: currentConnection)
         let resize = try await first.receive()
         XCTAssertEqual(resize, .captureChanged)
         for _ in 0..<2 {
@@ -599,9 +599,12 @@ final class SignalingServerTests: XCTestCase {
             guard case let .displays(current) = try await first.receive() else { return XCTFail("Expected displays while streaming") }
             XCTAssertTrue(current.contains { $0.id == display.id })
         }
-        try await server.sendCaptureUnavailable(sessionID: currentConnection)
+        try await server.sendCaptureNotice(.targetUnavailable, sessionID: currentConnection)
         let unavailable = try await first.receive()
         XCTAssertEqual(unavailable, .targetUnavailable)
+        try await server.sendCaptureNotice(.captureFailed, sessionID: currentConnection)
+        let captureFailure = try await first.receive()
+        XCTAssertEqual(captureFailure, .captureFailed)
         try await first.send(.stopMedia)
         await fulfillment(of: [mediaStopRequested], timeout: 10)
         try await server.sendMediaStopped(sessionID: currentConnection)

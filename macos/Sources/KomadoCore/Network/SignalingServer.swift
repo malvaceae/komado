@@ -190,14 +190,9 @@ public actor SignalingServer {
         try await current.session.sendOffer(sdp)
     }
 
-    public func sendCaptureChanged(sessionID: UUID) async throws {
+    public func sendCaptureNotice(_ message: SignalMessage, sessionID: UUID) async throws {
         guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
-        try await current.session.sendCaptureChanged()
-    }
-
-    public func sendCaptureUnavailable(sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
-        try await current.session.sendCaptureUnavailable()
+        try await current.session.sendCaptureNotice(message)
     }
 
     public func sendMediaStopped(sessionID: UUID) async throws {

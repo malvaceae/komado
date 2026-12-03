@@ -32,6 +32,7 @@ import me.mallows.komado.network.HostSessionInactiveException
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.InputBlocked
+import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
@@ -792,17 +793,22 @@ class VideoActivity : ComponentActivity() {
                                                 selected?.let(::requestCaptureRefresh)
                                             }
                                         }
-                                    }, onTargetUnavailable = {
+                                    }, onCaptureUnavailable = { notice ->
                                         runOnUiThread {
                                             if (isCurrent(established) && media === owner && !switching) {
                                                 remote.choosingTarget = false
                                                 remote.displayPicker = null
-                                                // 消えた対象にドラッグ終了を送らず、手元の操作だけ取り消す。
+                                                // 終了した収録にドラッグ終了を送らず、手元の操作だけ取り消す。
                                                 captureRevision = null
                                                 val textUnconfirmed = owner?.endCapture() == true
                                                 clipboardAction = null
                                                 removeClipboardListener()
-                                                requestCaptureRefresh(pickerAfterUnavailable(textUnconfirmed))
+                                                val picker = when {
+                                                    notice != SignalMessage.CaptureFailed -> pickerAfterUnavailable(textUnconfirmed)
+                                                    textUnconfirmed -> Picker.Windows(R.string.capture_failed_text_unconfirmed)
+                                                    else -> Picker.Windows(R.string.capture_failed_return_to_apps)
+                                                }
+                                                requestCaptureRefresh(picker)
                                             }
                                         }
                                     }) { displays ->

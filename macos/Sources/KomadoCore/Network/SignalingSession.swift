@@ -128,11 +128,10 @@ actor SignalingSession {
         })
     }
 
-    func sendCaptureChanged() throws { try sendWhileStreaming(.captureChanged) }
-
-    func sendCaptureUnavailable() throws { try sendWhileStreaming(.targetUnavailable) }
-
-    private func sendWhileStreaming(_ message: SignalMessage) throws {
+    func sendCaptureNotice(_ message: SignalMessage) throws {
+        guard message == .captureChanged || message == .targetUnavailable || message == .captureFailed else {
+            throw SessionError.unexpectedState
+        }
         guard !closed, device != nil, mediaState == .complete else { return }
         let encoded = try SignalFrame.encode(message.encode())
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in

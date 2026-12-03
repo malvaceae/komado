@@ -757,7 +757,7 @@ final class HostModel: ObservableObject {
                 let reason = DisplayCapture.StopReason(error: error)
                 switch reason {
                 case .sourceUnavailable:
-                    await self?.invalidateCapture(id: id, unavailable: true)
+                    await self?.invalidateCapture(id: id, notifying: .targetUnavailable)
                 case .userStopped, .permissionRequired:
                     route.endCapture()
                     onStopped(reason)
@@ -793,7 +793,7 @@ final class HostModel: ObservableObject {
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                 if let hasWindow = try? WindowCatalog.shareableWindow(for: processID, among: content.windows) != nil, !hasWindow {
                     self.applicationWindowWatch = nil
-                    await self.invalidateCapture(id: id, unavailable: true)
+                    await self.invalidateCapture(id: id, notifying: .targetUnavailable)
                     return
                 }
             }
@@ -820,35 +820,38 @@ final class HostModel: ObservableObject {
             // ウインドウを閉じたときに収録の失敗として通知されることがある。
             switch mediaTarget {
             case let .window(info, processID), let .windowControl(info, processID, _):
-                if let windows = ControlWindowSnapshot.onScreen(),
-                   !windows.contains(where: { $0.id == info.id && $0.processID == processID }) {
-                    await invalidateCapture(id: id, unavailable: true)
+                if let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+                   !windows.contains(where: {
+                       ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == info.id &&
+                           ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID
+                   }) {
+                    await invalidateCapture(id: id, notifying: .targetUnavailable)
                     return
                 }
             default: break
             }
             error = .capture
-            await invalidateCapture(id: id, unavailable: true)
+            await invalidateCapture(id: id, notifying: .captureFailed)
             return
         case .sourceUnavailable, .audioUnavailable, nil: break
         }
         guard !captureInvalidated else { return }
         if stopped == .audioUnavailable {
             audioCaptureFailed()
-            await invalidateCapture(id: id, unavailable: false)
+            await invalidateCapture(id: id, notifying: .captureChanged)
             return
         }
         if let display = captureDisplay {
             let current = CaptureDisplay.current(display.id)
             if current != display {
-                await invalidateCapture(id: id, unavailable: current == nil && !sharingApplication)
+                await invalidateCapture(id: id, notifying: current == nil && !sharingApplication ? .targetUnavailable : .captureChanged)
                 return
             }
         }
-        if stopped == .sourceUnavailable { await invalidateCapture(id: id, unavailable: true) }
+        if stopped == .sourceUnavailable { await invalidateCapture(id: id, notifying: .targetUnavailable) }
     }
 
-    private func invalidateCapture(id: UUID, unavailable: Bool) async {
+    private func invalidateCapture(id: UUID, notifying message: SignalMessage) async {
         guard mediaID == id, !captureInvalidated, let connection = mediaConnection, let server else { return }
         guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
             stopInactiveSession(id: id)
@@ -862,10 +865,7 @@ final class HostModel: ObservableObject {
         dragDispatcher?.close()
         keyDispatcher?.close()
         mediaSession?.audioCapture.setEnabled(false)
-        do {
-            if unavailable { try await server.sendCaptureUnavailable(sessionID: connection) }
-            else { try await server.sendCaptureChanged(sessionID: connection) }
-        }
+        do { try await server.sendCaptureNotice(message, sessionID: connection) }
         catch { mediaFailed(id: id) }
     }
 
@@ -878,7 +878,7 @@ final class HostModel: ObservableObject {
             // Macでサイズを変えている間は最後の変更を待ち、映像の再交渉を繰り返さない。
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard mediaID == id else { return }
-            do { try await server.sendCaptureChanged(sessionID: connection) }
+            do { try await server.sendCaptureNotice(.captureChanged, sessionID: connection) }
             catch { mediaFailed(id: id) }
         }
     }
@@ -895,7 +895,7 @@ final class HostModel: ObservableObject {
                 catch {
                     guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                     self.audioCaptureFailed()
-                    if !enabled { await self.invalidateCapture(id: id, unavailable: false) }
+                    if !enabled { await self.invalidateCapture(id: id, notifying: .captureChanged) }
                     return
                 }
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
@@ -1000,7 +1000,7 @@ final class HostModel: ObservableObject {
             }
             guard let current = window.currentTarget(in: windows) else {
                 route.endCapture()
-                Task { [weak self] in await self?.invalidateCapture(id: id, unavailable: true) }
+                Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
                 return
             }
             if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
@@ -1064,7 +1064,7 @@ final class HostModel: ObservableObject {
                 guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
                       (running.bundleIdentifier ?? "") == application.bundleIdentifier else {
                     route.endCapture()
-                    Task { [weak self] in await self?.invalidateCapture(id: id, unavailable: true) }
+                    Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
                     return
                 }
                 let allowed: Bool

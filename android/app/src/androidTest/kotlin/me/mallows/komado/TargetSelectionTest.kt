@@ -1322,7 +1322,13 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun closedWindowWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() {
+    @Test fun closedWindowWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() =
+        recoverAfterUnconfirmedText(SignalMessage.TargetUnavailable, R.string.target_unavailable_text_unconfirmed)
+
+    @Test fun captureFailureWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() =
+        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed)
+
+    private fun recoverAfterUnconfirmedText(failure: SignalMessage, notice: Int) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1355,7 +1361,7 @@ class TargetSelectionTest {
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals("元の入力", text.text)
-                            sendSignal(socket, SignalMessage.TargetUnavailable)
+                            sendSignal(socket, failure)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             val late = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
@@ -1391,6 +1397,9 @@ class TargetSelectionTest {
                         }
                     }
                     type(original, "元の入力")
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(hasText(context.getString(notice))).fetchSemanticsNodes().isNotEmpty()
+                    }
                     type(replacement, "新しい入力")
                     task.get(15, TimeUnit.SECONDS)
                 }

@@ -92,6 +92,7 @@ public enum SignalMessage: Equatable, Sendable {
     case mediaStopped
     case targetUnavailable
     case captureChanged
+    case captureFailed
     case permissionRequired(HostPermission)
     case sessionInactive
     case sessionEnded(HostSessionEndReason)
@@ -255,6 +256,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "capture.changed":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .captureChanged
+        case "capture.failed":
+            guard fields.count == 2 else { throw MessageError.invalid }
+            return .captureFailed
         case "resume.check":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .resumeCheck
@@ -349,6 +353,7 @@ public enum SignalMessage: Equatable, Sendable {
         case .targetUnavailable: fields = ["1", "target.unavailable"]
         case .mediaStopped: fields = ["1", "media.stopped"]
         case .captureChanged: fields = ["1", "capture.changed"]
+        case .captureFailed: fields = ["1", "capture.failed"]
         case .resumeCheck: fields = ["1", "resume.check"]
         case .resumeAllowed: fields = ["1", "resume.allowed"]
         case .resumeDenied: fields = ["1", "resume.denied"]

@@ -126,6 +126,8 @@
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
     <string name="target_unavailable">選んだ対象を表示できません。別の項目を選んでください。</string>
+    <string name="capture_failed_return_to_apps">Macで画面を収録できませんでした。もう一度選ぶか、別の項目を開いてください。</string>
+    <string name="capture_failed_text_unconfirmed">Macで画面の収録が停止しました。送信した文字が反映されたか確認できません。</string>
     <string name="retry_window_selection">選んだウインドウを開けませんでした。もう一度選ぶか、別の項目を開いてください。</string>
     <string name="offscreen_target_unavailable">選んだウインドウを前面に出せませんでした。操作するには「デスクトップ全体を開く」から切り替えてください。</string>
     <string name="view_window_only">映像だけを開く</string>

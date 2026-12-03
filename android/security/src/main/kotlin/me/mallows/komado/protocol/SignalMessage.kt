@@ -67,6 +67,7 @@ sealed interface SignalMessage {
     data object TargetUnavailable : SignalMessage
     data object MediaStopped : SignalMessage
     data object CaptureChanged : SignalMessage
+    data object CaptureFailed : SignalMessage
     data object ResumeCheck : SignalMessage
     data object ResumeAllowed : SignalMessage
     data object ResumeDenied : SignalMessage
@@ -262,6 +263,10 @@ object SignalMessageCodec {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.CaptureChanged
                 }
+                "capture.failed" -> {
+                    if (fields.size != 2) throw MessageException()
+                    SignalMessage.CaptureFailed
+                }
                 "resume.check" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.ResumeCheck
@@ -356,6 +361,7 @@ object SignalMessageCodec {
             SignalMessage.TargetUnavailable -> listOf("1", "target.unavailable")
             SignalMessage.MediaStopped -> listOf("1", "media.stopped")
             SignalMessage.CaptureChanged -> listOf("1", "capture.changed")
+            SignalMessage.CaptureFailed -> listOf("1", "capture.failed")
             SignalMessage.ResumeCheck -> listOf("1", "resume.check")
             SignalMessage.ResumeAllowed -> listOf("1", "resume.allowed")
             SignalMessage.ResumeDenied -> listOf("1", "resume.denied")
