@@ -131,7 +131,7 @@ class VideoActivity : ComponentActivity() {
         data object Main : Selection
         data class Display(val info: DisplayInfo) : Selection
         data class Application(val info: ApplicationInfo) : Selection
-        data class Window(val info: WindowInfo) : Selection
+        data class Window(val info: WindowInfo, val viewOnly: Boolean = false) : Selection
     }
     private var sessionHost: Host? = null
     private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
@@ -153,7 +153,7 @@ class VideoActivity : ComponentActivity() {
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
     private val resizeForLayout = object : Runnable {
         override fun run() {
-            if (!active || !remote.windowSelected || !remote.resizeWindow) return
+            if (!active || !remote.controlMode || !remote.windowSelected || !remote.resizeWindow) return
             if (switching || !firstFrameShown || remote.choosingTarget || remote.displayPicker != null ||
                 manualClipboardPending || media?.hasUnconfirmedText() != false) {
                 mainHandler.postDelayed(this, 500)
@@ -211,7 +211,7 @@ class VideoActivity : ComponentActivity() {
                 lastVideoTapSent = false
             }
             viewport?.onVideoScroll = { x, y, dx, dy ->
-                if (active && controlMode && firstFrameShown && dx.isFinite() && dy.isFinite()) {
+                if (active && remote.controlMode && firstFrameShown && dx.isFinite() && dy.isFinite()) {
                     val horizontal = (dx / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
                     val vertical = (dy / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
                     if (horizontal != 0 || vertical != 0) {
@@ -280,7 +280,7 @@ class VideoActivity : ComponentActivity() {
                     if (!reconnecting) showProgress(R.string.window_list_waiting)
                     val windows = established.listWindows()
                     val window = windows.firstOrNull { it.isSameWindow(target.info) } ?: return targetUnavailable(established, windows)
-                    startMedia(established, Selection.Window(window), size)
+                    startMedia(established, target.copy(info = window), size)
                 }
                 Picker.Applications -> {
                     showProgress(R.string.application_list_waiting)
@@ -324,7 +324,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun pickerAfterUnavailable(textUnconfirmed: Boolean = false): Picker.Windows {
         if (textUnconfirmed) return Picker.Windows(R.string.target_unavailable_text_unconfirmed)
-        val window = (selected as? Selection.Window)?.info?.takeIf { controlMode && !firstFrameShown }
+        val window = (selected as? Selection.Window)?.takeIf { canControl(it) && !firstFrameShown }?.info
         return Picker.Windows(R.string.target_unavailable, failedWindow = window)
     }
 
@@ -359,7 +359,7 @@ class VideoActivity : ComponentActivity() {
         }
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
-        val size = if (target is Selection.Window && !preserveWindowSize) desiredWindowSize() else null
+        val size = if (target is Selection.Window && canControl(target) && !preserveWindowSize) desiredWindowSize() else null
         val selectionChanged = target != selected
         targetState = TargetState(target, size, TargetPhase.STOPPING)
         pauseVideoStatistics()
@@ -422,7 +422,7 @@ class VideoActivity : ComponentActivity() {
         if (!isCurrent(established) || !showingApplicationPicker) return
         showRemoteView()
         remote.windowSelected = selection is Selection.Window
-        val size = if (controlMode && selection is Selection.Window) desiredWindowSize() else null
+        val size = if (selection is Selection.Window && canControl(selection)) desiredWindowSize() else null
         targetState = TargetState(selection, size, TargetPhase.OPENING)
         executor.execute {
             if (selection is Selection.Application) startMedia(established, selection)
@@ -460,8 +460,13 @@ class VideoActivity : ComponentActivity() {
                     false -> R.string.offscreen_target_unavailable
                     null -> target.notice
                 }
+                val viewing = failedWindow?.takeUnless { it.onScreen }?.let { window ->
+                    {
+                        if (windowPicker === picker) openSelection(established, Selection.Window(window, viewOnly = true))
+                    }
+                }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
-                    loading = picker.loading, canControl = controlMode, notice = notice, onBack = { finish() },
+                    loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
                             picker.loading = true
@@ -695,7 +700,7 @@ class VideoActivity : ComponentActivity() {
             dismissTrackpadSettings = { remote.trackpadSettings = null },
             key = ::sendRemoteKey,
         )
-        setContent { SelectionTheme { RemoteScreen(remote, renderer, viewport, keyboard, actions) } }
+        setContent { SelectionTheme { RemoteScreen(remote, renderer, viewport, keyboard.takeIf { remote.controlMode }, actions) } }
     }
 
     private fun reopenPicker(control: Boolean) {
@@ -713,16 +718,26 @@ class VideoActivity : ComponentActivity() {
         KomadoTheme(content)
     }
 
+    private fun canControl(selection: Selection) =
+        controlMode && (selection !is Selection.Window || !selection.viewOnly)
+
     private fun startMedia(established: AuthenticatedHostConnection, selection: Selection, size: WindowSize? = null) {
         if (!isCurrent(established)) return
         if (returningToApps) {
             prepareTarget(established, Picker.Windows())
             return
         }
+        val controlsTarget = canControl(selection)
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState ?: return@runOnUiThread
             targetState = current.copy(target = selection, size = size)
+            val modeChanged = remote.controlMode != controlsTarget
+            remote.controlMode = controlsTarget
+            if (modeChanged) {
+                if (controlsTarget) beginAutomaticClipboard()
+                else suspendAutomaticClipboard()
+            }
             when (selection) {
                 Selection.Main -> { remote.title = getString(R.string.open_desktop); remote.subtitle = remote.hostName }
                 is Selection.Display -> { remote.title = selection.info.name; remote.subtitle = remote.hostName }
@@ -735,7 +750,7 @@ class VideoActivity : ComponentActivity() {
             established.requestMedia(
                 displayId = (selection as? Selection.Display)?.info?.id,
                 windowId = (selection as? Selection.Window)?.info?.id,
-                control = controlMode,
+                control = controlsTarget,
                 windowSize = size,
                 applicationId = (selection as? Selection.Application)?.info?.id,
             )
@@ -743,7 +758,7 @@ class VideoActivity : ComponentActivity() {
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
                 try {
-                    if (controlMode) configureControlFeatures()
+                    configureControlFeatures()
                     var owner: AndroidMediaSession? = null
                     val session = AndroidMediaSession(applicationContext, object : AndroidMediaSession.Listener {
                         override fun onAnswer(sdp: String) {
@@ -1002,7 +1017,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun scheduleWindowResize() {
         mainHandler.removeCallbacks(resizeForLayout)
-        if (remote.windowSelected && remote.resizeWindow) mainHandler.postDelayed(resizeForLayout, 500)
+        if (remote.controlMode && remote.windowSelected && remote.resizeWindow) mainHandler.postDelayed(resizeForLayout, 500)
     }
 
     override fun onStop() {
@@ -1044,8 +1059,8 @@ class VideoActivity : ComponentActivity() {
         val available = active && firstFrameShown && captureRevision != null
         remote.available = available && !switching
         remote.videoReady = active && firstFrameShown
-        remote.trackpadAvailable = available && viewport?.supportsTrackpad() == true
-        remote.clipboardAvailable = available && controlMode && clipboardAction == null
+        remote.trackpadAvailable = available && remote.controlMode && viewport?.supportsTrackpad() == true
+        remote.clipboardAvailable = available && remote.controlMode && clipboardAction == null
     }
 
     private fun setFullscreen(value: Boolean) {
@@ -1063,7 +1078,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun sendCommittedText(text: String): Boolean {
-        if (!active) return false
+        if (!active || !remote.controlMode) return false
         val revision = captureRevision
         val session = media
         val result = if (!firstFrameShown || revision == null || session == null) AndroidMediaSession.TextSubmission.UNAVAILABLE
@@ -1083,7 +1098,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun sendRemoteKey(key: SpecialKey, modifiers: Int): Boolean {
         val revision = captureRevision ?: return false
-        if (!active || !firstFrameShown) return false
+        if (!active || !remote.controlMode || !firstFrameShown) return false
         val sequence = controlSequence.next()
         val sent = sequence != null && media?.sendKey(KeyboardKey(sequence, revision, key, modifiers)) == true
         if (!sent && active) stopSession(failed = true)
@@ -1168,7 +1183,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun beginAutomaticClipboard() {
         suspendAutomaticClipboard()
-        if (!automaticWanted || !active || !hasWindowFocus()) return
+        if (!automaticWanted || !active || !remote.controlMode || !hasWindowFocus()) return
         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val state = AutomaticClipboardState(runCatching { manager.primaryClipDescription?.timestamp }.getOrNull())
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -1361,6 +1376,12 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun configureControlFeatures() {
+        if (!remote.controlMode) {
+            viewport?.contentDescription = getString(R.string.video_description)
+            viewport?.onVideoHover = null
+            viewport?.onVideoDrag = null
+            return
+        }
         val descriptions = mutableListOf(getString(if (trackpadEnabled) R.string.control_trackpad else R.string.control_tap))
         descriptions.add(getString(R.string.control_double))
         descriptions.add(getString(R.string.control_long_press))
@@ -1392,7 +1413,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun sendPointerClick(x: Float, y: Float, button: PointerClick.Button, count: Int = 1): Boolean {
-        if (!active || !controlMode || !firstFrameShown) return false
+        if (!active || !remote.controlMode || !firstFrameShown) return false
         val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
         val sent = media?.sendClick(click) == true
         if (!sent) stopSession(failed = true)

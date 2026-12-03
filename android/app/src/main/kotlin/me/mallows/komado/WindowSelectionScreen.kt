@@ -38,6 +38,7 @@ internal fun WindowSelectionScreen(
     loading: Boolean,
     canControl: Boolean,
     notice: Int?,
+    onViewWindow: (() -> Unit)?,
     onBack: () -> Unit,
     onLaunch: () -> Unit,
     onDesktop: () -> Unit,
@@ -89,7 +90,14 @@ internal fun WindowSelectionScreen(
             if (notice != null) item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(notice), modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.padding(12.dp)) {
+                        Text(stringResource(notice), style = MaterialTheme.typography.bodyMedium)
+                        if (onViewWindow != null) {
+                            TextButton(onClick = onViewWindow, enabled = !loading) {
+                                Text(stringResource(R.string.view_window_only))
+                            }
+                        }
+                    }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {

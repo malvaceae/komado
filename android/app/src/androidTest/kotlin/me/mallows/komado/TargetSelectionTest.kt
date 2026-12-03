@@ -65,7 +65,7 @@ class TargetSelectionTest {
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
-    private enum class UnavailableWindow { OFFSCREEN, CLOSED, VISIBLE_AGAIN }
+    private enum class UnavailableWindow { OFFSCREEN, VIEW_ONLY, CLOSED, VISIBLE_AGAIN }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -479,6 +479,9 @@ class TargetSelectionTest {
     @Test fun unavailableOffscreenWindowShowsDesktopFallbackOnSameConnection() =
         recoverUnavailableWindow(UnavailableWindow.OFFSCREEN)
 
+    @Test fun unavailableOffscreenWindowCanBeViewedOnSameConnection() =
+        recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY)
+
     @Test fun closedOffscreenWindowDoesNotSuggestOpeningTheDesktop() =
         recoverUnavailableWindow(UnavailableWindow.CLOSED)
 
@@ -525,6 +528,19 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.TargetUnavailable)
                         listWindow(if (afterFailure == UnavailableWindow.CLOSED) emptyList() else listOf(window))
                         watch()
+                        if (afterFailure == UnavailableWindow.VIEW_ONLY) {
+                            stopWatching()
+                            listWindow()
+                            assertEquals(SignalMessage.StartWindow(window.id), receiveSignal(socket))
+                            streamTestVideo(socket, codec = "VP8") { channel ->
+                                val input = channel.nextMessage()
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                assertTrue(!input.isDone)
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
+                            listWindow()
+                            watch()
+                        }
                         if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
                             assertTrue(showWindow.await(18, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.WindowsChanged)
@@ -555,16 +571,29 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty()
                     }
+                    val viewWindow = compose.onNodeWithText(context.getString(R.string.view_window_only))
+                    if (afterFailure == UnavailableWindow.CLOSED) viewWindow.assertDoesNotExist()
                     if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
                         showWindow.countDown()
                         compose.waitUntil(15_000) {
                             compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty()
                         }
                         compose.onNodeWithText(notice).assertDoesNotExist()
+                        viewWindow.assertDoesNotExist()
                         compose.onNodeWithText(context.getString(R.string.retry_window_selection)).assertIsDisplayed()
                         compose.onNodeWithText(visible.title).performClick()
                     } else {
                         compose.onNodeWithText(expected).assertIsDisplayed()
+                        if (afterFailure == UnavailableWindow.VIEW_ONLY) {
+                            viewWindow.performClick()
+                            val status = hasText(context.getString(R.string.view_only_status))
+                            compose.waitUntil(20_000) { compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty() }
+                            compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
+                            compose.onNode(hasContentDescription(context.getString(R.string.video_description)))
+                                .performTouchInput { click(center) }
+                            compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                            compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                        }
                         compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     }
                     waitForControls()
