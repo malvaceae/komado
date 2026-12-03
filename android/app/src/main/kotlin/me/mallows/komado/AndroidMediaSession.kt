@@ -49,6 +49,7 @@ internal class AndroidMediaSession(
         // 破棄したトラックへの描画を防ぐため、ピアを閉じる前に同期的に切り離す。
         fun onVideo(track: VideoTrack?)
         fun onFailure()
+        fun onCaptureStartTimeout(): Boolean = false
         fun onTransportFailure() = onFailure()
         fun onTextDeliveryUnconfirmed() = Unit
         fun onTextRejected(partial: Boolean) = Unit
@@ -71,7 +72,9 @@ internal class AndroidMediaSession(
     private var captureEnded = false
     private var lastSentSequence = 0L
     private var channel: DataChannel? = null
-    private val timeout = Runnable { fail() }
+    private val timeout = Runnable {
+        if (state != State.ANSWER_READY || !listener.onCaptureStartTimeout()) fail()
+    }
     private data class PendingMove(val sequence: Long, val frame: ByteArray)
     @Volatile private var pendingMove: PendingMove? = null
     private enum class ClipboardExpected { GET, PREPARE, SET, AUTO_START, AUTO_POLL, AUTO_PREPARE, AUTO_SET }

@@ -62,7 +62,7 @@ class TargetSelectionTest {
     private val app = ApplicationInfo(42, "Editor")
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
-    private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK }
+    private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -76,11 +76,12 @@ class TargetSelectionTest {
     @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
 
-    @Test fun appsCanBeChosenBeforeInputIsReady() = chooseWithVideoBeforeInput(PickerEntry.APPLICATIONS)
-    @Test fun toolbarBackReturnsToAppsBeforeInputIsReady() = chooseWithVideoBeforeInput(PickerEntry.TOOLBAR_BACK)
-    @Test fun systemBackReturnsToAppsBeforeInputIsReady() = chooseWithVideoBeforeInput(PickerEntry.SYSTEM_BACK)
+    @Test fun appsCanBeChosenBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.APPLICATIONS)
+    @Test fun toolbarBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.TOOLBAR_BACK)
+    @Test fun systemBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.SYSTEM_BACK)
+    @Test fun captureTimeoutReturnsToAppsOnTheSameConnection() = returnToAppsBeforeCaptureIsReady(PickerEntry.CAPTURE_TIMEOUT)
 
-    private fun chooseWithVideoBeforeInput(entry: PickerEntry) {
+    private fun returnToAppsBeforeCaptureIsReady(entry: PickerEntry) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -95,7 +96,7 @@ class TargetSelectionTest {
                 val request = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8", announceCapture = false) {
+                        streamTestVideo(socket, codec = "VP8", startCapture = entry != PickerEntry.CAPTURE_TIMEOUT, announceCapture = false) {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -115,28 +116,9 @@ class TargetSelectionTest {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    val instrumentation = InstrumentationRegistry.getInstrumentation()
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    val menu = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
-                    val fullscreen = hasText(context.getString(R.string.fullscreen)) and hasAnyAncestor(isDialog())
-                    menu.performScrollToNode(fullscreen)
-                    compose.waitUntil(15_000) { compose.onAllNodes(fullscreen and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-                    if (entry == PickerEntry.APPLICATIONS) {
-                        val changeTarget = hasText(context.getString(R.string.change_target)) and hasAnyAncestor(isDialog())
-                        menu.performScrollToNode(changeTarget)
-                        compose.onNode(changeTarget and isEnabled()).performClick()
-                        compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
-                    } else {
-                        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    }
-                    compose.onNodeWithText(context.getString(R.string.keyboard)).assertIsNotEnabled()
-                    when (entry) {
-                        PickerEntry.APPLICATIONS -> compose.onNode(hasText(context.getString(R.string.applications)) and isEnabled()).performClick()
-                        PickerEntry.TOOLBAR_BACK -> compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                        PickerEntry.SYSTEM_BACK -> instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    }
+                    if (entry != PickerEntry.CAPTURE_TIMEOUT) chooseAppsBeforeInput(entry)
                     val search = hasText(context.getString(R.string.application_search))
-                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(32_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
@@ -148,6 +130,30 @@ class TargetSelectionTest {
                 store.remove(host)
                 key.delete()
             }
+        }
+    }
+
+    private fun chooseAppsBeforeInput(entry: PickerEntry) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+        val menu = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        val fullscreen = hasText(context.getString(R.string.fullscreen)) and hasAnyAncestor(isDialog())
+        menu.performScrollToNode(fullscreen)
+        compose.waitUntil(15_000) { compose.onAllNodes(fullscreen and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        if (entry == PickerEntry.APPLICATIONS) {
+            val changeTarget = hasText(context.getString(R.string.change_target)) and hasAnyAncestor(isDialog())
+            menu.performScrollToNode(changeTarget)
+            compose.onNode(changeTarget and isEnabled()).performClick()
+            compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        } else {
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        }
+        compose.onNodeWithText(context.getString(R.string.keyboard)).assertIsNotEnabled()
+        when (entry) {
+            PickerEntry.APPLICATIONS -> compose.onNode(hasText(context.getString(R.string.applications)) and isEnabled()).performClick()
+            PickerEntry.TOOLBAR_BACK -> compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+            PickerEntry.SYSTEM_BACK -> instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            PickerEntry.CAPTURE_TIMEOUT -> Unit
         }
     }
 

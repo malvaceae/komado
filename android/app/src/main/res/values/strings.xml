@@ -117,6 +117,7 @@
     <string name="mac_connection_failed">Macに接続できませんでした。ネットワーク接続と、MacのKomadoで「接続を受け付ける」がオンになっていることを確認してください。</string>
     <string name="screen_failed">画面に接続できませんでした。</string>
     <string name="first_frame_unavailable">Macで画面共有を開始しましたが、映像を表示できませんでした。</string>
+    <string name="capture_start_timeout">共有の開始を確認できませんでした。アプリを選び直してください。</string>
     <string name="retry_connection">接続し直す</string>
     <string name="retry_application_selection">アプリを選び直す</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>

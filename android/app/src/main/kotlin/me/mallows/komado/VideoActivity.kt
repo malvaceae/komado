@@ -355,6 +355,7 @@ class VideoActivity : ComponentActivity() {
         val selectionChanged = target != selected
         targetState = TargetState(target, size, TargetPhase.STOPPING)
         pauseVideoStatistics()
+        remote.choosingTarget = false
         remote.displayPicker = null
         captureRevision = null
         firstFrameDeadline.finish()
@@ -764,6 +765,14 @@ class VideoActivity : ComponentActivity() {
                         }
                         override fun onFailure() {
                             if (isCurrent(established) && media === owner && !switching) stopSession(failed = true)
+                        }
+                        override fun onCaptureStartTimeout(): Boolean {
+                            if (!isCurrent(established) || media !== owner) return false
+                            if (!switching) {
+                                Toast.makeText(this@VideoActivity, R.string.capture_start_timeout, Toast.LENGTH_SHORT).show()
+                                beginTargetSwitch(Picker.Windows)
+                            }
+                            return switching
                         }
                         override fun onTransportFailure() {
                             if (!isCurrent(established) || media !== owner || switching) return
