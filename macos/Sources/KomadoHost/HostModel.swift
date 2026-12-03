@@ -116,6 +116,11 @@ final class HostModel: ObservableObject {
     private var screenMonitor: ScreenEnvironmentMonitor?
     private var mediaTask: Task<Void, Never>?
     private var mediaCleanup: Task<Void, Never>?
+    private enum AudioSource: Equatable {
+        case system
+        case application(processID: Int32, bundleIdentifier: String)
+    }
+    private var audioSource: AudioSource?
     private var audioUpdate: Task<Void, Never>?
     private var audioSettingRevision: UInt64 = 0
     private var capture: DisplayCapture?
@@ -481,8 +486,7 @@ final class HostModel: ObservableObject {
             if connectedSession == id {
                 resizedWindow = nil
                 allowClipboardSharing = false
-                allowAudioSharing = false
-                audioSharingFailed = false
+                resetAudioSharing()
                 connectedSession = nil
                 connectedDevice = nil
             }
@@ -656,6 +660,7 @@ final class HostModel: ObservableObject {
                     }
                     self.sharingDisplayName = screen?.localizedName ??
                         "\(CGDisplayPixelsWide(display.displayID)) × \(CGDisplayPixelsHigh(display.displayID)) px"
+                    self.selectAudioSource(.system)
                     self.sharingWindow = false
                     self.sharingApplication = false
                     self.sharingScreen = true
@@ -673,6 +678,7 @@ final class HostModel: ObservableObject {
                     guard let display, let state = CaptureDisplay.current(display.displayID) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     self.captureDisplay = state
                     self.sharingDisplayName = info.name
+                    self.selectAudioSource(.application(processID: application.processID, bundleIdentifier: bundleIdentifier))
                     self.sharingWindow = false
                     self.sharingApplication = true
                     self.sharingScreen = true
@@ -686,7 +692,9 @@ final class HostModel: ObservableObject {
                 case let .window(info, processID), let .windowControl(info, processID, _):
                     guard var window = content.windows.first(where: {
                         WindowCatalog.matches(window: $0, info: info, processID: processID)
-                    }) else { throw DisplayCapture.CaptureError.targetUnavailable }
+                    }), let application = window.owningApplication else {
+                        throw DisplayCapture.CaptureError.targetUnavailable
+                    }
                     if target.isControl {
                         var shareableWindows = content.windows
                         let refreshing = previousWindow?.id == info.id && previousWindow?.processID == processID
@@ -726,6 +734,7 @@ final class HostModel: ObservableObject {
                         self.controlWindow = safety
                     }
                     self.sharingDisplayName = "\(info.application) — \(info.title)"
+                    self.selectAudioSource(.application(processID: processID, bundleIdentifier: application.bundleIdentifier))
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
@@ -895,6 +904,17 @@ final class HostModel: ObservableObject {
             do { try await server.sendCaptureNotice(.captureChanged, sessionID: connection) }
             catch { mediaFailed(id: id) }
         }
+    }
+
+    private func selectAudioSource(_ source: AudioSource) {
+        if let audioSource, audioSource != source { resetAudioSharing() }
+        audioSource = source
+    }
+
+    private func resetAudioSharing() {
+        audioSource = nil
+        allowAudioSharing = false
+        audioSharingFailed = false
     }
 
     private func updateAudioCapture() {
@@ -1263,10 +1283,7 @@ final class HostModel: ObservableObject {
         sleepActivity = nil
         let current = capture
         capture = nil
-        if !preserveControl {
-            allowAudioSharing = false
-            audioSharingFailed = false
-        }
+        if !preserveControl { resetAudioSharing() }
         let priorCleanup = mediaCleanup
         if previousTask != nil || current != nil || resize != nil {
             let cleanup = Task {
