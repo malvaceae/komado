@@ -8,6 +8,78 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowActionsTests: XCTestCase {
+    @MainActor func testClosingAnUnresponsiveWindowReturnsBeforeTheAppRecovers() async throws {
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
+            throw XCTSkip("Accessibility, screen capture and an active display are required")
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let request = directory.appending(path: "pause")
+        let paused = directory.appending(path: "paused")
+        let recovered = directory.appending(path: "recovered")
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.environment = ProcessInfo.processInfo.environment.merging(["KOMADO_WINDOW_ACTION_TEST": directory.path]) { _, test in test }
+        helper.arguments = ["-e", """
+            import AppKit
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 400, height: 260),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "Komado unresponsive window test"
+            window.isReleasedWhenClosed = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.orderBack(nil)
+            let test = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KOMADO_WINDOW_ACTION_TEST"]!)
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+                guard FileManager.default.fileExists(atPath: test.appending(path: "pause").path) else { return }
+                timer.invalidate()
+                try? Data().write(to: test.appending(path: "paused"), options: .atomic)
+                Thread.sleep(forTimeInterval: 4)
+                try? Data().write(to: test.appending(path: "recovered"), options: .atomic)
+            }
+            app.run()
+            """]
+        try helper.run()
+        let pid = helper.processIdentifier
+        defer {
+            if helper.isRunning {
+                helper.terminate()
+                helper.waitUntilExit()
+            }
+        }
+        var ready: (window: SCWindow, windows: [SCWindow])?
+        for _ in 0..<100 {
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+            if let window = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.frame.width == 400 }),
+               WindowActions.element(for: window, among: content.windows) != nil {
+                ready = (window, content.windows)
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let target = try XCTUnwrap(ready)
+        try Data().write(to: request)
+        for _ in 0..<30 where !FileManager.default.fileExists(atPath: paused.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paused.path))
+
+        let started = ContinuousClock.now
+        let closed = WindowActions.perform(.close, window: target.window, windows: target.windows)
+        XCTAssertLessThan(started.duration(to: .now), .milliseconds(1400))
+        XCTAssertFalse(closed)
+
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: recovered.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recovered.path))
+        if !closed {
+            XCTAssertTrue(WindowActions.perform(.close, window: target.window, windows: target.windows))
+        }
+    }
+
     @MainActor func testCloseRespectsApplicationRefusal() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { throw XCTSkip("Accessibility and screen capture permissions are required") }
         let helper = Process()
