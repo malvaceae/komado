@@ -98,7 +98,8 @@ class MainActivityComposeTest {
         assertTrue(store.add(other))
         createdHosts.add(other.id)
         val at = 1_700_000_000_000L
-        val host = Host(id, name, "fd00::1", pairing = pairing, lastConnectedAt = at)
+        val host = Host(id, name, "mac.local", pairing = pairing, lastConnectedAt = at,
+            lastConnectedEndpoint = HostEndpoint("fd00::1", 48365))
         assertTrue(store.add(host))
         createdHosts.add(id)
         val key = DeviceSigningKey(pairing.keyAlias)
@@ -141,7 +142,7 @@ class MainActivityComposeTest {
             assertTrue(store.load().contains(host))
 
             remove()
-            assertTrue(store.recordConnection(host, at + 60_000))
+            assertTrue(store.recordConnection(host, HostEndpoint("fd00::2", 48366), at + 60_000))
             compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
             settings.assertIsDisplayed()
             compose.onNodeWithText(name).assertDoesNotExist()

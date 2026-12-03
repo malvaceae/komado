@@ -1,14 +1,16 @@
 package me.mallows.komado
 
 import android.Manifest
+import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -55,22 +57,45 @@ class RegisteredHostConnectorTest {
                 try {
                     assertEquals(name, registered.get(12, TimeUnit.SECONDS).serviceName)
                     val peer = executor.submit { server.acceptAuthenticated(device).use { assertEquals(-1, it.inputStream.read()) } }
-                    RegisteredHostConnector(context).connect(host, pairing).use { assertEquals(device, it.deviceID) }
+                    RegisteredHostConnector(context).connect(host, pairing).session.use { assertEquals(device, it.deviceID) }
                     peer.get(12, TimeUnit.SECONDS)
 
-                    val recovery = executor.submit {
+                    fun closeBeforeAuthentication(loopback: Boolean) {
                         (server.listener.accept() as SSLSocket).use { savedEndpoint ->
                             savedEndpoint.soTimeout = 10_000
+                            assertEquals(loopback, savedEndpoint.localAddress.isLoopbackAddress)
                             assertEquals(SignalMessage.Authenticate(device), receiveSignal(savedEndpoint))
                         }
-                        server.acceptAuthenticated(device).use { discoveredEndpoint ->
-                            assertFalse(discoveredEndpoint.localAddress.isLoopbackAddress)
-                            assertEquals(-1, discoveredEndpoint.inputStream.read())
+                    }
+                    fun acceptPicker(loopback: Boolean) {
+                        server.acceptAuthenticated(device).use { socket ->
+                            assertEquals("The app list must use the expected address", loopback, socket.localAddress.isLoopbackAddress)
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, emptyList()))
                         }
                     }
                     val closingHost = host.copy(port = server.listener.localPort)
-                    RegisteredHostConnector(context).connect(closingHost, pairing).use { assertEquals(device, it.deviceID) }
-                    recovery.get(12, TimeUnit.SECONDS)
+                    val store = HostStore(context)
+                    assertTrue(store.add(closingHost))
+                    try {
+                        fun openPicker(serve: () -> Unit) {
+                            val response = executor.submit(serve)
+                            val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, closingHost.id)
+                                .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                            ActivityScenario.launch<VideoActivity>(intent).use { response.get(15, TimeUnit.SECONDS) }
+                        }
+                        openPicker {
+                            closeBeforeAuthentication(loopback = true)
+                            acceptPicker(loopback = false)
+                        }
+                        openPicker { acceptPicker(loopback = false) }
+                        openPicker {
+                            closeBeforeAuthentication(loopback = false)
+                            acceptPicker(loopback = true)
+                        }
+                    } finally {
+                        store.load().singleOrNull { it.id == closingHost.id }?.let(store::remove)
+                    }
                 } finally {
                     manager.unregisterService(registration)
                 }

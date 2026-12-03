@@ -268,12 +268,12 @@ class VideoActivity : ComponentActivity() {
         targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
-                val established = hostConnector.connect(host, pairing)
+                val (established, endpoint) = hostConnector.connect(host, pairing)
                 val keep = synchronized(lock) {
                     if (!active) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
-                runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
+                runCatching { HostStore(applicationContext).recordConnection(host, endpoint, System.currentTimeMillis()) }
                 prepareTarget(established, target)
             } catch (error: Exception) {
                 runOnUiThread {
@@ -1151,12 +1151,12 @@ class VideoActivity : ComponentActivity() {
         val pairing = host.pairing ?: return stopSession(failed = true)
         executor.execute {
             try {
-                val established = hostConnector.connect(host, pairing)
+                val (established, endpoint) = hostConnector.connect(host, pairing)
                 val keep = synchronized(lock) {
                     if (!active || targetState !== attempt || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
-                runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
+                runCatching { HostStore(applicationContext).recordConnection(host, endpoint, System.currentTimeMillis()) }
                 // 共有を要求する前は、再認証すれば一覧を取得できる。
                 if (mediaRequested && !established.canResume()) {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }

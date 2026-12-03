@@ -21,25 +21,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
 internal class RegisteredHostConnector(context: Context) {
-    private data class Endpoint(val address: String, val port: Int, val network: Network? = null)
+    data class Connection(val session: AuthenticatedHostConnection, val endpoint: HostEndpoint)
+
+    private data class Endpoint(val host: HostEndpoint, val network: Network? = null)
 
     private val nsd = context.getSystemService(NsdManager::class.java)
     private var preferred: Endpoint? = null
 
-    fun connect(host: Host, pairing: Pairing): AuthenticatedHostConnection {
+    fun connect(host: Host, pairing: Pairing): Connection {
         val fingerprint = pairing.fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val deviceID = UUID.fromString(pairing.deviceID)
         val key = DeviceSigningKey(pairing.keyAlias)
-        val registered = Endpoint(host.address, host.port)
-        fun connect(endpoint: Endpoint) = AuthenticatedHostConnection.reconnect(
-            endpoint.address, endpoint.port, fingerprint, deviceID, key,
-        ) { endpoint.network?.socketFactory?.createSocket() ?: Socket() }
+        fun connect(endpoint: Endpoint): Connection {
+            val session = AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key) {
+                endpoint.network?.socketFactory?.createSocket() ?: Socket()
+            }
+            preferred = endpoint
+            return Connection(session, endpoint.host)
+        }
 
-        val initial = listOfNotNull(preferred, registered).distinct()
+        val initial = listOfNotNull(preferred, host.lastConnectedEndpoint?.let { Endpoint(it) }, Endpoint(host.endpoint)).distinct()
         var failure: IOException? = null
         for (endpoint in initial) {
             try {
-                return connect(endpoint).also { preferred = endpoint.takeUnless { it == registered } }
+                return connect(endpoint)
             } catch (error: IOException) {
                 if (!error.canTryAnotherAddress()) throw error
                 failure = error
@@ -48,7 +53,7 @@ internal class RegisteredHostConnector(context: Context) {
         val name = "Komado-" + pairing.fingerprint.take(40).lowercase(Locale.ROOT)
         for (endpoint in discover(name).filterNot(initial::contains)) {
             try {
-                return connect(endpoint).also { preferred = endpoint }
+                return connect(endpoint)
             } catch (error: IOException) {
                 if (!error.canTryAnotherAddress()) throw error
             }
@@ -77,7 +82,7 @@ internal class RegisteredHostConnector(context: Context) {
             override fun onServiceUpdated(info: NsdServiceInfo) {
                 if (info.serviceName != name || info.port !in 1..65535) return
                 val endpoints = info.hostAddresses.filterNot { it.isAnyLocalAddress || it.isMulticastAddress }
-                    .mapNotNull { address -> address.hostAddress?.let { Endpoint(it, info.port, info.network) } }
+                    .mapNotNull { address -> address.hostAddress?.let { Endpoint(HostEndpoint(it, info.port), info.network) } }
                 if (endpoints.isNotEmpty()) result.complete(endpoints)
             }
             override fun onServiceInfoCallbackRegistrationFailed(code: Int) { result.complete(emptyList()) }
@@ -103,7 +108,7 @@ internal class RegisteredHostConnector(context: Context) {
                         override fun onServiceResolved(resolved: NsdServiceInfo) {
                             val address = resolved.host
                             if (address != null && !address.isAnyLocalAddress && !address.isMulticastAddress && resolved.port in 1..65535) {
-                                address.hostAddress?.let { result.complete(listOf(Endpoint(it, resolved.port))) }
+                                address.hostAddress?.let { result.complete(listOf(Endpoint(HostEndpoint(it, resolved.port)))) }
                             }
                             resolving.set(false)
                         }

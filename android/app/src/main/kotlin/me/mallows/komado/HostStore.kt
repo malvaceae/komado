@@ -7,8 +7,12 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal data class Pairing(val deviceID: String, val fingerprint: String, val keyAlias: String)
+internal data class HostEndpoint(val address: String, val port: Int)
 internal data class Host(val id: String, val name: String, val address: String, val port: Int = 48365,
-                         val pairing: Pairing? = null, val lastConnectedAt: Long? = null)
+                         val pairing: Pairing? = null, val lastConnectedAt: Long? = null,
+                         val lastConnectedEndpoint: HostEndpoint? = null) {
+    val endpoint get() = HostEndpoint(address, port)
+}
 
 internal class HostStore(context: Context, preferenceName: String = "hosts") {
     private val preferences = context.applicationContext.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
@@ -26,26 +30,30 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         if (replacement.id != expected.id || replacement.pairing == null) return false
         val current = read()
         val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (host != expected.copy(lastConnectedAt = host.lastConnectedAt)) return false
+        if (!host.hasSameRegistration(expected)) return false
         val fingerprint = replacement.pairing.fingerprint
         if (host.pairing?.fingerprint != fingerprint && current.any { it.pairing?.fingerprint == fingerprint }) return false
         write(current.map { if (it.id == host.id) replacement else it })
     }
 
-    fun recordConnection(expected: Host, at: Long): Boolean = synchronized(lock) {
-        if (at !in 1..MAX_TIMESTAMP || expected.pairing == null) return false
+    fun recordConnection(expected: Host, endpoint: HostEndpoint, at: Long): Boolean = synchronized(lock) {
+        if (at !in 1..MAX_TIMESTAMP || expected.pairing == null || !validEndpoint(endpoint)) return false
         val current = read()
         val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (host.address != expected.address || host.port != expected.port || host.pairing != expected.pairing) return false
-        write(current.map { if (it.id == host.id) it.copy(lastConnectedAt = at) else it })
+        if (host.endpoint != expected.endpoint || host.pairing != expected.pairing) return false
+        val connected = host.copy(lastConnectedAt = at, lastConnectedEndpoint = endpoint.takeUnless { it == host.endpoint })
+        write(current.map { if (it.id == host.id) connected else it })
     }
 
     fun remove(expected: Host): Boolean = synchronized(lock) {
         val current = read()
         val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (host != expected.copy(lastConnectedAt = host.lastConnectedAt)) return false
+        if (!host.hasSameRegistration(expected)) return false
         write(current.filterNot { it.id == host.id })
     }
+
+    private fun Host.hasSameRegistration(expected: Host) = this == expected.copy(
+        lastConnectedAt = lastConnectedAt, lastConnectedEndpoint = lastConnectedEndpoint)
 
     private fun read(): List<Host> {
         val stored = preferences.getString("entries", null) ?: return emptyList()
@@ -70,7 +78,13 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
                 require(item.get("lastConnectedAt") is Long || item.get("lastConnectedAt") is Int)
                 item.getLong("lastConnectedAt").also { require(it in 1..MAX_TIMESTAMP && pairing != null) }
             } else null
-            Host(id, name, address, port, pairing, lastConnectedAt)
+            val lastConnectedEndpoint = if (item.has("lastConnectedEndpoint")) {
+                val saved = item.getJSONObject("lastConnectedEndpoint")
+                HostEndpoint(saved.getString("address"), saved.getInt("port")).also {
+                    require(lastConnectedAt != null && validEndpoint(it))
+                }
+            } else null
+            Host(id, name, address, port, pairing, lastConnectedAt, lastConnectedEndpoint)
         }
     }
 
@@ -83,6 +97,10 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
             require(host.lastConnectedAt == null || (host.lastConnectedAt in 1..MAX_TIMESTAMP && host.pairing != null))
             val item = JSONObject().put("id", host.id).put("name", host.name).put("address", host.address).put("port", host.port)
             host.lastConnectedAt?.let { item.put("lastConnectedAt", it) }
+            host.lastConnectedEndpoint?.let {
+                require(host.lastConnectedAt != null && validEndpoint(it))
+                item.put("lastConnectedEndpoint", JSONObject().put("address", it.address).put("port", it.port))
+            }
             host.pairing?.let {
                 require(canonicalUUID(it.deviceID) && validHex(it.fingerprint) && validAlias(it.keyAlias) && aliases.add(it.keyAlias))
                 DeviceSigningKey(it.keyAlias)
@@ -100,6 +118,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         fun validName(value: String) = value.length <= 256 && value.isNotBlank() && value.toByteArray(Charsets.UTF_8).size <= 256 &&
             value.none { it.isISOControl() } && String(value.toByteArray(Charsets.UTF_8), Charsets.UTF_8) == value
         fun validAddress(value: String) = value.isNotBlank() && value.length <= 253 && value.none { it.isWhitespace() || it.isISOControl() }
+        private fun validEndpoint(endpoint: HostEndpoint) = validAddress(endpoint.address) && endpoint.port in 1..65535
         fun validHex(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'A'..'F' }
         private fun validAlias(value: String): Boolean {
             val prefix = "me.mallows.komado.pair."

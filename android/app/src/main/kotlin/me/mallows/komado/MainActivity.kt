@@ -242,8 +242,9 @@ class MainActivity : ComponentActivity() {
                             if (index > 0) HorizontalDivider()
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text(host.name, style = MaterialTheme.typography.titleMedium)
-                                val address = host.address.removeSurrounding("[", "]")
-                                Text(if (':' in address) "[$address]:${host.port}" else "$address:${host.port}",
+                                val endpoint = host.lastConnectedEndpoint ?: host.endpoint
+                                val address = endpoint.address.removeSurrounding("[", "]")
+                                Text(if (':' in address) "[$address]:${endpoint.port}" else "$address:${endpoint.port}",
                                     style = MaterialTheme.typography.bodyMedium)
                                 host.lastConnectedAt?.let { at ->
                                     val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
