@@ -3,7 +3,9 @@ package me.mallows.komado
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.protocol.PairingInvitationCodec
@@ -22,8 +24,18 @@ internal object PairingQrDecoder {
                 luminance[y * width + x] = source.get(y * rowStride + x * pixelStride)
             }
             val image = PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)
-            val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(image)), mapOf(DecodeHintType.CHARACTER_SET to "UTF-8")).text
-            if (text.length > 1024) null else PairingInvitationCodec.decode(text.toByteArray(Charsets.UTF_8))
+            val bitmap = BinaryBitmap(HybridBinarizer(image))
+            val hints = mapOf(DecodeHintType.CHARACTER_SET to "UTF-8")
+            val codes = try {
+                arrayOf(QRCodeReader().decode(bitmap, hints))
+            } catch (_: ReaderException) {
+                QRCodeMultiReader().decodeMultiple(bitmap, hints)
+            }
+            codes.mapNotNull { code ->
+                if (code.text.length > 1024) null else try {
+                    PairingInvitationCodec.decode(code.text.toByteArray(Charsets.UTF_8))
+                } catch (_: PairingInvitationCodec.MessageException) { null }
+            }.distinct().singleOrNull()
         } catch (_: Exception) { null }
     }
 }
