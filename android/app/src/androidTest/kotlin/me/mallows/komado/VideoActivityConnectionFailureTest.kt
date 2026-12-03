@@ -12,6 +12,7 @@ import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import java.net.InetAddress
@@ -87,6 +88,51 @@ class VideoActivityConnectionFailureTest {
                 disconnect.countDown()
                 executor.shutdownNow()
                 store.load().firstOrNull { it.id == host.id }?.let { store.remove(it) }
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun unreachableMacDuringReconnectOffersNetworkPermissionRecovery() {
+        assumeTrue(context.needsLocalNetworkPermission())
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            val device = UUID.fromString(pairing.deviceID)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertTrue(disconnect.await(20, TimeUnit.SECONDS))
+                        server.listener.close()
+                    }
+                }
+                val picker = intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(picker).use {
+                    val search = hasText(context.getString(R.string.application_search))
+                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    disconnect.countDown()
+                    val notice = hasText(context.getString(R.string.local_network_connection_failed))
+                    compose.waitUntil(18_000) {
+                        runCatching { compose.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
+                    }
+                    compose.onNode(notice).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.open_app_settings)).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.screen_reconnecting)).assertDoesNotExist()
+                    request.get(10, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                executor.shutdownNow()
+                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()
             }
         }

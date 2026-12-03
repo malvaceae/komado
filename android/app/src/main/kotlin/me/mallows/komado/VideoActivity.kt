@@ -249,15 +249,10 @@ class VideoActivity : ComponentActivity() {
             } catch (error: Exception) {
                 runOnUiThread {
                     if (!active) return@runOnUiThread
-                    if (error is HostSessionEndedException) {
-                        stopAfterFailure(error)
-                        return@runOnUiThread
-                    }
-                    stopAfterAuthenticationFailure(registrationError(error))
-                    if (error.isConnectionFailure()) {
-                        remote.status = if (needsLocalNetworkPermission()) R.string.local_network_connection_failed
-                            else R.string.mac_connection_failed
-                        remote.retryLabel = R.string.retry_connection
+                    when {
+                        error is HostSessionEndedException -> stopAfterFailure(error)
+                        error.isConnectionFailure() -> stopAfterConnectionFailure(needsLocalNetworkPermission())
+                        else -> stopAfterAuthenticationFailure(registrationError(error))
                     }
                 }
             }
@@ -927,6 +922,8 @@ class VideoActivity : ComponentActivity() {
                         val message = registrationError(error)
                         if (error is HostSessionEndedException) {
                             stopAfterFailure(error)
+                        } else if (error.isConnectionFailure() && needsLocalNetworkPermission()) {
+                            stopAfterConnectionFailure(missingPermission = true)
                         } else if (message != null || error is SSLHandshakeException || error is SecurityException) {
                             stopAfterAuthenticationFailure(message)
                         } else {
@@ -992,6 +989,12 @@ class VideoActivity : ComponentActivity() {
     private fun stopAfterAuthenticationFailure(message: Int?) {
         stopSession(failed = true, offerRetry = message == null)
         if (message != null) remote.status = message
+    }
+
+    private fun stopAfterConnectionFailure(missingPermission: Boolean) {
+        stopSession(failed = true)
+        remote.status = if (missingPermission) R.string.local_network_connection_failed else R.string.mac_connection_failed
+        remote.retryLabel = R.string.retry_connection
     }
 
     private fun showProgress(message: Int) {
