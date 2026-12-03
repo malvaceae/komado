@@ -9,6 +9,8 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.PatternMatcher
 import me.mallows.komado.network.AuthenticatedHostConnection
+import me.mallows.komado.network.PairingConnectionUnavailable
+import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 import java.io.Closeable
 import java.io.IOException
@@ -22,7 +24,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
-internal class RegisteredHostConnector(context: Context) : Closeable {
+internal class HostConnector(private val context: Context) : Closeable {
     data class Connection(val session: AuthenticatedHostConnection, val endpoint: HostEndpoint)
 
     private data class Endpoint(val host: HostEndpoint, val network: Network? = null)
@@ -33,27 +35,34 @@ internal class RegisteredHostConnector(context: Context) : Closeable {
     private var closed = false
     private var pending: Closeable? = null
 
+    fun pair(invitation: PairingInvitation, name: String, token: ByteArray, key: DeviceSigningKey): Connection {
+        val fingerprint = fingerprintBytes(invitation.fingerprint)
+        fun pair(endpoint: Endpoint) = open(endpoint) { createSocket ->
+            AuthenticatedHostConnection.pair(endpoint.host.address, endpoint.host.port, fingerprint, name, token, key, createSocket)
+        }
+
+        val initial = Endpoint(HostEndpoint(invitation.host, invitation.port))
+        val failure = try {
+            return pair(initial)
+        } catch (error: PairingConnectionUnavailable) {
+            error
+        }
+        if (context.needsLocalNetworkPermission()) throw failure
+        for (endpoint in discover(invitation.fingerprint)) {
+            if (endpoint == initial) continue
+            try {
+                return pair(endpoint)
+            } catch (_: PairingConnectionUnavailable) { }
+        }
+        throw failure
+    }
+
     fun connect(host: Host, pairing: Pairing): Connection {
-        val fingerprint = pairing.fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val fingerprint = fingerprintBytes(pairing.fingerprint)
         val deviceID = UUID.fromString(pairing.deviceID)
         val key = DeviceSigningKey(pairing.keyAlias)
-        fun connect(endpoint: Endpoint): Connection {
-            if (synchronized(lock) { closed }) throw CancellationException()
-            val session = try {
-                AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key) {
-                    val transport = endpoint.network?.socketFactory?.createSocket() ?: Socket()
-                    registerPending(transport)
-                    transport
-                }
-            } finally {
-                synchronized(lock) { pending = null }
-            }
-            if (synchronized(lock) { closed }) {
-                runCatching { session.close() }
-                throw CancellationException()
-            }
-            preferred = endpoint
-            return Connection(session, endpoint.host)
+        fun connect(endpoint: Endpoint) = open(endpoint) { createSocket ->
+            AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key, createSocket)
         }
 
         val initial = listOfNotNull(preferred, host.lastConnectedEndpoint?.let { Endpoint(it) }, Endpoint(host.endpoint)).distinct()
@@ -66,8 +75,7 @@ internal class RegisteredHostConnector(context: Context) : Closeable {
                 failure = error
             }
         }
-        val name = "Komado-" + pairing.fingerprint.take(40).lowercase(Locale.ROOT)
-        for (endpoint in discover(name).filterNot(initial::contains)) {
+        for (endpoint in discover(pairing.fingerprint).filterNot(initial::contains)) {
             try {
                 return connect(endpoint)
             } catch (error: IOException) {
@@ -75,6 +83,25 @@ internal class RegisteredHostConnector(context: Context) : Closeable {
             }
         }
         throw checkNotNull(failure)
+    }
+
+    private fun open(endpoint: Endpoint, handshake: (() -> Socket) -> AuthenticatedHostConnection): Connection {
+        if (synchronized(lock) { closed }) throw CancellationException()
+        val session = try {
+            handshake {
+                val transport = endpoint.network?.socketFactory?.createSocket() ?: Socket()
+                registerPending(transport)
+                transport
+            }
+        } finally {
+            synchronized(lock) { pending = null }
+        }
+        if (synchronized(lock) { closed }) {
+            runCatching { session.close() }
+            throw CancellationException()
+        }
+        preferred = endpoint
+        return Connection(session, endpoint.host)
     }
 
     override fun close() {
@@ -98,8 +125,11 @@ internal class RegisteredHostConnector(context: Context) : Closeable {
 
     private fun IOException.canTryAnotherAddress() = isConnectionFailure() || this is SSLException
 
-    private fun discover(name: String): List<Endpoint> {
+    private fun fingerprintBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun discover(fingerprint: String): List<Endpoint> {
         val manager = nsd ?: return emptyList()
+        val name = "Komado-" + fingerprint.take(40).lowercase(Locale.ROOT)
         val result = CompletableFuture<List<Endpoint>>()
         registerPending(Closeable { result.cancel(false) })
         return try {

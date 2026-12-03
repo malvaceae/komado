@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
@@ -68,11 +67,13 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         try {
             val model = Build.MODEL
             val deviceName = if (HostStore.validName(model)) model else "Android"
-            val deviceId = AuthenticatedHostConnection.pair(invitation.host, invitation.port,
-                hexBytes(invitation.fingerprint), deviceName, token, key).use { it.deviceID }
+            val connection = HostConnector(app).use { it.pair(invitation, deviceName, token, key) }
+            val deviceId = connection.session.use { it.deviceID }
             val pairing = Pairing(deviceId.toString(), invitation.fingerprint, alias)
+            val initial = HostEndpoint(invitation.host, invitation.port)
             val host = Host(replacing?.id ?: UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port,
-                pairing, lastConnectedAt = System.currentTimeMillis())
+                pairing, lastConnectedAt = System.currentTimeMillis(),
+                lastConnectedEndpoint = connection.endpoint.takeUnless { it == initial })
             saved = if (replacing == null) store.add(host) else store.replaceRegistration(replacing, host)
             if (saved) replacing?.pairing?.let { runCatching { DeviceSigningKey(it.keyAlias).delete() } }
             return if (saved) State.REGISTERED else State.FAILED

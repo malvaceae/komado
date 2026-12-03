@@ -543,11 +543,11 @@ class AuthenticatedHostConnection private constructor(
 
         // 証明書の指紋はMacのQRコードから取得する。登録完了前に失敗した場合は呼び出し側で端末の仮の鍵を削除する。
         fun pair(host: String, port: Int, fingerprint: ByteArray, name: String, invitation: ByteArray,
-                 signingKey: DeviceSigningKey): AuthenticatedHostConnection {
+                 signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection {
             require(invitation.size == 32) { "Invalid invitation" }
             var sendingInvitation = false
             try {
-                return connect(host, port, fingerprint) { socket ->
+                return connect(host, port, fingerprint, createSocket) { socket ->
                     val publicKey = signingKey.getOrCreatePublicKeyDER()
                     sendingInvitation = true
                     send(socket, SignalMessage.Pair(name, invitation, publicKey))
@@ -572,7 +572,7 @@ class AuthenticatedHostConnection private constructor(
             }
 
         private fun connect(host: String, port: Int, fingerprint: ByteArray,
-                            createSocket: () -> Socket = { Socket() },
+                            createSocket: () -> Socket,
                             handshake: (SSLSocket) -> UUID): AuthenticatedHostConnection {
             require(host.isNotBlank() && host.length <= 253 && host.none { it.isWhitespace() || it.isISOControl() })
             require(port in 1..65535)

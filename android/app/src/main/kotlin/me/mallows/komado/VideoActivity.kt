@@ -149,7 +149,7 @@ class VideoActivity : ComponentActivity() {
     }
     private var recoveryTarget: Selection? = null
     private var sessionHost: Host? = null
-    private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
+    private val hostConnector by lazy { HostConnector(applicationContext) }
     private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {

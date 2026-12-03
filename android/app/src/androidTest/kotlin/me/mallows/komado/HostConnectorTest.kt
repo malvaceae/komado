@@ -7,8 +7,10 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,8 +22,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 
-class RegisteredHostConnectorTest {
-    @Test fun reconnectsToDiscoveredAddressWhenRegisteredEndpointIsUnavailable() {
+class HostConnectorTest {
+    @Test fun pairsAndReconnectsToDiscoveredAddressWhenKnownEndpointIsUnavailable() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
@@ -33,7 +35,7 @@ class RegisteredHostConnectorTest {
         val device = UUID.randomUUID()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            key.getOrCreatePublicKeyDER()
+            val publicKey = key.getOrCreatePublicKeyDER()
             TestTlsServer(InetAddress.getByName("::")).use { server ->
                 val closedPort = ServerSocket(0).use { it.localPort }
                 val hex = server.fingerprint.joinToString("") { "%02X".format(it) }
@@ -56,8 +58,33 @@ class RegisteredHostConnectorTest {
                 }, NsdManager.PROTOCOL_DNS_SD, registration)
                 try {
                     assertEquals(name, registered.get(12, TimeUnit.SECONDS).serviceName)
+                    val token = ByteArray(32) { 0xAB.toByte() }
+                    val invitation = PairingInvitation(host.name, host.address, host.port, hex, "AB".repeat(32))
+                    val pairingPeer = executor.submit {
+                        (server.listener.accept() as SSLSocket).use { socket ->
+                            socket.soTimeout = 10_000
+                            val request = receiveSignal(socket) as SignalMessage.Pair
+                            assertArrayEquals(token, request.invitation)
+                            assertArrayEquals(publicKey, request.publicKeyDER)
+                            sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
+                            assertTrue(receiveSignal(socket) is SignalMessage.Proof)
+                            sendSignal(socket, SignalMessage.Accepted(device))
+                            assertEquals(-1, socket.inputStream.read())
+                        }
+                    }
+                    HostConnector(context).use { connector ->
+                        val connection = connector.pair(invitation, "Android", token, key)
+                        connection.session.use {
+                            assertEquals(device, it.deviceID)
+                            assertEquals(server.listener.localPort, connection.endpoint.port)
+                        }
+                    }
+                    pairingPeer.get(12, TimeUnit.SECONDS)
+
                     val peer = executor.submit { server.acceptAuthenticated(device).use { assertEquals(-1, it.inputStream.read()) } }
-                    RegisteredHostConnector(context).connect(host, pairing).session.use { assertEquals(device, it.deviceID) }
+                    HostConnector(context).use { connector ->
+                        connector.connect(host, pairing).session.use { assertEquals(device, it.deviceID) }
+                    }
                     peer.get(12, TimeUnit.SECONDS)
 
                     fun closeBeforeAuthentication(loopback: Boolean) {
