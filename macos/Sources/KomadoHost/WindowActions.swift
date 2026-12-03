@@ -36,8 +36,9 @@ enum WindowActions {
     static func element(for window: SCWindow, among windows: [SCWindow]) -> AXUIElement? {
         guard let owner = window.owningApplication, owner.processID > 0,
               let elements = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)) else { return nil }
+        let candidates = elements.map(WindowCandidate.init)
         return element(for: window, owner: owner, owned: windows.filter { $0.owningApplication?.processID == owner.processID },
-                       candidates: elements.map(WindowCandidate.init))
+                       candidates: candidates, onScreenBounds: onScreenBounds(for: owner.processID), recheckBounds: true)
     }
 
     static func visibleElements(processID: Int32, among windows: [SCWindow]) -> [CGWindowID: AXUIElement] {
@@ -45,9 +46,11 @@ enum WindowActions {
         guard let owner = owned.first?.owningApplication,
               let elements = accessibleWindows(of: AXUIElementCreateApplication(processID)) else { return [:] }
         let candidates = elements.map(WindowCandidate.init)
+        let onScreenBounds = onScreenBounds(for: processID)
         var visible: [CGWindowID: AXUIElement] = [:]
         for window in owned where window.isOnScreen {
-            visible[window.windowID] = element(for: window, owner: owner, owned: owned, candidates: candidates)
+            visible[window.windowID] = element(for: window, owner: owner, owned: owned, candidates: candidates,
+                                               onScreenBounds: onScreenBounds, recheckBounds: false)
         }
         return visible
     }
@@ -65,12 +68,24 @@ enum WindowActions {
         return matching.map(\.windowID) == [window.windowID] ? element : nil
     }
 
+    private static func onScreenBounds(for processID: Int32) -> [CGWindowID: CGRect] {
+        (ControlWindowSnapshot.onScreen() ?? []).reduce(into: [:]) { bounds, window in
+            if window.processID == processID { bounds[window.id] = window.bounds }
+        }
+    }
+
     private static func element(for window: SCWindow, owner: SCRunningApplication, owned: [SCWindow],
-                                candidates: [WindowCandidate]) -> AXUIElement? {
-        let sameFrame = owned.filter { $0.frame == window.frame }
+                                candidates: [WindowCandidate], onScreenBounds: [CGWindowID: CGRect],
+                                recheckBounds: Bool) -> AXUIElement? {
+        // 収録一覧の取得後に別のウインドウが同じ位置へ移動することがある。
+        let bounds = onScreenBounds[window.windowID] ?? window.frame
+        let sameFrame = owned.filter { (onScreenBounds[$0.windowID] ?? $0.frame) == bounds }
         guard sameFrame.contains(where: { $0.windowID == window.windowID }) else { return nil }
-        let matches = candidates.filter { $0.bounds == window.frame }
-        if sameFrame.count == 1, matches.count == 1 { return matches[0].element }
+        let matches = candidates.filter { $0.bounds == bounds }
+        if sameFrame.count == 1, matches.count == 1,
+           !recheckBounds || accessibleWindowBounds(of: matches[0].element) == bounds {
+            return matches[0].element
+        }
 
         // Mission Controlでは収録側の座標がプレビューに合わせて変わる。
         guard let title = window.title, !title.isEmpty else { return nil }

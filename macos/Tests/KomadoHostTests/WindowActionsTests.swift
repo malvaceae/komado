@@ -8,6 +8,83 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowActionsTests: XCTestCase {
+    @MainActor func testClosingMovedUntitledWindowUsesItsCurrentPosition() async throws {
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
+            throw XCTSkip("Accessibility, screen capture and an active display are required")
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.arguments = ["-e", #"""
+            import AppKit
+            final class Delegate: NSObject, NSWindowDelegate {
+                let marker: URL
+                init(marker: URL) { self.marker = marker }
+                func windowWillClose(_ notification: Notification) {
+                    try? Data().write(to: marker, options: .atomic)
+                }
+            }
+            let root = URL(fileURLWithPath: CommandLine.arguments.last!)
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let delegates = (0..<2).map { Delegate(marker: root.appending(path: "closed-\($0)")) }
+            let windows = delegates.enumerated().map { index, delegate in
+                let window = NSWindow(contentRect: CGRect(x: 100 + index * 350, y: 90, width: 310, height: 220),
+                                      styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                window.delegate = delegate
+                window.isReleasedWhenClosed = false
+                window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                window.orderBack(nil)
+                window.display()
+                return window
+            }
+            try Data(String(windows[0].windowNumber).utf8).write(to: root.appending(path: "selected"), options: .atomic)
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+                Task { @MainActor in
+                    guard (try? FileManager.default.removeItem(at: root.appending(path: "swap"))) != nil else { return }
+                    let first = windows[0].frame
+                    windows[0].setFrame(windows[1].frame, display: true)
+                    windows[1].setFrame(first, display: true)
+                    try? Data().write(to: root.appending(path: "swapped"), options: .atomic)
+                }
+            }
+            withExtendedLifetime((delegates, timer)) { app.run() }
+            """#, directory.path]
+        try helper.run()
+        defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
+        let pid = helper.processIdentifier
+        let selected = directory.appending(path: "selected")
+        let swapped = directory.appending(path: "swapped")
+        let closedTarget = directory.appending(path: "closed-0")
+        let closedOther = directory.appending(path: "closed-1")
+        var windows: [SCWindow] = []
+        for _ in 0..<80 {
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+            windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.isOnScreen && $0.frame.width == 310 }
+            if windows.count == 2, FileManager.default.fileExists(atPath: selected.path) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let id = try XCTUnwrap(UInt32(String(contentsOf: selected, encoding: .utf8)))
+        let target = try XCTUnwrap(windows.first { $0.windowID == id })
+        XCTAssertEqual(windows.count, 2)
+        XCTAssertTrue(windows.allSatisfy { $0.title?.isEmpty != false })
+        try Data().write(to: directory.appending(path: "swap"))
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: swapped.path) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: swapped.path))
+
+        XCTAssertTrue(WindowActions.perform(.close, window: target, windows: windows))
+        for _ in 0..<40 {
+            if FileManager.default.fileExists(atPath: closedTarget.path) || FileManager.default.fileExists(atPath: closedOther.path) { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: closedTarget.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: closedOther.path))
+    }
+
     @MainActor func testVisibleWindowsReuseAccessibilityFrames() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
             throw XCTSkip("Accessibility, screen capture and an active display are required")
