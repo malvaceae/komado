@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,6 +38,8 @@ internal fun WindowSelectionScreen(
     canControl: Boolean,
     notice: Int?,
     onViewWindow: (() -> Unit)?,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onLaunch: () -> Unit,
     onDesktop: () -> Unit,
@@ -47,7 +48,6 @@ internal fun WindowSelectionScreen(
 ) {
     val configuration = LocalConfiguration.current
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
-    var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
@@ -105,11 +105,11 @@ internal fun WindowSelectionScreen(
                     if (shortLandscape) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                             Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium)
-                            ApplicationSearch(query, onChange = { query = it }, modifier = Modifier.weight(1f))
+                            ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.weight(1f))
                         }
                     } else {
                         ConnectedStatus()
-                        ApplicationSearch(query, onChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                        ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
                         Text(stringResource(R.string.applications), modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
                             style = MaterialTheme.typography.titleMedium)
                     }

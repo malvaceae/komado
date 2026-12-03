@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -119,6 +120,7 @@ class ApplicationWindowSelectionTest {
         }
         val watchingAfterSelection = CountDownLatch(1)
         val update = CountDownLatch(1)
+        val openingShown = CountDownLatch(1)
         val selectionChecked = CountDownLatch(1)
         val first = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
         val second = WindowInfo(2, 300, 200, "Editor", "Second", true, 123)
@@ -151,6 +153,7 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first, second)))
                     assertEquals(SignalMessage.StartWindowControl(second.id), receiveSignal(socket))
+                    assertTrue(openingShown.await(10, TimeUnit.SECONDS))
                     sendSignal(socket, SignalMessage.TargetUnavailable)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.Windows(0, listOf(first)))
@@ -212,13 +215,21 @@ class ApplicationWindowSelectionTest {
                 val thirdBounds = compose.onNodeWithText("Third").getUnclippedBoundsInRoot()
                 val secondAfterUpdate = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
                 assertTrue(thirdBounds.left > secondAfterUpdate.left && thirdBounds.top == secondAfterUpdate.top)
-                compose.onNodeWithText("Second").performClick()
+                searchField.performTextInput("Second")
+                searchField.performImeAction()
+                compose.waitUntil(5_000) { !keyboardVisible() }
+                compose.onNode(hasText("Second") and !hasSetTextAction()).performClick()
+                val opening = context.getString(R.string.screen_waiting)
+                compose.waitUntil(5_000) { compose.onAllNodesWithText(opening).fetchSemanticsNodes().isNotEmpty() }
+                openingShown.countDown()
                 assertTrue(watchingAfterSelection.await(10, TimeUnit.SECONDS))
-                compose.onNodeWithText("Second").assertDoesNotExist()
+                compose.onNode(hasText("Second") and !hasSetTextAction()).assertDoesNotExist()
+                compose.onNode(hasText("Second") and hasSetTextAction()).assertIsDisplayed()
+                compose.onNodeWithText("First").assertDoesNotExist()
                 val restoredSearch = compose.onNodeWithText(context.getString(R.string.application_search))
                 restoredSearch.performClick()
                 compose.waitUntil(5_000) { keyboardVisible() }
-                restoredSearch.performTextInput("First")
+                restoredSearch.performTextReplacement("First")
                 compose.onNode(hasText("First") and !hasSetTextAction()).performClick()
                 compose.waitUntil(5_000) { !keyboardVisible() }
                 selectionChecked.countDown()
@@ -226,6 +237,7 @@ class ApplicationWindowSelectionTest {
             }
         } finally {
             update.countDown()
+            openingShown.countDown()
             selectionChecked.countDown()
             server.close()
             executor.shutdownNow()

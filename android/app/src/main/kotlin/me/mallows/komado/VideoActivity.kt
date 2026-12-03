@@ -86,6 +86,7 @@ class VideoActivity : ComponentActivity() {
         var loading by mutableStateOf(false)
     }
     private var windowPicker: WindowPickerState? = null
+    private var windowQuery by mutableStateOf("")
     private var showingApplicationPicker = false
     private var windowWatch: AuthenticatedHostConnection.WindowWatch? = null
     private var statisticsGeneration = 0
@@ -170,6 +171,7 @@ class VideoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        windowQuery = savedInstanceState?.getString(WINDOW_QUERY).orEmpty()
         controlMode = intent.getBooleanExtra(CONTROL_MODE, false)
         val host = runCatching { HostStore(applicationContext).load().firstOrNull { it.id == intent.getStringExtra(HOST_ID) } }.getOrNull()
         val pairing = host?.pairing
@@ -465,7 +467,8 @@ class VideoActivity : ComponentActivity() {
                     }
                 }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
-                    loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing, onBack = { finish() },
+                    loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing,
+                    query = windowQuery, onQueryChange = { windowQuery = it }, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
                             picker.loading = true
@@ -1031,6 +1034,11 @@ class VideoActivity : ComponentActivity() {
         if (remote.controlMode && remote.windowSelected && remote.resizeWindow) mainHandler.postDelayed(resizeForLayout, 500)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(WINDOW_QUERY, windowQuery)
+    }
+
     override fun onStop() {
         if (active) stopSession(failed = false, offerRetry = !isFinishing)
         super.onStop()
@@ -1476,5 +1484,6 @@ class VideoActivity : ComponentActivity() {
         const val HOST_ID = "me.mallows.komado.host_id"
         const val CHOOSE_APPLICATION = "me.mallows.komado.choose_application"
         const val CONTROL_MODE = "me.mallows.komado.control_mode"
+        private const val WINDOW_QUERY = "me.mallows.komado.window_query"
     }
 }
