@@ -930,9 +930,11 @@ final class HostModel: ObservableObject {
                 catch {
                     guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                     let superseded = revision != self.audioSettingRevision
-                    if enabled && superseded { continue }
+                    // 設定の応答が途絶えると音声の収録状態が不明になるため、収録をやり直す。
+                    let needsNewCapture = !enabled || (error as? DisplayCapture.CaptureError) == .audioUpdateTimedOut
+                    if superseded && !needsNewCapture { continue }
                     if !superseded { self.audioCaptureFailed() }
-                    if !enabled { await self.invalidateCapture(id: id, notifying: .captureChanged) }
+                    if needsNewCapture { await self.invalidateCapture(id: id, notifying: .captureChanged) }
                     return
                 }
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }

@@ -27,7 +27,9 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 
 @MainActor
 final class DisplayCapture {
-    enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable, startTimedOut }
+    enum CaptureError: Error {
+        case permissionRequired, invalidDimensions, targetUnavailable, startTimedOut, audioUpdateTimedOut
+    }
     enum StopReason: Sendable {
         case sourceUnavailable, audioUnavailable, userStopped, permissionRequired, failed
 
@@ -181,8 +183,12 @@ final class DisplayCapture {
         guard !stopped, configuration.capturesAudio != value else { return }
         let previous = configuration.capturesAudio
         configuration.capturesAudio = value
-        do { try await stream.updateConfiguration(configuration) }
-        catch {
+        do {
+            try await Self.captureCompletion(timeoutError: .audioUpdateTimedOut) {
+                stream.updateConfiguration(configuration, completionHandler: $0)
+            }
+            try Task.checkCancellation()
+        } catch {
             configuration.capturesAudio = previous
             throw error
         }
