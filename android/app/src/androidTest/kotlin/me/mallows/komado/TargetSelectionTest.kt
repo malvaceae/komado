@@ -76,6 +76,92 @@ class TargetSelectionTest {
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
+    @Test fun applicationListFailureCanBeRetriedWithoutChangingListOrConnection() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                        }
+                        val other = ApplicationInfo(43, "Terminal")
+                        fun respondAfterRetry() {
+                            sendSignal(socket, SignalMessage.CatalogUnavailable)
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
+                        }
+                        fun nextAction(): SignalMessage {
+                            var request = receiveSignal(socket)
+                            while (request is SignalMessage.ApplicationIcon) {
+                                sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
+                                request = receiveSignal(socket)
+                            }
+                            return request
+                        }
+                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        respondAfterRetry()
+                        assertEquals(SignalMessage.ListApplications(0), nextAction())
+                        respondAfterRetry()
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextAction())
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
+                    fun waitFor(text: String) {
+                        compose.waitUntil(15_000) {
+                            task.isDone || compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        if (task.isDone) task.get()
+                    }
+                    val unavailable = context.getString(R.string.capture_catalog_unavailable)
+                    waitForControls()
+                    click(R.string.more)
+                    click(R.string.change_target)
+                    click(R.string.select_whole_application)
+                    waitFor(unavailable)
+                    click(R.string.retry_capture_catalog)
+                    waitFor(app.name)
+                    val search = compose.onNode(hasSetTextAction())
+                    search.performTextReplacement("Edit")
+                    compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
+                    click(R.string.refresh)
+                    waitFor(unavailable)
+                    search.assertTextContains("Edit")
+                    click(R.string.retry_capture_catalog)
+                    waitFor(app.name)
+                    search.assertTextContains("Edit")
+                    compose.onNodeWithText("Terminal").assertDoesNotExist()
+                    compose.onNodeWithText(app.name).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun displayListFailureCanBeRetriedWithoutStoppingSharing() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"

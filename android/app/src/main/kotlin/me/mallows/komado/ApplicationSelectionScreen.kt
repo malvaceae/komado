@@ -75,7 +75,7 @@ internal fun ConnectingScreen(hostName: String, status: Int, onBack: () -> Unit)
 @Composable
 internal fun ApplicationSelectionScreen(
     hostName: String,
-    applications: List<ApplicationInfo>,
+    applications: List<ApplicationInfo>?,
     icons: Map<Long, Bitmap>,
     loading: Boolean,
     launchable: Boolean,
@@ -91,7 +91,7 @@ internal fun ApplicationSelectionScreen(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     var menuExpanded by remember { mutableStateOf(false) }
-    val visible = applications.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
     Scaffold(topBar = {
         TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
             navigationIcon = {
@@ -142,7 +142,14 @@ internal fun ApplicationSelectionScreen(
                 }
             }
             if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (!loading && visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (applications == null) item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text(stringResource(R.string.capture_catalog_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onRefresh, enabled = !loading) {
+                        Text(stringResource(R.string.retry_capture_catalog))
+                    }
+                }
+            } else if (!loading && visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(stringResource(R.string.application_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(visible, key = { it.id }) { application ->

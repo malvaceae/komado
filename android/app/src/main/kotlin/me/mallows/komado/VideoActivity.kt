@@ -75,7 +75,7 @@ class VideoActivity : ComponentActivity() {
     private var connection: AuthenticatedHostConnection? = null
     private var media: AndroidMediaSession? = null
     private var renderer: RemoteVideoRenderer? = null
-    private class ApplicationPickerState(val applications: List<ApplicationInfo>, val launchable: Boolean) {
+    private class ApplicationPickerState(val applications: List<ApplicationInfo>?, val launchable: Boolean) {
         val icons = mutableStateMapOf<Long, Bitmap>()
         val requestedIcons = mutableSetOf<Long>()
         val cancelled = AtomicBoolean(false)
@@ -306,7 +306,9 @@ class VideoActivity : ComponentActivity() {
                 is Picker.Applications -> {
                     val launchable = target.returnTo != null
                     showProgress(if (launchable) R.string.launch_list_waiting else R.string.application_list_waiting)
-                    val applications = if (launchable) established.listLaunchableApplications() else established.listApplications()
+                    val applications = try {
+                        if (launchable) established.listLaunchableApplications() else established.listApplications()
+                    } catch (_: HostCatalogUnavailableException) { null }
                     runOnUiThread {
                         if (isCurrent(established) && targetState === request) chooseApplication(established, applications, target)
                     }
@@ -558,7 +560,7 @@ class VideoActivity : ComponentActivity() {
         windowWatch = watch
     }
 
-    private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>, target: Picker.Applications) {
+    private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>?, target: Picker.Applications) {
         clearSelection(target)
         windowPicker = null
         applicationPicker?.cancelled?.set(true)
