@@ -1708,6 +1708,7 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
+        hostConnector.close()
         runCatching { current?.close() }
         remote.choosingTarget = false
         remote.displayPicker = null

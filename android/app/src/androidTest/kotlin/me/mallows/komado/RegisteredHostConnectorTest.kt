@@ -67,31 +67,42 @@ class RegisteredHostConnectorTest {
                             assertEquals(SignalMessage.Authenticate(device), receiveSignal(savedEndpoint))
                         }
                     }
-                    fun acceptPicker(loopback: Boolean) {
+                    fun acceptPicker(loopback: Boolean, opened: CompletableFuture<Unit>) {
                         server.acceptAuthenticated(device).use { socket ->
                             assertEquals("The app list must use the expected address", loopback, socket.localAddress.isLoopbackAddress)
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            opened.complete(Unit)
+                            while (socket.inputStream.read() != -1) { }
                         }
                     }
                     val closingHost = host.copy(port = server.listener.localPort)
                     val store = HostStore(context)
                     assertTrue(store.add(closingHost))
                     try {
-                        fun openPicker(serve: () -> Unit) {
-                            val response = executor.submit(serve)
+                        fun openPicker(serve: (CompletableFuture<Unit>) -> Unit) {
+                            val opened = CompletableFuture<Unit>()
+                            val response = executor.submit {
+                                try { serve(opened) } catch (error: Throwable) {
+                                    opened.completeExceptionally(error)
+                                    throw error
+                                }
+                            }
                             val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, closingHost.id)
                                 .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-                            ActivityScenario.launch<VideoActivity>(intent).use { response.get(15, TimeUnit.SECONDS) }
+                            ActivityScenario.launch<VideoActivity>(intent).use { opened.get(15, TimeUnit.SECONDS) }
+                            response.get(10, TimeUnit.SECONDS)
                         }
-                        openPicker {
+                        openPicker { opened ->
                             closeBeforeAuthentication(loopback = true)
-                            acceptPicker(loopback = false)
+                            acceptPicker(loopback = false, opened)
                         }
-                        openPicker { acceptPicker(loopback = false) }
-                        openPicker {
+                        openPicker { opened -> acceptPicker(loopback = false, opened) }
+                        openPicker { opened ->
                             closeBeforeAuthentication(loopback = false)
-                            acceptPicker(loopback = true)
+                            acceptPicker(loopback = true, opened)
                         }
                     } finally {
                         store.load().singleOrNull { it.id == closingHost.id }?.let(store::remove)

@@ -1,11 +1,14 @@
 package me.mallows.komado
 
 import android.content.Intent
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.SignalMessage
@@ -27,6 +30,77 @@ class VideoActivityConnectionFailureTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val store get() = HostStore(context)
+
+    @Test fun backingOutClosesInitialAuthentication() = cancelAuthentication(reconnecting = false)
+
+    @Test fun backingOutClosesAutomaticReauthentication() = cancelAuthentication(reconnecting = true)
+
+    private fun cancelAuthentication(reconnecting: Boolean) {
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        val authenticating = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val reopened = CountDownLatch(1)
+        val picker = hasText(context.getString(R.string.application_search))
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            val device = UUID.fromString(pairing.deviceID)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    fun showPicker(socket: SSLSocket) {
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                    }
+                    if (reconnecting) server.acceptAuthenticated(device).use { socket ->
+                        showPicker(socket)
+                        assertTrue(disconnect.await(20, TimeUnit.SECONDS))
+                    }
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        authenticating.countDown()
+                        socket.soTimeout = 4_000
+                        assertEquals(-1, socket.inputStream.read())
+                        cancelled.countDown()
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        showPicker(socket)
+                        assertTrue(reopened.await(15, TimeUnit.SECONDS))
+                    }
+                }
+                val intent = intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    if (reconnecting) {
+                        compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+                        disconnect.countDown()
+                    }
+                    assertTrue(authenticating.await(15, TimeUnit.SECONDS))
+                    val back = context.getString(R.string.back)
+                    compose.onNode(hasContentDescription(back) or hasText(back)).performClick()
+                    compose.waitUntil(8_000) { scenario.state == Lifecycle.State.DESTROYED }
+                    assertTrue("Authentication socket was left open", cancelled.await(5, TimeUnit.SECONDS))
+                }
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(picker).assertIsDisplayed()
+                    reopened.countDown()
+                    request.get(10, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                reopened.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     @Test fun unreachableMacShowsConnectionInstructionsAndRetry() {
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }

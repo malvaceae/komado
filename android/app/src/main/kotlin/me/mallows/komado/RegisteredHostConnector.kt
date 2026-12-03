@@ -10,31 +10,47 @@ import android.os.Build
 import android.os.PatternMatcher
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.security.DeviceSigningKey
+import java.io.Closeable
 import java.io.IOException
 import java.net.Socket
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
-internal class RegisteredHostConnector(context: Context) {
+internal class RegisteredHostConnector(context: Context) : Closeable {
     data class Connection(val session: AuthenticatedHostConnection, val endpoint: HostEndpoint)
 
     private data class Endpoint(val host: HostEndpoint, val network: Network? = null)
 
     private val nsd = context.getSystemService(NsdManager::class.java)
     private var preferred: Endpoint? = null
+    private val lock = Any()
+    private var closed = false
+    private var pending: Closeable? = null
 
     fun connect(host: Host, pairing: Pairing): Connection {
         val fingerprint = pairing.fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val deviceID = UUID.fromString(pairing.deviceID)
         val key = DeviceSigningKey(pairing.keyAlias)
         fun connect(endpoint: Endpoint): Connection {
-            val session = AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key) {
-                endpoint.network?.socketFactory?.createSocket() ?: Socket()
+            if (synchronized(lock) { closed }) throw CancellationException()
+            val session = try {
+                AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key) {
+                    val transport = endpoint.network?.socketFactory?.createSocket() ?: Socket()
+                    registerPending(transport)
+                    transport
+                }
+            } finally {
+                synchronized(lock) { pending = null }
+            }
+            if (synchronized(lock) { closed }) {
+                runCatching { session.close() }
+                throw CancellationException()
             }
             preferred = endpoint
             return Connection(session, endpoint.host)
@@ -61,23 +77,45 @@ internal class RegisteredHostConnector(context: Context) {
         throw checkNotNull(failure)
     }
 
+    override fun close() {
+        val resource = synchronized(lock) {
+            closed = true
+            pending.also { pending = null }
+        }
+        runCatching { resource?.close() }
+    }
+
+    private fun registerPending(resource: Closeable) {
+        synchronized(lock) {
+            if (!closed) {
+                pending = resource
+                return
+            }
+        }
+        runCatching { resource.close() }
+        throw CancellationException()
+    }
+
     private fun IOException.canTryAnotherAddress() = isConnectionFailure() || this is SSLException
 
-    private fun discover(name: String): List<Endpoint> = try {
-        when {
-            nsd == null -> emptyList()
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN -> discoverCurrent(nsd, name)
-            else -> discoverLegacy(nsd, name)
+    private fun discover(name: String): List<Endpoint> {
+        val manager = nsd ?: return emptyList()
+        val result = CompletableFuture<List<Endpoint>>()
+        registerPending(Closeable { result.cancel(false) })
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) discoverCurrent(manager, name, result)
+            else discoverLegacy(manager, name, result)
+        } catch (_: TimeoutException) {
+            emptyList()
+        } catch (_: SecurityException) {
+            emptyList()
+        } finally {
+            synchronized(lock) { pending = null }
         }
-    } catch (_: TimeoutException) {
-        emptyList()
-    } catch (_: SecurityException) {
-        emptyList()
     }
 
     @TargetApi(Build.VERSION_CODES.CINNAMON_BUN)
-    private fun discoverCurrent(manager: NsdManager, name: String): List<Endpoint> {
-        val result = CompletableFuture<List<Endpoint>>()
+    private fun discoverCurrent(manager: NsdManager, name: String, result: CompletableFuture<List<Endpoint>>): List<Endpoint> {
         val callback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceUpdated(info: NsdServiceInfo) {
                 if (info.serviceName != name || info.port !in 1..65535) return
@@ -97,8 +135,7 @@ internal class RegisteredHostConnector(context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun discoverLegacy(manager: NsdManager, name: String): List<Endpoint> {
-        val result = CompletableFuture<List<Endpoint>>()
+    private fun discoverLegacy(manager: NsdManager, name: String, result: CompletableFuture<List<Endpoint>>): List<Endpoint> {
         val resolving = AtomicBoolean()
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) {
