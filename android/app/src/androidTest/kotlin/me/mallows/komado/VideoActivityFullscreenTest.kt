@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.allViews
@@ -31,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerDrag
 import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.SignalMessage
@@ -202,8 +205,23 @@ class VideoActivityFullscreenTest {
         checkSharingEndsWithNotice(SignalMessage.SessionInactive, R.string.mac_session_inactive)
     }
 
-    @Test fun screenRecordingPermissionLossEndsSharingAndShowsSettingsInstructions() {
-        checkSharingEndsWithNotice(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
+    @Test fun screenRecordingPermissionLossExitsFullscreenAndAllowsResumingTheSameShare() {
+        withVideoSession(endNotice = SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), resumeSharing = true) { _, disconnect ->
+            enterFullscreen()
+            disconnect.countDown()
+            val permission = hasText(context.getString(R.string.mac_screen_recording_required))
+            compose.waitUntil(15_000) { compose.onAllNodes(permission).fetchSemanticsNodes().isNotEmpty() }
+            textNode(R.string.exit_fullscreen).assertDoesNotExist()
+            textNode(R.string.resume_sharing).assertIsDisplayed().performClick()
+            val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+            compose.waitUntil(20_000) {
+                runCatching { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
+            }
+            video.performTouchInput { click(center) }
+            val stopped = hasText(context.getString(R.string.mac_sharing_stopped))
+            compose.waitUntil(15_000) { compose.onAllNodes(stopped).fetchSemanticsNodes().isNotEmpty() }
+            textNode(R.string.return_to_macs).performClick()
+        }
     }
 
     @Test fun hostStoppingSharingExitsFullscreenWithoutReconnecting() {
@@ -327,6 +345,7 @@ class VideoActivityFullscreenTest {
     private fun withVideoSession(
         denyResume: Boolean = false,
         endNotice: SignalMessage? = null,
+        resumeSharing: Boolean = false,
         sendFrames: () -> Boolean = { true },
         windowAfterRemoval: WindowInfo? = null,
         unconfirmedText: String? = null,
@@ -385,6 +404,14 @@ class VideoActivityFullscreenTest {
                     if (denyResume) server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.ResumeDenied)
+                    }
+                    if (resumeSharing) server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                            sendSignal(socket, SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED))
+                        }
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java)
