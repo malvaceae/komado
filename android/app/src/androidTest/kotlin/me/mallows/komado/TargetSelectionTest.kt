@@ -419,6 +419,90 @@ class TargetSelectionTest {
         }
     }
 
+    @Test fun reconnectReloadsAnOpenDisplayList() = restoreDisplayListAfterReconnect(cancel = false)
+
+    @Test fun cancellingAnOpenDisplayListDuringReconnectKeepsSharing() = restoreDisplayListAfterReconnect(cancel = true)
+
+    private fun restoreDisplayListAfterReconnect(cancel: Boolean) {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        val resuming = CountDownLatch(1)
+        val allowResume = CountDownLatch(1)
+        val oldDisplay = display.copy(name = "Previous display")
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Displays(listOf(oldDisplay)))
+                            assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                            socket.close()
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        resuming.countDown()
+                        assertTrue(allowResume.await(15, TimeUnit.SECONDS))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            if (!cancel) {
+                                assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                            }
+                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
+                    fun label(item: DisplayInfo) = context.getString(R.string.screen_option, 1, item.name, item.width, item.height)
+                    fun waitFor(text: String) {
+                        compose.waitUntil(15_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+                    }
+                    waitForControls()
+                    click(R.string.more)
+                    click(R.string.change_target)
+                    click(R.string.select_screen)
+                    waitFor(label(oldDisplay))
+                    disconnect.countDown()
+                    assertTrue(resuming.await(15, TimeUnit.SECONDS))
+                    compose.onNodeWithText(label(oldDisplay)).assertDoesNotExist()
+                    compose.onNodeWithText(context.getString(R.string.screen_list_waiting)).assertIsDisplayed()
+                    if (cancel) click(R.string.cancel)
+                    allowResume.countDown()
+                    if (!cancel) {
+                        waitFor(label(display))
+                        click(R.string.cancel)
+                    }
+                    waitForControls()
+                    compose.onNodeWithText(context.getString(R.string.select_screen)).assertDoesNotExist()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                allowResume.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun reconnectOpensSelectedDisplayWhenOldSharingStops() = reconnectDuringDisplaySwitch(afterStop = false)
     @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)

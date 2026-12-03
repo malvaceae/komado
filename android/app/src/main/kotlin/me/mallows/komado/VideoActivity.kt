@@ -217,6 +217,7 @@ class VideoActivity : ComponentActivity() {
                     firstFrameDeadline.finish()
                     remote.status = R.string.screen_connected
                     updateControlAvailability()
+                    if (current.phase == TargetPhase.RECONNECTING && remote.displayPicker is DisplayPicker.Loading) showDisplays()
                     if (current.phase != TargetPhase.SHARING && remote.statisticsMessage != null) startVideoStatistics()
                 }
                 override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
@@ -1164,7 +1165,7 @@ class VideoActivity : ComponentActivity() {
             pauseVideoStatistics()
             showRemoteView()
             remote.windowSelected = target is Selection.Window
-            remote.displayPicker = null
+            if (remote.displayPicker != null) remote.displayPicker = DisplayPicker.Loading()
             remote.choosingTarget = false
             setFullscreen(false)
             lastVideoTapSent = false
@@ -1238,6 +1239,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun clearSelection(picker: Picker? = null, keepView: Boolean = false) {
         targetState = picker?.let { TargetState(it, null, TargetPhase.PICKING) }
+        remote.displayPicker = null
         if (!keepView) {
             trackpadEnabled = false
             viewport?.resetZoom()
@@ -1729,7 +1731,6 @@ class VideoActivity : ComponentActivity() {
         hostConnector.close()
         runCatching { current?.close() }
         remote.choosingTarget = false
-        remote.displayPicker = null
         remote.trackpadSettings = null
         runCatching { media?.close() }
         media = null
