@@ -32,6 +32,23 @@ class HostStoreTest {
         assertTrue(store.load().isEmpty())
     }
 
+    @Test fun replacesOnlyTheExpectedRegistration() {
+        val paired = Pairing(UUID.randomUUID().toString(), "AB".repeat(32),
+            "me.mallows.komado.pair.${UUID.randomUUID()}")
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing = paired)
+        val replacement = host.copy(address = "new-mac.local", pairing = paired.copy(
+            deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}"))
+        assertTrue(store.add(host))
+        assertTrue(store.recordConnection(host, 1_700_000_000_000))
+        assertFalse(store.replaceRegistration(host, replacement.copy(id = UUID.randomUUID().toString())))
+        assertTrue(store.replaceRegistration(host, replacement))
+        assertFalse(store.replaceRegistration(host, replacement.copy(address = "stale.local")))
+        assertEquals(listOf(replacement), store.load())
+        assertTrue(store.remove(replacement))
+        assertFalse(store.replaceRegistration(replacement, host))
+        assertTrue(store.load().isEmpty())
+    }
+
     @Test fun rejectsCorruptedPairingMetadataWithoutOverwritingIt() {
         val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local")
         val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)

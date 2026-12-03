@@ -82,6 +82,7 @@ class VideoActivityConnectionFailureTest {
                     compose.onNode(status).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.retry_connection)).assertDoesNotExist()
                     compose.onNodeWithText(context.getString(R.string.retry_application_selection)).assertDoesNotExist()
+                    compose.onNodeWithText(context.getString(R.string.reregister_mac)).assertIsDisplayed()
                     request.get(15, TimeUnit.SECONDS)
                 }
             } finally {

@@ -63,6 +63,13 @@ class MainActivity : ComponentActivity() {
     private val busy get() = registration.state == MacRegistration.State.REGISTERING
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private var pendingHostId: String? = null
+    private var replacingHostId: String? = null
+    private val connection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = result.data?.getStringExtra(VideoActivity.HOST_ID)
+        if (result.resultCode == Activity.RESULT_OK && id != null && readable && !busy && hosts.any { it.id == id }) {
+            openScanner(replacing = id)
+        }
+    }
     private val connectPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val hostId = pendingHostId
         pendingHostId = null
@@ -76,12 +83,16 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode == Activity.RESULT_OK) {
             if (needsLocalNetworkPermission()) pairingPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
             else pairScannedMac()
-        } else ScannedPairing.clear()
+        } else {
+            ScannedPairing.clear()
+            replacingHostId = null
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
+        replacingHostId = savedInstanceState?.getString(REPLACING_HOST_ID)
         enableEdgeToEdge()
         refresh()
         if (readable && savedInstanceState?.getBoolean(MANAGING_HOSTS) == true) {
@@ -95,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 val result = registration.state
                 LaunchedEffect(result) {
                     if (result == MacRegistration.State.REGISTERED) {
+                        replacingHostId = null
                         refresh()
                         toast(R.string.pair_success)
                         registration.acknowledgeResult()
@@ -112,6 +124,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_HOST_ID, pendingHostId)
+        outState.putString(REPLACING_HOST_ID, replacingHostId)
         val current = dialog
         outState.putBoolean(MANAGING_HOSTS, current != null)
         outState.putString(DELETE_HOST_ID, (current as? HomeDialog.Delete)?.host?.id)
@@ -185,7 +198,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Button(onClick = ::openScanner, enabled = readable && !busy,
+                Button(onClick = { openScanner() }, enabled = readable && !busy,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
@@ -213,7 +226,7 @@ class MainActivity : ComponentActivity() {
                         MacRegistration.State.CONNECTION_UNAVAILABLE -> registration.retry()
                         else -> {
                             registration.acknowledgeResult()
-                            openScanner()
+                            openScanner(replacingHostId)
                         }
                     }
                 }) {
@@ -267,7 +280,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openScanner() {
+    private fun openScanner(replacing: String? = null) {
+        replacingHostId = replacing
         ScannedPairing.clear()
         scanner.launch(Intent(this, PairingScannerActivity::class.java))
     }
@@ -280,7 +294,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connect(hostId: String) {
-        startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
+        connection.launch(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
             .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
     }
 
@@ -290,7 +304,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun confirmScannedPairing(invitation: PairingInvitation) {
-        registration.start(invitation)
+        val replacing = replacingHostId?.let { id ->
+            hosts.firstOrNull { it.id == id } ?: run { toast(R.string.save_error); return }
+        }
+        registration.start(invitation, replacing)
     }
 
     private fun removeHost(host: Host) {
@@ -308,6 +325,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val PENDING_HOST_ID = "pendingHostId"
+        const val REPLACING_HOST_ID = "replacingHostId"
         const val MANAGING_HOSTS = "managingHosts"
         const val DELETE_HOST_ID = "deleteHostId"
     }

@@ -19,16 +19,18 @@ import java.util.UUID
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
     enum class State { REGISTERING, REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
 
-    private var pendingInvitation: PairingInvitation? = null
+    private data class Request(val invitation: PairingInvitation, val replacing: Host?)
+    private var pending: Request? = null
     var state by mutableStateOf<State?>(null)
         private set
 
-    fun start(invitation: PairingInvitation) {
+    fun start(invitation: PairingInvitation, replacing: Host? = null) {
         if (state != null) return
+        val request = Request(invitation, replacing)
         state = State.REGISTERING
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { register(invitation) }
-            pendingInvitation = invitation.takeIf { result == State.NETWORK_PERMISSION_REQUIRED || result == State.CONNECTION_UNAVAILABLE }
+            val result = withContext(Dispatchers.IO) { register(request) }
+            pending = request.takeIf { result == State.NETWORK_PERMISSION_REQUIRED || result == State.CONNECTION_UNAVAILABLE }
             state = result
         }
     }
@@ -39,18 +41,19 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     }
 
     fun retry() {
-        val invitation = pendingInvitation ?: return
+        val request = pending ?: return
         acknowledgeResult()
-        start(invitation)
+        start(request.invitation, request.replacing)
     }
 
     fun acknowledgeResult() {
         if (state == State.REGISTERING) return
-        pendingInvitation = null
+        pending = null
         state = null
     }
 
-    private fun register(invitation: PairingInvitation): State {
+    private fun register(request: Request): State {
+        val (invitation, replacing) = request
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val token = hexBytes(invitation.token)
@@ -61,9 +64,11 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
             val deviceId = AuthenticatedHostConnection.pair(invitation.host, invitation.port,
                 hexBytes(invitation.fingerprint), deviceName, token, key).use { it.deviceID }
             val pairing = Pairing(deviceId.toString(), invitation.fingerprint, alias)
-            val host = Host(UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port,
+            val host = Host(replacing?.id ?: UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port,
                 pairing, lastConnectedAt = System.currentTimeMillis())
-            saved = HostStore(app).add(host)
+            val store = HostStore(app)
+            saved = if (replacing == null) store.add(host) else store.replaceRegistration(replacing, host)
+            if (saved) replacing?.pairing?.let { runCatching { DeviceSigningKey(it.keyAlias).delete() } }
             return if (saved) State.REGISTERED else State.FAILED
         } catch (_: PairingConnectionUnavailable) {
             return if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE

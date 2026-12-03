@@ -112,9 +112,10 @@
     <string name="mac_accessibility_required">操作するには、Macのシステム設定でKomadoにアクセシビリティを許可してください。</string>
     <string name="mac_sharing_stopped">Macで共有が停止されました。</string>
     <string name="mac_capture_failed">Macで画面を収録できませんでした。MacのKomadoを確認してから接続し直してください。</string>
-    <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。ホームに戻り、MacのQRコードで登録し直してください。</string>
-    <string name="device_signing_key_unavailable">端末の登録に使う鍵を利用できません。ホームに戻り、古い登録を削除してからMacのQRコードで登録し直してください。</string>
-    <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、古い登録を削除し、新しいQRコードを読み取ってください。</string>
+    <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。このMacのKomadoで発行したQRコードで登録し直してください。</string>
+    <string name="device_signing_key_unavailable">端末の登録に使う鍵を利用できません。このMacのKomadoで発行したQRコードで登録し直してください。</string>
+    <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、このMacのKomadoで発行した新しいQRコードを読み取ってください。</string>
+    <string name="reregister_mac">登録し直す</string>
     <string name="mac_connection_failed">Macに接続できませんでした。ネットワーク接続と、MacのKomadoで「接続を受け付ける」がオンになっていることを確認してください。</string>
     <string name="local_network_connection_failed">Macに接続できませんでした。同じネットワーク上のMacに接続するには、設定を開き、「権限」から「付近のデバイス」を許可してください。</string>
     <string name="screen_failed">画面に接続できませんでした。</string>

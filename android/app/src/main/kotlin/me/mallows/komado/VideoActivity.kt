@@ -663,7 +663,14 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = ::backFromRemote,
             close = { finish() },
-            retry = { reopenPicker(controlMode) },
+            retry = {
+                if (remote.retryLabel == R.string.reregister_mac) {
+                    sessionHost?.let { host ->
+                        setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
+                        finish()
+                    }
+                } else reopenPicker(controlMode)
+            },
             retryViewing = { reopenPicker(control = false) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows()) },
@@ -728,7 +735,7 @@ class VideoActivity : ComponentActivity() {
     private fun reopenPicker(control: Boolean) {
         val host = sessionHost ?: return
         if (isFinishing) return
-        startActivity(Intent(this, VideoActivity::class.java).putExtra(HOST_ID, host.id)
+        startActivity(Intent(this, VideoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT).putExtra(HOST_ID, host.id)
             .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control))
         finish()
     }
@@ -1083,7 +1090,10 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopAfterAuthenticationFailure(message: Int?) {
         stopSession(failed = true, offerRetry = message == null)
-        if (message != null) remote.status = message
+        if (message != null) {
+            remote.status = message
+            remote.retryLabel = R.string.reregister_mac
+        }
     }
 
     private fun stopAfterConnectionFailure(missingPermission: Boolean) {

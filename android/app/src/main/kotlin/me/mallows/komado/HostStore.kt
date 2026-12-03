@@ -21,6 +21,14 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         write(current + host)
     }
 
+    fun replaceRegistration(expected: Host, replacement: Host): Boolean = synchronized(lock) {
+        if (replacement.id != expected.id || replacement.pairing == null) return false
+        val current = read()
+        val host = current.firstOrNull { it.id == expected.id } ?: return false
+        if (host != expected.copy(lastConnectedAt = host.lastConnectedAt)) return false
+        write(current.map { if (it.id == host.id) replacement else it })
+    }
+
     fun recordConnection(expected: Host, at: Long): Boolean = synchronized(lock) {
         if (at !in 1..MAX_TIMESTAMP || expected.pairing == null) return false
         val current = read()
