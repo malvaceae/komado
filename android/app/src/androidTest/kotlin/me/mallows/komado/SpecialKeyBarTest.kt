@@ -1,6 +1,8 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
@@ -16,8 +18,12 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.KeyboardKeyCodec
+import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.KeyboardTextResult
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SpecialKey
+import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.webrtc.DataChannel
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -35,7 +42,8 @@ class SpecialKeyBarTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun shortcutsUseSelectedModifiersOnceAndRestoreTheKeyboard() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -50,7 +58,16 @@ class SpecialKeyBarTest {
                 val control = CompletableFuture<DataChannel>()
                 val stream = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        val window = WindowInfo(1, 320, 240, "Editor", "Document", true, 123)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             control.complete(channel)
                             assertEquals(-1, socket.inputStream.read())
@@ -58,7 +75,7 @@ class SpecialKeyBarTest {
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                     val command = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
@@ -73,18 +90,41 @@ class SpecialKeyBarTest {
                             open == visible
                         }
                     }
+                    fun pressPhysicalKey(keyCode: Int, modifiers: Int = 0) {
+                        val downTime = SystemClock.uptimeMillis()
+                        instrumentation.sendKeySync(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0, modifiers))
+                        instrumentation.sendKeySync(KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0, 0))
+                    }
+                    compose.waitUntil(15_000) { compose.onAllNodes(hasText("Document")).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText("Document").performClick()
                     compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                    waitForKeyboard(false)
+                    val channel = control.get(10, TimeUnit.SECONDS)
+                    val physicalShortcut = channel.nextMessage()
+                    pressPhysicalKey(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON)
+                    val physicalKey = KeyboardKeyCodec.decode(physicalShortcut.get(5, TimeUnit.SECONDS))
+                    assertEquals(SpecialKey.T, physicalKey.key)
+                    assertEquals(4, physicalKey.modifiers)
+                    val physicalText = channel.nextMessage()
+                    pressPhysicalKey(KeyEvent.KEYCODE_A)
+                    val text = KeyboardTextCodec.decode(physicalText.get(5, TimeUnit.SECONDS))
+                    assertEquals("a", text.text)
+                    assertEquals(physicalKey.sequence + 1, text.sequence)
+                    val ack = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ack), false)))
+                    waitForKeyboard(false)
                     compose.onNode(keyboard).performClick()
                     waitForKeyboard(true)
                     command.performScrollTo().performClick().assertIsSelected()
                     waitForKeyboard(false)
                     compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
                     shift.performScrollTo().performClick().assertIsSelected()
-                    val message = control.get(10, TimeUnit.SECONDS).nextMessage()
+                    val message = channel.nextMessage()
                     compose.onNode(letter).performClick()
                     val shortcut = KeyboardKeyCodec.decode(message.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.T, shortcut.key)
                     assertEquals(9, shortcut.modifiers)
+                    assertEquals(text.sequence + 1, shortcut.sequence)
                     command.assertIsNotSelected()
                     shift.assertIsNotSelected()
                     waitForKeyboard(true)
@@ -94,7 +134,7 @@ class SpecialKeyBarTest {
                     compose.onNode(letter).assertDoesNotExist()
                     waitForKeyboard(true)
 
-                    val following = control.get(10, TimeUnit.SECONDS).nextMessage()
+                    val following = channel.nextMessage()
                     compose.onNodeWithText("Esc").performScrollTo().performClick()
                     val escape = KeyboardKeyCodec.decode(following.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.ESCAPE, escape.key)

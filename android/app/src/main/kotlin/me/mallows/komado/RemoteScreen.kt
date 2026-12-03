@@ -139,7 +139,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     var more by remember { mutableStateOf(false) }
     var modifiers by remember { mutableIntStateOf(0) }
     var restoreKeyboard by remember { mutableStateOf(false) }
-    val canUseShortcut = state.controlMode && state.available && !state.fullscreen
+    val canSendInput = state.controlMode && state.available
+    val canUseShortcut = canSendInput && !state.fullscreen
     val shortcutOpen = canUseShortcut && modifiers != 0
     val showRecovery = state.ended
     val showReturnToMacs = showRecovery && state.retryLabel == null
@@ -150,6 +151,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     }
     LaunchedEffect(canUseShortcut) {
         if (!canUseShortcut) finishShortcut(restore = false)
+    }
+    LaunchedEffect(keyboard, canSendInput) {
+        if (canSendInput) keyboard?.requestFocus()
     }
     LaunchedEffect(state.videoReady) {
         if (!state.videoReady) more = false
