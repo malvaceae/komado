@@ -18,6 +18,7 @@ import me.mallows.komado.protocol.KeyboardTextResult
 import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardKeyCodec
+import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerScroll
 import me.mallows.komado.protocol.PointerScrollCodec
@@ -298,7 +299,7 @@ class AndroidMediaSessionTest {
         val remoteVideo = CompletableFuture<VideoTrack>()
         val frames = CountDownLatch(1)
         val captureReady = CountDownLatch(1)
-        val clickBlocked = CountDownLatch(1)
+        val inputBlocked = LinkedBlockingQueue<InputBlocked>()
         val failed = CountDownLatch(1)
         val transportFailed = CountDownLatch(1)
         val textUnconfirmed = CountDownLatch(1)
@@ -321,7 +322,7 @@ class AndroidMediaSessionTest {
                     override fun onAnswer(sdp: String) { answer.complete(sdp) }
                     override fun onCaptureReady(revision: Long) { if (revision == 1L) captureReady.countDown() }
                     override fun onTextRejected(partial: Boolean) { textRejected.add(partial) }
-                    override fun onPointerClickBlocked() { clickBlocked.countDown() }
+                    override fun onInputBlocked(input: InputBlocked) { inputBlocked.add(input) }
                     override fun onClipboardResponse(response: ClipboardResponse) {
                         if (response.sequence == 9L) clipboardGetReply.complete(response)
                         if (response.sequence == 10L) clipboardPrepareReply.complete(response)
@@ -386,7 +387,7 @@ class AndroidMediaSessionTest {
             assertTrue(clickReceived.get(5, TimeUnit.SECONDS) == click)
             val blockedNotice = "[\"1\",\"pointer.click.blocked\"]".toByteArray()
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(blockedNotice), false)))
-            assertTrue("Blocked click notice was not received", clickBlocked.await(5, TimeUnit.SECONDS))
+            assertEquals(InputBlocked.POINTER_CLICK, inputBlocked.poll(5, TimeUnit.SECONDS))
             assertEquals(text, textReceived.get(5, TimeUnit.SECONDS))
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).hasUnconfirmedText()) }
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))), false)))
@@ -399,6 +400,9 @@ class AndroidMediaSessionTest {
             assertTrue("Text posting confirmation was not accepted", acknowledged)
 
             assertTrue(keyReceived.get(5, TimeUnit.SECONDS) == key)
+            val blockedKeyNotice = "[\"1\",\"keyboard.key.blocked\"]".toByteArray()
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(blockedKeyNotice), false)))
+            assertEquals(InputBlocked.KEYBOARD_KEY, inputBlocked.poll(5, TimeUnit.SECONDS))
             assertTrue(scrollReceived.get(5, TimeUnit.SECONDS) == scroll)
             assertTrue(dragCount.await(5, TimeUnit.SECONDS))
             assertTrue(dragsReceived.toList() == drags)

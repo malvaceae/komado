@@ -1033,14 +1033,14 @@ final class HostModel: ObservableObject {
                                                                focusedElement: owner.element, windows: windows)
                     } else { allowed = false }
                     if !allowed, case .click = input, let hit, hit.id != current.id, current.bounds.contains(point) {
-                        route.whileConnected { mediaSession?.notifyPointerClickBlocked() }
+                        route.whileConnected { mediaSession?.notifyInputBlocked(.pointerClick) }
                     }
                 } else { allowed = false }
             case .clipboard: allowed = false
             }
             guard allowed else {
-                if let confirmedText { rejectText(confirmedText, route: route, id: id) }
-                else { dragDispatcher?.cancel() }
+                rejectUnfocusedKeyboard(input, route: route, id: id)
+                if confirmedText == nil { dragDispatcher?.cancel() }
                 return
             }
         } else {
@@ -1078,15 +1078,15 @@ final class HostModel: ObservableObject {
                 case .clipboard: allowed = false
                 }
                 guard allowed else {
-                    if let confirmedText { rejectText(confirmedText, route: route, id: id) }
-                    else { dragDispatcher?.cancel() }
+                    rejectUnfocusedKeyboard(input, route: route, id: id)
+                    if confirmedText == nil { dragDispatcher?.cancel() }
                     return
                 }
             }
             switch input {
             case .text, .key:
                 guard controlApplication != nil || FocusedWindow.isOnDisplay(bounds) else {
-                    if let confirmedText { rejectText(confirmedText, route: route, id: id) }
+                    rejectUnfocusedKeyboard(input, route: route, id: id)
                     return
                 }
             case .click, .scroll, .drag, .move, .clipboard: break
@@ -1126,6 +1126,14 @@ final class HostModel: ObservableObject {
             return
         }
         if invalidDrag || (!executed && dragDispatcher?.isDragging == true) { mediaFailed(id: id) }
+    }
+
+    private func rejectUnfocusedKeyboard(_ input: ControlInput, route: MediaSessionGate, id: UUID) {
+        if case let .text(text) = input {
+            rejectText(text, route: route, id: id)
+        } else if case .key = input {
+            route.whileConnected { mediaSession?.notifyInputBlocked(.keyboardKey) }
+        }
     }
 
     private func rejectText(_ text: KeyboardText, route: MediaSessionGate, id: UUID) {

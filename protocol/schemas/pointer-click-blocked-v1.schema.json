@@ -1,6 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:komado:pointer-click-blocked:v1",
-  "description": "The host rejected a click because another window was in front of the shared window at the click position. The capture stays active.",
-  "const": ["1", "pointer.click.blocked"]
-}

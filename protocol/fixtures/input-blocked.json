@@ -1,11 +1,13 @@
 {
-  "valid": ["[\"1\",\"pointer.click.blocked\"]"],
+  "valid": ["[\"1\",\"pointer.click.blocked\"]", "[\"1\",\"keyboard.key.blocked\"]"],
   "invalid": [
     "[1,\"pointer.click.blocked\"]",
     "[\"1\",\"pointer.click.blocked\",\"2\"]",
     "[\"1\",\"pointer.click.blocked\",]",
     "[\"1\",\"pointer.click.blocked\"] []",
     "[\"2\",\"pointer.click.blocked\"]",
-    "[\"1\",\"pointer.click\"]"
+    "[\"1\",\"pointer.click\"]",
+    "[\"1\",\"keyboard.key.blocked\",\"1\"]",
+    "[\"1\",\"keyboard.key\"]"
   ]
 }

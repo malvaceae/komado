@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:komado:input-blocked:v1",
+  "description": "The host rejected a click because another window overlapped the shared window, or rejected a key because focus was outside the shared target. The capture stays active.",
+  "enum": [["1", "pointer.click.blocked"], ["1", "keyboard.key.blocked"]]
+}

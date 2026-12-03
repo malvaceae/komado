@@ -21,7 +21,7 @@ final class HostMediaSession {
     private var pendingRevision: UInt64?
     private var announced = false
     private var announceTimeout: Task<Void, Never>?
-    private var nextPointerNotice: ContinuousClock.Instant?
+    private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
 
     var sendsVP8: Bool { videoSender.parameters.codecs.first?.name == "VP8" }
 
@@ -110,12 +110,12 @@ final class HostMediaSession {
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
     }
 
-    func notifyPointerClickBlocked() {
+    func notifyInputBlocked(_ input: InputBlocked) {
         let now = ContinuousClock.now
         guard state == .answerApplied, announced, dataChannel.readyState == .open,
-              nextPointerNotice.map({ now >= $0 }) ?? true else { return }
-        nextPointerNotice = now + .seconds(3)
-        _ = dataChannel.sendData(LKRTCDataBuffer(data: PointerClickBlocked.message, isBinary: false))
+              nextBlockedNotice[input].map({ now >= $0 }) ?? true else { return }
+        nextBlockedNotice[input] = now + .seconds(3)
+        _ = dataChannel.sendData(LKRTCDataBuffer(data: input.message, isBinary: false))
     }
 
     func makeOffer() async throws -> String {

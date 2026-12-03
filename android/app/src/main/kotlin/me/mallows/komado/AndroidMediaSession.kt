@@ -5,7 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import me.mallows.komado.protocol.CaptureReadyCodec
 import me.mallows.komado.protocol.PointerClick
-import me.mallows.komado.protocol.PointerClickBlocked
+import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.PointerMoveCodec
@@ -53,7 +53,7 @@ internal class AndroidMediaSession(
         fun onTransportFailure() = onFailure()
         fun onTextDeliveryUnconfirmed() = Unit
         fun onTextRejected(partial: Boolean) = Unit
-        fun onPointerClickBlocked() = Unit
+        fun onInputBlocked(input: InputBlocked) = Unit
         fun onClipboardResponse(response: ClipboardResponse) = Unit
     }
 
@@ -451,9 +451,12 @@ internal class AndroidMediaSession(
                                 captureRevision = revision
                                 handler.removeCallbacks(timeout)
                                 listener.onCaptureReady(revision)
-                            } else if (PointerClickBlocked.matches(data)) {
-                                if (!captureEnded) listener.onPointerClickBlocked()
-                            } else if (!receiveTextResult(data)) receiveClipboard(data)
+                            } else {
+                                val blocked = InputBlocked.decode(data)
+                                if (blocked != null) {
+                                    if (!captureEnded) listener.onInputBlocked(blocked)
+                                } else if (!receiveTextResult(data)) receiveClipboard(data)
+                            }
                         }
                     }
                 })
