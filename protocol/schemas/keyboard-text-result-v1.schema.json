@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:keyboard-text-result:v1",
-  "description": "Reports whether keyboard events were posted for a text chunk. After a chunk is rejected, the remaining chunks of its submission are rejected. The sequence limit is 9007199254740991.",
+  "description": "Reports whether the host posted keyboard events or inserted text in a sheet's focused field. After a chunk is rejected, the remaining chunks of its submission are rejected. The sequence limit is 9007199254740991.",
   "type": "array",
   "prefixItems": [
     { "const": "1" },

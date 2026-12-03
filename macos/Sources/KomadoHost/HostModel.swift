@@ -938,6 +938,7 @@ final class HostModel: ObservableObject {
             return
         }
         let geometry: CaptureGeometry
+        var textWindow: (element: AXUIElement, resolvedSheet: Bool)?
         if let window = controlWindow {
             guard let windows = ControlWindowSnapshot.onScreen() else {
                 if let confirmedText { rejectText(confirmedText, route: route, id: id) }
@@ -964,9 +965,10 @@ final class HostModel: ObservableObject {
             let allowed: Bool
             switch input {
             case .text, .key:
-                if let focused = FocusedWindow.snapshot() {
+                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil) {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
                                                            focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
+                    if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
                 if let coordinate = input.pointerCoordinate,
@@ -1012,8 +1014,9 @@ final class HostModel: ObservableObject {
                 let safety = ApplicationControlSafety(processID: application.id)
                 switch input {
                 case .text, .key:
-                    if let focused = FocusedWindow.snapshot() {
+                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil) {
                         allowed = safety.permitsKeyboard(focusedProcessID: focused.processID, focusedBounds: focused.bounds, displayBounds: bounds)
+                        if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
                     } else { allowed = false }
                 case .click, .scroll, .drag, .move:
                     if let coordinate = input.pointerCoordinate,
@@ -1043,12 +1046,18 @@ final class HostModel: ObservableObject {
         var invalidDrag = false
         var executed = false
         var textPosted = false
+        var sheetTextInserted: Bool?
         route.whileConnected {
             executed = true
             lastHandledControlSequence = input.sequence
             switch input {
             case let .click(click): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case let .text(text): textPosted = textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true
+            case let .text(text):
+                if let textWindow {
+                    let inserted = FocusedWindow.replaceSelectedTextInSheet(text.text, of: textWindow.element)
+                    sheetTextInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
+                }
+                textPosted = sheetTextInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
             case let .key(key): _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
             case let .scroll(scroll): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let .drag(drag): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
@@ -1057,6 +1066,10 @@ final class HostModel: ObservableObject {
             }
         }
         if !executed, route.captureEnded { return }
+        if let confirmedText, sheetTextInserted == false {
+            rejectText(confirmedText, route: route, id: id)
+            return
+        }
         if let confirmedText, (!executed || !textPosted ||
                               mediaSession?.sendTextResult(.init(sequence: confirmedText.sequence, status: .posted)) != true) {
             mediaFailed(id: id)

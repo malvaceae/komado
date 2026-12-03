@@ -51,11 +51,27 @@ enum FocusedWindow {
         return bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY))
     }
 
-    static func snapshot() -> (processID: Int32, bounds: CGRect, element: AXUIElement)? {
+    static func snapshot(resolveAttachedSheet: Bool = false) -> (processID: Int32, bounds: CGRect, element: AXUIElement, resolvedSheet: Bool)? {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let focused = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              let focused = resolveAttachedSheet ? windowOwningSheet(current) : current,
               let bounds = bounds(of: focused), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        return (pid, bounds, focused)
+        return (pid, bounds, focused, !CFEqual(current, focused))
+    }
+
+    static func replaceSelectedTextInSheet(_ text: String, of window: AXUIElement) -> Bool? {
+        guard #available(macOS 14.2, *), let pid = processID(of: window) else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        guard let field = element(kAXFocusedUIElementAttribute, of: application), processID(of: field) == pid,
+              role(of: field) == kAXTextFieldRole as String,
+              let owner = windowAncestor(of: field, requiresSheet: true), CFEqual(owner, window) else { return nil }
+        var writable: DarwinBoolean = false
+        let selectedText = kAXSelectedTextAttribute as CFString
+        guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
+        guard let focused = element(kAXFocusedUIElementAttribute, of: application), CFEqual(focused, field),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        // 保存パネルはアプリとは別のプロセスでキーを受け取るため、欄を指定して文字を挿入する。
+        return AXUIElementSetAttributeValue(field, selectedText, text as CFString) == .success
     }
 
     // メニューとポップオーバーにはAXWindowがない場合がある。
@@ -88,13 +104,15 @@ enum FocusedWindow {
         return owner
     }
 
-    private static func windowAncestor(of item: AXUIElement) -> AXUIElement? {
+    private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []
+        var foundSheet = false
         while visited.insert(current).inserted, let role = role(of: current) {
-            if role == kAXPopoverRole as String { return element(kAXWindowAttribute, of: current) }
+            if role == kAXPopoverRole as String { return requiresSheet ? nil : element(kAXWindowAttribute, of: current) }
             // 補助ウインドウのコントロールは、AXWindow属性とAXParentでたどり着くウインドウが異なることがある。
-            if role == kAXWindowRole as String { return current }
+            if role == kAXWindowRole as String { return !requiresSheet || foundSheet ? current : nil }
+            if role == kAXSheetRole as String { foundSheet = true }
             guard role != kAXApplicationRole as String,
                   let parent = element(kAXParentAttribute, of: current) else { return nil }
             current = parent
