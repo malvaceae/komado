@@ -201,16 +201,18 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    @Test fun macBecomingInactiveEndsSharingAndPromptsForUnlock() {
-        checkSharingEndsWithNotice(SignalMessage.SessionInactive, R.string.mac_session_inactive)
-    }
+    @Test fun macBecomingInactiveExitsFullscreenAndAllowsResumingTheSameShare() =
+        checkSharingCanResumeAfter(SignalMessage.SessionInactive, R.string.mac_session_inactive)
 
-    @Test fun screenRecordingPermissionLossExitsFullscreenAndAllowsResumingTheSameShare() {
-        withVideoSession(endNotice = SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), resumeSharing = true) { _, disconnect ->
+    @Test fun screenRecordingPermissionLossExitsFullscreenAndAllowsResumingTheSameShare() =
+        checkSharingCanResumeAfter(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
+
+    private fun checkSharingCanResumeAfter(notice: SignalMessage, message: Int) {
+        withVideoSession(endNotice = notice, resumeSharing = true) { _, disconnect ->
             enterFullscreen()
             disconnect.countDown()
-            val permission = hasText(context.getString(R.string.mac_screen_recording_required))
-            compose.waitUntil(15_000) { compose.onAllNodes(permission).fetchSemanticsNodes().isNotEmpty() }
+            val prompt = hasText(context.getString(message))
+            compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
             textNode(R.string.exit_fullscreen).assertDoesNotExist()
             textNode(R.string.resume_sharing).assertIsDisplayed().performClick()
             val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()

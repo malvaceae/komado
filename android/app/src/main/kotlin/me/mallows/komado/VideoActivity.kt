@@ -1123,7 +1123,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
         val stoppedByHost = error is HostSessionEndedException && error.reason == HostSessionEndReason.HOST_STOPPED
-        if (error is HostPermissionException) recoveryTarget = selected
+        if (error is HostPermissionException || error is HostSessionInactiveException) recoveryTarget = selected
         stopSession(failed = !stoppedByHost, retryAction = if (stoppedByHost) null else retryActionFor(recoveryTarget))
         remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
     }

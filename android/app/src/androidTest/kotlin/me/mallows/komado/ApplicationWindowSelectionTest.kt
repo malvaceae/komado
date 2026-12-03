@@ -47,8 +47,7 @@ class ApplicationWindowSelectionTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun missingPermissionCanReturnToApplicationSelection() =
-        checkRetryAfter(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING),
-            R.string.mac_screen_recording_required, chooseApplication = true)
+        checkRetryAfter(SignalMessage.PermissionRequired(HostPermission.SCREEN_RECORDING), R.string.mac_screen_recording_required)
 
     @Test fun inactiveMacCanReturnToApplicationSelection() =
         checkRetryAfter(SignalMessage.SessionInactive, R.string.mac_session_inactive)
@@ -108,7 +107,7 @@ class ApplicationWindowSelectionTest {
         }
     }
 
-    private fun checkRetryAfter(reason: SignalMessage, message: Int, chooseApplication: Boolean = false) {
+    private fun checkRetryAfter(reason: SignalMessage, message: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val hostId = UUID.randomUUID().toString()
         val deviceId = UUID.randomUUID()
@@ -124,8 +123,7 @@ class ApplicationWindowSelectionTest {
                 repeat(2) { attempt ->
                     server.acceptAuthenticated(deviceId).use { socket ->
                         if (attempt == 0) {
-                            val firstRequest = if (chooseApplication) SignalMessage.ListWindows(0) else SignalMessage.StartControl
-                            assertEquals(firstRequest, receiveSignal(socket))
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, reason)
                         } else {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
@@ -142,7 +140,7 @@ class ApplicationWindowSelectionTest {
             assertTrue(HostStore(context).add(Host(hostId, "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(deviceId.toString(), fingerprint, alias))))
             val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
-                .putExtra(VideoActivity.CHOOSE_APPLICATION, chooseApplication)
+                .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 .putExtra(VideoActivity.CONTROL_MODE, true)
             ActivityScenario.launch<VideoActivity>(intent).use {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.retry_application_selection)).fetchSemanticsNodes().isNotEmpty() }
