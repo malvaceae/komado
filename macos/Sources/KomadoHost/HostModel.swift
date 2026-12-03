@@ -336,6 +336,11 @@ final class HostModel: ObservableObject {
 
     func disconnectDevice(notifying notice: SignalMessage = .sessionEnded(.hostStopped)) async {
         guard let connection = connectedSession, let current = server else { return }
+        await endDeviceConnection(connection, server: current, notifying: notice).value
+    }
+
+    @discardableResult
+    private func endDeviceConnection(_ connection: UUID, server: SignalingServer, notifying notice: SignalMessage) -> Task<Void, Never> {
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let peer = mediaSession
@@ -343,10 +348,12 @@ final class HostModel: ObservableObject {
         mediaSession = nil
         let cleanup = stopMedia()
         allowClipboardSharing = false
-        await current.setResumeDeviceID(nil)
-        await current.disconnect(sessionID: connection, notifying: notice)
-        peer?.close()
-        await cleanup?.value
+        return Task {
+            await server.setResumeDeviceID(nil)
+            await server.disconnect(sessionID: connection, notifying: notice)
+            peer?.close()
+            await cleanup?.value
+        }
     }
 
     func issueInvitation() async {
@@ -614,10 +621,10 @@ final class HostModel: ObservableObject {
                     guard let self, self.mediaID == id, !Task.isCancelled else { return }
                     try await server.sendOffer(offer, sessionID: connection)
                 } catch HostMediaSession.SessionError.creationFailed {
-                    self?.mediaSetupFailed(id: id)
-                } catch { self?.mediaFailed(id: id) }
+                    self?.mediaFailed(id: id)
+                } catch { self?.mediaFailed(id: id, reason: .connection) }
             }
-        } catch { mediaSetupFailed(id: id) }
+        } catch { mediaFailed(id: id) }
     }
 
     private func applyAnswer(_ sdp: String) {
@@ -891,7 +898,7 @@ final class HostModel: ObservableObject {
         keyDispatcher?.close()
         mediaSession?.audioCapture.setEnabled(false)
         do { try await server.sendCaptureNotice(message, sessionID: connection) }
-        catch { mediaFailed(id: id) }
+        catch { mediaFailed(id: id, reason: .connection) }
     }
 
     private func windowDidResize(_ current: ControlWindowSnapshot, id: UUID) {
@@ -904,7 +911,7 @@ final class HostModel: ObservableObject {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard mediaID == id else { return }
             do { try await server.sendCaptureNotice(.captureChanged, sessionID: connection) }
-            catch { mediaFailed(id: id) }
+            catch { mediaFailed(id: id, reason: .connection) }
         }
     }
 
@@ -969,16 +976,6 @@ final class HostModel: ObservableObject {
         }
     }
 
-    private func mediaSetupFailed(id: UUID) {
-        // 終了処理がmediaTaskの完了を待つため、別のタスクから切断する。
-        Task { [weak self] in
-            guard let self, self.mediaID == id, let connection = self.mediaConnection,
-                  self.connectedSession == connection else { return }
-            self.error = .capture
-            await self.disconnectDevice(notifying: .sessionEnded(.captureFailed))
-        }
-    }
-
     private func mediaFailed(id: UUID, reason: HostMediaSession.Failure = .media) {
         guard mediaID == id else { return }
         guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
@@ -986,10 +983,16 @@ final class HostModel: ObservableObject {
             return
         }
         let connection = mediaConnection
+        let current = server
+        if reason == .media, let connection, let current, connectedSession == connection {
+            error = .capture
+            // 終了処理がmediaTaskの完了を待つため、別のタスクから切断する。
+            endDeviceConnection(connection, server: current, notifying: .sessionEnded(.captureFailed))
+            return
+        }
         stopMedia(rememberManualResize: true)
         if reason == .media { error = .capture }
         else if error == .capture { error = nil }
-        let current = server
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
     }
 
