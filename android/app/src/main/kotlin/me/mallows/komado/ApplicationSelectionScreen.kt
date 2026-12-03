@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -92,7 +93,7 @@ internal fun ApplicationSelectionScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     var menuExpanded by remember { mutableStateOf(false) }
     val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
-    Scaffold(topBar = {
+    Scaffold(modifier = Modifier.imePadding(), topBar = {
         TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
             navigationIcon = {
                 IconButton(onClick = onBack) {

@@ -46,9 +46,10 @@ internal fun WindowSelectionScreen(
     onDesktop: () -> Unit,
     onWindow: (WindowInfo) -> Unit,
     onWindowAction: (WindowInfo, WindowAction) -> Unit,
-) {
+) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
     val configuration = LocalConfiguration.current
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+    val compact = shortLandscape || maxHeight < 480.dp
     var menu by remember { mutableStateOf(false) }
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
@@ -57,7 +58,7 @@ internal fun WindowSelectionScreen(
         TopAppBar(title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(hostName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (shortLandscape) ConnectedStatus()
+                if (compact) ConnectedStatus()
             }
         }, navigationIcon = {
             IconButton(onClick = onBack) {
@@ -86,7 +87,7 @@ internal fun WindowSelectionScreen(
         }
     }) { padding ->
         LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding).wrapContentWidth().widthIn(max = 720.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (shortLandscape) 4.dp else 16.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (compact) 4.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (notice != null) item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
@@ -113,9 +114,10 @@ internal fun WindowSelectionScreen(
                             ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.weight(1f))
                         }
                     } else {
-                        ConnectedStatus()
-                        ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
-                        Text(stringResource(R.string.applications), modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
+                        if (!compact) ConnectedStatus()
+                        ApplicationSearch(query, onChange = onQueryChange,
+                            modifier = Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 16.dp))
+                        Text(stringResource(R.string.applications), modifier = Modifier.padding(top = if (compact) 8.dp else 20.dp, bottom = 8.dp),
                             style = MaterialTheme.typography.titleMedium)
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -127,10 +129,10 @@ internal fun WindowSelectionScreen(
             }
             items(visible, key = { it.id }) { window ->
                 Box(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = if (shortLandscape) 92.dp else 138.dp).clickable(enabled = !loading) { onWindow(window) }
-                        .padding(horizontal = 4.dp, vertical = if (shortLandscape) 4.dp else 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 92.dp else 138.dp).clickable(enabled = !loading) { onWindow(window) }
+                        .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val icon = icons[window.applicationId]
-                        val iconSize = if (shortLandscape) 40.dp else 50.dp
+                        val iconSize = if (compact) 40.dp else 50.dp
                         if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(iconSize))
                         else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(iconSize),
                             tint = MaterialTheme.colorScheme.primary)

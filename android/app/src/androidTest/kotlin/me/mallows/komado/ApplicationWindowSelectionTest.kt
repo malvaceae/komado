@@ -3,6 +3,7 @@ package me.mallows.komado
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
@@ -248,7 +249,7 @@ class ApplicationWindowSelectionTest {
                 val firstBounds = compose.onNodeWithText("First").getUnclippedBoundsInRoot()
                 val secondBounds = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
                 assertTrue(secondBounds.left > firstBounds.left && secondBounds.top == firstBounds.top)
-                compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
+                val desktop = compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
                 val search = compose.onNodeWithText(context.getString(R.string.application_search)).getUnclippedBoundsInRoot()
                 val heading = compose.onNodeWithText(context.getString(R.string.applications)).getUnclippedBoundsInRoot()
                 assertTrue(heading.top >= search.bottom || heading.right <= search.left)
@@ -257,6 +258,19 @@ class ApplicationWindowSelectionTest {
                 searchField.performClick()
                 compose.waitUntil(5_000) { keyboardVisible() }
                 searchField.performTextInput("Second")
+                compose.onNode(hasText("Second") and !hasSetTextAction(), useUnmergedTree = true).assertIsDisplayed()
+                if (Build.VERSION.SDK_INT >= 35) {
+                    compose.waitUntil(5_000) {
+                        val bottom = desktop.fetchSemanticsNode().boundsInWindow.bottom
+                        var aboveKeyboard = false
+                        scenario.onActivity { activity ->
+                            val root = activity.window.decorView
+                            val keyboard = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.ime())
+                            aboveKeyboard = keyboard != null && keyboard.bottom > 0 && bottom <= root.height - keyboard.bottom
+                        }
+                        aboveKeyboard
+                    }
+                }
                 searchField.performImeAction()
                 compose.waitUntil(5_000) { !keyboardVisible() }
                 compose.onNodeWithText("First").assertDoesNotExist()
