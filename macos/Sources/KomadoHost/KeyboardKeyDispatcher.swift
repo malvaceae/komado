@@ -25,6 +25,7 @@ final class KeyboardKeyDispatcher {
               let down = CGEvent(keyboardEventSource: source, virtualKey: Self.keyCode(input.key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: Self.keyCode(input.key), keyDown: false) else { return false }
         var flags: CGEventFlags = []
+        if input.key == .keypadenter { flags.insert(.maskNumericPad) }
         if input.modifiers & 1 != 0 { flags.insert(.maskCommand) }
         if input.modifiers & 2 != 0 { flags.insert(.maskAlternate) }
         if input.modifiers & 4 != 0 { flags.insert(.maskControl) }
@@ -46,6 +47,7 @@ final class KeyboardKeyDispatcher {
         case .backspace: kVK_Delete
         case .delete: kVK_ForwardDelete
         case .enter: kVK_Return
+        case .keypadenter: kVK_ANSI_KeypadEnter
         case .tab: kVK_Tab
         case .escape: kVK_Escape
         case .left: kVK_LeftArrow

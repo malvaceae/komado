@@ -13,6 +13,7 @@ internal object HardwareKeyMapper {
             KeyEvent.KEYCODE_DEL -> SpecialKey.BACKSPACE
             KeyEvent.KEYCODE_FORWARD_DEL -> SpecialKey.DELETE
             KeyEvent.KEYCODE_ENTER -> SpecialKey.ENTER
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> SpecialKey.KEYPADENTER
             KeyEvent.KEYCODE_TAB -> SpecialKey.TAB
             KeyEvent.KEYCODE_ESCAPE -> SpecialKey.ESCAPE
             KeyEvent.KEYCODE_DPAD_LEFT -> SpecialKey.LEFT

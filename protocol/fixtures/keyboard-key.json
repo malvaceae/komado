@@ -20,7 +20,8 @@
     "[\"1\",\"keyboard.key\",\"17\",\"1\",\"backslash\",\"4\"]",
     "[\"1\",\"keyboard.key\",\"18\",\"1\",\"semicolon\",\"4\"]",
     "[\"1\",\"keyboard.key\",\"19\",\"1\",\"apostrophe\",\"4\"]",
-    "[\"1\",\"keyboard.key\",\"20\",\"1\",\"grave\",\"4\"]"
+    "[\"1\",\"keyboard.key\",\"20\",\"1\",\"grave\",\"4\"]",
+    "[\"1\",\"keyboard.key\",\"21\",\"1\",\"keypadenter\",\"0\"]"
   ],
   "invalid": [
     "[\"1\",\"keyboard.key\",\"0\",\"1\",\"tab\",\"0\"]",

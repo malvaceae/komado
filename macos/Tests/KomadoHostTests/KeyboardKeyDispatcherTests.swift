@@ -9,7 +9,8 @@ final class KeyboardKeyDispatcherTests: XCTestCase {
     func testNavigationAndPunctuationKeysUseExpectedVirtualCodes() {
         var events: [CGEvent] = []
         let dispatcher = KeyboardKeyDispatcher(trusted: { true }, post: { events.append($0) })
-        let cases: [(KeyboardKey.Key, Int)] = [(.home, kVK_Home), (.end, kVK_End), (.pageup, kVK_PageUp), (.pagedown, kVK_PageDown),
+        let cases: [(KeyboardKey.Key, Int)] = [(.enter, kVK_Return), (.keypadenter, kVK_ANSI_KeypadEnter),
+                                                (.home, kVK_Home), (.end, kVK_End), (.pageup, kVK_PageUp), (.pagedown, kVK_PageDown),
                                                 (.comma, kVK_ANSI_Comma), (.period, kVK_ANSI_Period), (.slash, kVK_ANSI_Slash),
                                                 (.space, kVK_Space), (.minus, kVK_ANSI_Minus), (.equal, kVK_ANSI_Equal),
                                                 (.leftbracket, kVK_ANSI_LeftBracket), (.rightbracket, kVK_ANSI_RightBracket),
@@ -59,6 +60,7 @@ final class KeyboardKeyDispatcherTests: XCTestCase {
                 XCTAssertEqual(pair.first?.getIntegerValueField(.keyboardEventKeycode), pair.last?.getIntegerValueField(.keyboardEventKeycode))
                 XCTAssertEqual(pair.first?.flags, pair.last?.flags)
                 var expected: CGEventFlags = []
+                if key == .keypadenter { expected.insert(.maskNumericPad) }
                 if modifiers & 1 != 0 { expected.insert(.maskCommand) }
                 if modifiers & 2 != 0 { expected.insert(.maskAlternate) }
                 if modifiers & 4 != 0 { expected.insert(.maskControl) }

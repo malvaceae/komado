@@ -2,7 +2,7 @@ import Foundation
 
 public struct KeyboardKey: Equatable, Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case backspace, delete, enter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash
+        case backspace, delete, enter, keypadenter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash
         case space, minus, equal, leftbracket, rightbracket, backslash, semicolon, apostrophe, grave
         case a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z
         case digit0, digit1, digit2, digit3, digit4, digit5, digit6, digit7, digit8, digit9
