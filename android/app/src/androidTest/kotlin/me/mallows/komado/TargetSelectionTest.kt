@@ -66,6 +66,7 @@ class TargetSelectionTest {
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
     private enum class UnavailableWindow { OFFSCREEN, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, CLOSED, VISIBLE_AGAIN }
+    private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -78,6 +79,10 @@ class TargetSelectionTest {
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
     @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
+    @Test fun reconnectBeforeTheFirstWindowListResponse() =
+        reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.BEFORE_FIRST_RESPONSE)
+    @Test fun reconnectAfterTheFirstWindowListResponse() =
+        reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.AFTER_FIRST_RESPONSE)
 
     @Test fun reconnectKeepsTrackpadModeAndCursorPosition() {
         val device = UUID.randomUUID()
@@ -368,7 +373,9 @@ class TargetSelectionTest {
         }
     }
 
-    private fun reconnectWhileChoosingAWindow(allowed: Boolean) {
+    private fun reconnectWhileChoosingAWindow(allowed: Boolean, start: WindowListStart = WindowListStart.AFTER_SHARING) {
+        val afterSharing = start == WindowListStart.AFTER_SHARING
+        val beforeResponse = start == WindowListStart.BEFORE_FIRST_RESPONSE
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -395,22 +402,30 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatching)
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.MediaStopped)
+                        if (afterSharing) {
+                            assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                            streamTestVideo(socket, codec = "VP8") {
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
                         }
-                        startWatching(socket, original)
-                        assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                        if (beforeResponse) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        } else {
+                            startWatching(socket, original)
+                            assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                        }
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                        if (!allowed) {
-                            sendSignal(socket, SignalMessage.ResumeDenied)
-                            assertEquals(-1, socket.inputStream.read())
-                            return@use
+                        if (afterSharing) {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            if (!allowed) {
+                                sendSignal(socket, SignalMessage.ResumeDenied)
+                                assertEquals(-1, socket.inputStream.read())
+                                return@use
+                            }
+                            sendSignal(socket, SignalMessage.ResumeAllowed)
                         }
-                        sendSignal(socket, SignalMessage.ResumeAllowed)
                         startWatching(socket, replacement)
                         watchingAgain.countDown()
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
@@ -425,14 +440,19 @@ class TargetSelectionTest {
                 }
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, !afterSharing)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    if (afterSharing) {
+                        waitForControls()
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    }
                     val before = hasText(original.title)
-                    compose.waitUntil(15_000) { compose.onAllNodes(before).fetchSemanticsNodes().isNotEmpty() }
-                    disconnect.countDown()
+                    if (!beforeResponse) {
+                        compose.waitUntil(15_000) { compose.onAllNodes(before).fetchSemanticsNodes().isNotEmpty() }
+                        disconnect.countDown()
+                    }
                     if (allowed) {
-                        assertTrue(watchingAgain.await(15, TimeUnit.SECONDS))
+                        assertTrue("The window list was not fetched after reconnecting", watchingAgain.await(15, TimeUnit.SECONDS))
                         val after = hasText(replacement.title)
                         compose.waitUntil(15_000) { compose.onAllNodes(after).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNode(before).assertDoesNotExist()

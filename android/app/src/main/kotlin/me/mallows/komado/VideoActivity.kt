@@ -138,6 +138,7 @@ class VideoActivity : ComponentActivity() {
     }
     private var sessionHost: Host? = null
     private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
+    private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!active && remote.status == R.string.local_network_connection_failed && !needsLocalNetworkPermission()) {
@@ -240,7 +241,7 @@ class VideoActivity : ComponentActivity() {
         }
         sessionHost = host
         val target = if (showingApplicationPicker) Picker.Windows() else Selection.Main
-        if (target is Selection) targetState = TargetState(target, null, TargetPhase.OPENING)
+        targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
                 val established = hostConnector.connect(host, pairing)
@@ -309,8 +310,7 @@ class VideoActivity : ComponentActivity() {
                 Picker.Applications, is Picker.Launchable -> R.string.application_selection_failed
                 Selection.Main, is Selection.Application -> null
             }
-            if (targetState != null) signalingFailed(established, error, message)
-            else runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, message) }
+            signalingFailed(established, error, message)
         }
     }
 
@@ -749,6 +749,7 @@ class VideoActivity : ComponentActivity() {
             if (!reconnecting && !returningToApps) remote.status = R.string.screen_waiting
         }
         try {
+            mediaRequested = true
             established.requestMedia(
                 displayId = (selection as? Selection.Display)?.info?.id,
                 windowId = (selection as? Selection.Window)?.info?.id,
@@ -964,7 +965,8 @@ class VideoActivity : ComponentActivity() {
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, System.currentTimeMillis()) }
-                if (!established.canResume()) {
+                // 共有を要求する前は、再認証すれば一覧を取得できる。
+                if (mediaRequested && !established.canResume()) {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }
                     return@execute
                 }
