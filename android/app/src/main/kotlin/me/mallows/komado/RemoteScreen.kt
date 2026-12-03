@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -161,6 +163,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val sendKey: (SpecialKey) -> Unit = { key ->
         if (actions.key(key, modifiers) && modifiers != 0) finishShortcut(restore = true)
     }
+    val sendShortcutKey: (SpecialKey) -> Unit = { key -> if (modifiers != 0) sendKey(key) }
     BackHandler {
         when {
             shortcutOpen -> finishShortcut(restore = true)
@@ -169,7 +172,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         }
     }
     val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
-    Box(Modifier.fillMaxSize().then(keepScreenOn)) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
+        val screenWidth = maxWidth
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
@@ -207,8 +211,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         }
                     }, onKey = sendKey)
                 }
-                if (shortcutOpen && !keyboardOpen) ShortcutKeyboard(landscape) { key ->
-                    if (modifiers != 0) sendKey(key)
+                if (!landscape && shortcutOpen && !keyboardOpen) {
+                    ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
                 }
                 if (!landscape && !shortcutOpen) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
@@ -261,7 +265,12 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     Text(stringResource(R.string.exit_fullscreen))
                 }
               }
-              if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+              if (landscape && shortcutOpen && !keyboardOpen) {
+                  val direction = LocalLayoutDirection.current
+                  val width = screenWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
+                  ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
+                      modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
+              } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                   horizontalAlignment = Alignment.CenterHorizontally) {
                   if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
                       modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
@@ -422,18 +431,23 @@ private val shortcutRows = listOf(
 )
 
 @Composable
-private fun ShortcutKeyboard(landscape: Boolean, onKey: (SpecialKey) -> Unit) {
-    val keyHeight = if (landscape) 40.dp else 48.dp
-    Column(Modifier.fillMaxWidth().heightIn(max = if (landscape) 216.dp else 256.dp)
-        .background(MaterialTheme.colorScheme.surfaceContainer).verticalScroll(rememberScrollState())
-        .padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (keys in shortcutRows) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for ((label, key) in keys) {
-                    FilledTonalButton(onClick = { onKey(key) }, shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.weight(if (key == SpecialKey.SPACE) 2f else 1f).height(keyHeight)) {
-                        Text(label, maxLines = 1)
+private fun ShortcutKeyboard(landscape: Boolean, onKey: (SpecialKey) -> Unit, modifier: Modifier = Modifier) {
+    val padding = 4.dp
+    val spacing = 2.dp
+    BoxWithConstraints(modifier.fillMaxWidth().heightIn(max = if (landscape) 216.dp else 256.dp)) {
+        val keyHeight = if (landscape) {
+            ((maxHeight - padding * 2 - spacing * (shortcutRows.size - 1)) / shortcutRows.size).coerceIn(32.dp, 40.dp)
+        } else 48.dp
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
+            .verticalScroll(rememberScrollState()).padding(padding), verticalArrangement = Arrangement.spacedBy(spacing)) {
+            for (keys in shortcutRows) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    for ((label, key) in keys) {
+                        FilledTonalButton(onClick = { onKey(key) }, shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 2f else 1f).height(keyHeight)) {
+                            Text(label, maxLines = 1)
+                        }
                     }
                 }
             }

@@ -1,11 +1,16 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -13,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -42,7 +49,11 @@ import java.util.concurrent.TimeUnit
 class SpecialKeyBarTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun shortcutsUseSelectedModifiersOnceAndRestoreTheKeyboard() {
+    @Test fun shortcutsUseSelectedModifiersOnceAndRestoreTheKeyboard() = verifyShortcuts(landscape = false)
+
+    @Test fun landscapeShortcutsKeepVideoVisibleAndRestoreTheKeyboard() = verifyShortcuts(landscape = true)
+
+    private fun verifyShortcuts(landscape: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UUID.randomUUID()
@@ -78,10 +89,23 @@ class SpecialKeyBarTest {
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                    scenario.onActivity {
+                        it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                    compose.waitUntil(10_000) {
+                        var orientationApplied = false
+                        scenario.onActivity {
+                            orientationApplied = it.resources.configuration.orientation == orientation
+                        }
+                        orientationApplied
+                    }
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                     val command = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
+                    fun pressCommand() { command.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) }
                     val shift = compose.onNodeWithContentDescription(context.getString(R.string.modifier_shift))
                     val letter = hasText("T") and isEnabled()
+                    val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                     fun waitForKeyboard(visible: Boolean) {
                         compose.waitUntil(10_000) {
                             var open = false
@@ -134,11 +158,24 @@ class SpecialKeyBarTest {
                     assertEquals(SpecialKey.KEYPADENTER, keypadKey.key)
                     assertEquals(returnKey.sequence + 1, keypadKey.sequence)
                     waitForKeyboard(false)
+                    val videoBeforeShortcut = if (landscape) video.getUnclippedBoundsInRoot() else null
                     compose.onNode(keyboard).performClick()
                     waitForKeyboard(true)
-                    command.performScrollTo().performClick().assertIsSelected()
+                    pressCommand()
+                    command.assertIsSelected()
                     waitForKeyboard(false)
                     compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
+                    if (videoBeforeShortcut != null) {
+                        val videoDuringShortcut = video.getUnclippedBoundsInRoot()
+                        val letterBounds = compose.onNode(letter).getUnclippedBoundsInRoot()
+                        assertTrue("The shortcut keys should be beside the video", videoDuringShortcut.right <= letterBounds.left)
+                        val videoHeight = videoDuringShortcut.bottom - videoDuringShortcut.top
+                        assertEquals(videoBeforeShortcut.bottom - videoBeforeShortcut.top, videoHeight)
+                        if (videoHeight >= 176.dp) {
+                            val lastRow = compose.onNodeWithText("Space").getUnclippedBoundsInRoot()
+                            assertTrue("The last shortcut row should fit", lastRow.bottom <= videoDuringShortcut.bottom + 1.dp)
+                        }
+                    }
                     shift.performScrollTo().performClick().assertIsSelected()
                     val message = channel.nextMessage()
                     compose.onNode(letter).performClick()
@@ -149,14 +186,15 @@ class SpecialKeyBarTest {
                     command.assertIsNotSelected()
                     shift.assertIsNotSelected()
                     waitForKeyboard(true)
-                    command.performClick()
+                    pressCommand()
                     waitForKeyboard(false)
-                    command.performClick().assertIsNotSelected()
+                    pressCommand()
+                    command.assertIsNotSelected()
                     compose.onNode(letter).assertDoesNotExist()
                     waitForKeyboard(true)
 
                     val following = channel.nextMessage()
-                    compose.onNodeWithText("Esc").performScrollTo().performClick()
+                    compose.onNodeWithText("Esc").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                     val escape = KeyboardKeyCodec.decode(following.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.ESCAPE, escape.key)
                     assertEquals(0, escape.modifiers)
