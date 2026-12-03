@@ -130,7 +130,7 @@ class VideoActivity : ComponentActivity() {
     private sealed interface Target
     private sealed interface Picker : Target {
         data class Windows(val notice: Int? = null, val failedWindow: WindowInfo? = null) : Picker
-        class Applications(val returnTo: Picker? = null) : Picker {
+        class Applications(val returnTo: Target, val returnSize: WindowSize? = null) : Picker {
             var query by mutableStateOf("")
         }
     }
@@ -304,7 +304,8 @@ class VideoActivity : ComponentActivity() {
                     startMedia(established, target.copy(info = window), size)
                 }
                 is Picker.Applications -> {
-                    val launchable = target.returnTo != null
+                    if (request?.target !== target) return
+                    val launchable = target.returnTo is Picker
                     showProgress(if (launchable) R.string.launch_list_waiting else R.string.application_list_waiting)
                     val applications = try {
                         if (launchable) established.listLaunchableApplications() else established.listApplications()
@@ -389,10 +390,12 @@ class VideoActivity : ComponentActivity() {
         lastVideoTapSent = false
         if (selectionChanged) {
             setFullscreen(false)
-            viewport?.resetZoom()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            trackpadEnabled = false
+            if (target !is Picker.Applications) {
+                viewport?.resetZoom()
+                trackpadEnabled = false
+            }
         }
         mainHandler.removeCallbacks(resizeForLayout)
         suspendAutomaticClipboard()
@@ -436,14 +439,23 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun openSelection(established: AuthenticatedHostConnection, selection: Selection) {
-        if (!isCurrent(established) || !showingApplicationPicker) return
+    private fun openSelection(established: AuthenticatedHostConnection, selection: Selection, restoreFrom: Picker.Applications? = null) {
+        if (!isCurrent(established) || (!showingApplicationPicker && restoreFrom == null)) return
+        if (applicationPicker != null && restoreFrom == null) {
+            viewport?.resetZoom()
+            trackpadEnabled = false
+        }
         showRemoteView()
         remote.windowSelected = selection is Selection.Window
-        val size = if (selection is Selection.Window && canControl(selection)) desiredWindowSize() else null
+        val size = when {
+            restoreFrom != null -> restoreFrom.returnSize
+            selection is Selection.Window && canControl(selection) -> desiredWindowSize()
+            else -> null
+        }
         targetState = TargetState(selection, size, TargetPhase.OPENING)
+        remote.status = R.string.screen_waiting
         executor.execute {
-            if (selection is Selection.Application) startMedia(established, selection)
+            if (selection is Selection.Application && restoreFrom == null) startMedia(established, selection)
             else prepareTarget(established, selection, size)
         }
     }
@@ -561,12 +573,12 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun chooseApplication(established: AuthenticatedHostConnection, applications: List<ApplicationInfo>?, target: Picker.Applications) {
-        clearSelection(target)
+        clearSelection(target, keepView = true)
         windowPicker = null
         applicationPicker?.cancelled?.set(true)
         stopWindowWatch()
-        val returnTo = target.returnTo
-        val launchable = returnTo != null
+        val launchParent = target.returnTo as? Picker
+        val launchable = launchParent != null
         val picker = ApplicationPickerState(applications, launchable)
         applicationPicker = picker
         showingApplicationPicker = true
@@ -576,7 +588,10 @@ class VideoActivity : ComponentActivity() {
             loadPicker(established, next)
         }
         fun back() {
-            if (returnTo != null) reload(returnTo) else finish()
+            when (val parent = target.returnTo) {
+                is Picker -> reload(parent)
+                is Selection -> openSelection(established, parent, restoreFrom = target)
+            }
         }
         setContent {
             SelectionTheme {
@@ -591,7 +606,7 @@ class VideoActivity : ComponentActivity() {
                     },
                     onApplication = { application ->
                         picker.loading = true
-                        if (returnTo != null) {
+                        if (launchParent != null) {
                             executor.execute {
                                 if (picker.cancelled.get() || !isCurrent(established)) return@execute
                                 val success = try { established.launchApplication(application.id) } catch (error: Exception) {
@@ -601,7 +616,7 @@ class VideoActivity : ComponentActivity() {
                                 runOnUiThread {
                                     if (isCurrent(established) && applicationPicker === picker && !picker.cancelled.get()) {
                                         Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show()
-                                        reload(if (success) returnTo else target)
+                                        reload(if (success) launchParent else target)
                                     }
                                 }
                             }
@@ -653,6 +668,22 @@ class VideoActivity : ComponentActivity() {
     private fun backFromRemote() {
         if (returningToApps) return
         val request = targetState
+        val appPicker = request?.target as? Picker.Applications
+        val previous = appPicker?.returnTo as? Selection
+        if (active && appPicker != null && previous != null) {
+            when (request.phase) {
+                TargetPhase.STOPPING -> {
+                    targetState = request.copy(target = previous, size = appPicker.returnSize)
+                    remote.status = R.string.screen_waiting
+                }
+                TargetPhase.OPENING -> {
+                    val established = synchronized(lock) { connection } ?: return
+                    openSelection(established, previous, restoreFrom = appPicker)
+                }
+                else -> finish()
+            }
+            return
+        }
         if (request?.phase == TargetPhase.STOPPING) {
             if (request.target !is Picker.Windows) {
                 targetState = request.copy(target = Picker.Windows(), size = null)
@@ -704,7 +735,10 @@ class VideoActivity : ComponentActivity() {
                     TargetOption.CURRENT_APPLICATION -> (selected as? Selection.Window)?.info?.let { window ->
                         beginTargetSwitch(Selection.Application(ApplicationInfo(window.applicationId, window.application)))
                     }
-                    TargetOption.APPLICATIONS -> beginTargetSwitch(Picker.Applications())
+                    TargetOption.APPLICATIONS -> targetState?.let { current ->
+                        val source = current.target as? Selection ?: return@let
+                        beginTargetSwitch(Picker.Applications(source, returnSize = current.size))
+                    }
                 }
             },
             dismissTarget = { remote.choosingTarget = false },
@@ -1051,10 +1085,12 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun clearSelection(picker: Picker? = null) {
+    private fun clearSelection(picker: Picker? = null, keepView: Boolean = false) {
         targetState = picker?.let { TargetState(it, null, TargetPhase.PICKING) }
-        trackpadEnabled = false
-        viewport?.resetZoom()
+        if (!keepView) {
+            trackpadEnabled = false
+            viewport?.resetZoom()
+        }
         remote.windowSelected = false
         mainHandler.removeCallbacks(retryConnection)
         dismissVideoStatistics()

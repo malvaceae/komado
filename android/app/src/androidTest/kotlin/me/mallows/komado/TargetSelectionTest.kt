@@ -76,6 +76,100 @@ class TargetSelectionTest {
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
+    @Test fun backingOutOfTheApplicationListRestoresThePreviousView() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val secondListRequested = CountDownLatch(1)
+        val releaseSecondList = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        repeat(3) { attempt ->
+                            streamTestVideo(socket, codec = "VP8") { channel ->
+                                val point = PointerClickCodec.decode(channel.nextMessage().get(30, TimeUnit.SECONDS))
+                                assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
+                                if (attempt < 2) {
+                                    assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.MediaStopped)
+                                }
+                            }
+                            if (attempt == 2) return@repeat
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            if (attempt == 1) {
+                                secondListRequested.countDown()
+                                assertTrue(releaseSecondList.await(15, TimeUnit.SECONDS))
+                            }
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+                            var request = receiveSignal(socket)
+                            if (request == SignalMessage.ApplicationIcon(app.id)) {
+                                sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
+                                request = receiveSignal(socket)
+                            }
+                            assertEquals(SignalMessage.StartControl, request)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    fun waitFor(matcher: SemanticsMatcher) {
+                        compose.waitUntil(30_000) { task.isDone || compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+                        if (task.isDone) task.get()
+                    }
+                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                    val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                    fun tapVideo() = video.performTouchInput {
+                        val fit = minOf(width / 320f, height / 240f)
+                        click(center + Offset(80f * fit, 0f))
+                    }
+                    fun openApplicationList() {
+                        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
+                    }
+                    waitFor(keyboard)
+                    video.performTouchInput {
+                        down(0, center + Offset(-80f, 0f))
+                        down(1, center + Offset(80f, 0f))
+                        updatePointerBy(0, Offset(-50f, 0f))
+                        updatePointerBy(1, Offset(50f, 0f))
+                        move()
+                        up(1)
+                        up(0)
+                    }
+                    tapVideo()
+                    openApplicationList()
+                    waitFor(hasText(app.name))
+                    compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                    waitFor(keyboard)
+                    tapVideo()
+                    openApplicationList()
+                    compose.waitUntil(15_000) { task.isDone || secondListRequested.count == 0L }
+                    if (task.isDone) task.get()
+                    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    releaseSecondList.countDown()
+                    waitFor(keyboard)
+                    tapVideo()
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                releaseSecondList.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun applicationListFailureCanBeRetriedWithoutChangingListOrConnection() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
