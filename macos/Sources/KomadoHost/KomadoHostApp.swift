@@ -84,7 +84,7 @@ private struct HostView: View {
         .onChange(of: model.connectedDevice) { device in
             if device != nil { showingPairing = false }
         }
-        .sheet(isPresented: $showingPairing) { pairingSheet }
+        .sheet(isPresented: $showingPairing, onDismiss: { Task { await model.cancelInvitation() } }) { pairingSheet }
         .confirmationDialog("端末の登録を解除しますか？", isPresented: $confirmRemoval, presenting: deviceToRemove) { device in
             Button("登録を解除", role: .destructive) { Task { await model.remove(device) } }
             Button("キャンセル", role: .cancel) { }
@@ -337,12 +337,25 @@ private struct HostView: View {
                 }
                 Text("QRコードの有効期限は2分です。信頼できる端末で読み取ってください。")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if model.busy {
+                ProgressView("QRコードを作成しています…")
+            } else if model.error == .invitation {
+                Text("QRコードを作成できませんでした。")
             } else {
-                Text("QRコードの有効期限が切れました。")
+                Text("QRコードを再発行してください。")
+            }
+            HStack {
+                Spacer()
                 Button("QRコードを再発行") { Task { await model.issueInvitation() } }
                     .disabled(!model.ready || model.busy || model.connectedDevice != nil)
+                Button("キャンセル", role: .cancel) {
+                    Task {
+                        await model.cancelInvitation()
+                        showingPairing = false
+                    }
+                }
+                .keyboardShortcut(.cancelAction)
             }
-            HStack { Spacer(); Button("閉じる") { showingPairing = false } }
         }
         .padding(24)
         .frame(minWidth: 340)

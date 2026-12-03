@@ -202,8 +202,39 @@ final class HostModelTests: XCTestCase {
         XCTAssertFalse(try waitingAssertionExists())
         model.keepAwakeWhileListening = true
         XCTAssertTrue(try waitingAssertionExists())
+
+        func currentToken() throws -> Data {
+            let hex = try XCTUnwrap(model.invitation)
+            return try Data(stride(from: 0, to: hex.count, by: 2).map { offset in
+                let start = hex.index(hex.startIndex, offsetBy: offset)
+                return try XCTUnwrap(UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16))
+            })
+        }
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.derRepresentation
         await model.issueInvitation()
-        XCTAssertEqual(model.invitation?.count, 64)
+        let unused = try currentToken()
+        await model.cancelInvitation()
+        XCTAssertNil(model.invitation)
+        let rejected = try await pairing.begin(sessionID: UUID(), invitation: unused, name: "Phone", publicKeyDER: publicKey)
+        XCTAssertNil(rejected)
+        await model.issueInvitation()
+        let session = UUID()
+        let attempt = try await pairing.begin(sessionID: session, invitation: currentToken(), name: "Phone", publicKeyDER: publicKey)
+        let proof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + XCTUnwrap(attempt))
+        await model.cancelInvitation()
+        let canceled = try await pairing.finish(sessionID: session, signatureDER: proof.derRepresentation)
+        XCTAssertNil(canceled)
+        XCTAssertTrue(try registry.all().isEmpty)
+        await model.issueInvitation()
+        let beforeReissue = try currentToken()
+        await model.issueInvitation()
+        let reissued = try currentToken()
+        XCTAssertNotEqual(beforeReissue, reissued)
+        let previous = try await pairing.begin(sessionID: UUID(), invitation: beforeReissue, name: "Phone", publicKeyDER: publicKey)
+        XCTAssertNil(previous)
+        let fresh = try await pairing.begin(sessionID: UUID(), invitation: reissued, name: "Phone", publicKeyDER: publicKey)
+        XCTAssertNotNil(fresh)
         model.allowClipboardSharing = true
         model.allowAudioSharing = true
         await model.stop()

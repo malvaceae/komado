@@ -310,15 +310,11 @@ final class HostModel: ObservableObject {
         pairingEndpoints = []
         connectedDevice = nil
         connectedSession = nil
-        invitation = nil
-        invitationGeneration = UUID()
-        invitationExpiry?.cancel()
-        invitationExpiry = nil
+        invalidateInvitation()
         if let current { await current.stop(notifying: .sessionEnded(.hostStopped)) }
         peer?.close()
         _ = await cleanup?.value
         if let invitationCleanup { await invitationCleanup.value }
-        try? await pairing.cancelInvitation()
         refresh()
     }
 
@@ -341,30 +337,46 @@ final class HostModel: ObservableObject {
         guard running && ready && !busy && connectedDevice == nil else { return }
         busy = true
         defer { busy = false }
-        if let invitationCleanup { await invitationCleanup.value }
-        guard running && ready && connectedDevice == nil else { return }
         let current = generation
         let invitationID = UUID()
         invitationGeneration = invitationID
         invitation = nil
         invitationExpiry?.cancel()
+        invitationExpiry = nil
+        if error == .invitation { error = nil }
+        if let invitationCleanup { await invitationCleanup.value }
+        guard generation == current, invitationGeneration == invitationID, running && ready && connectedDevice == nil else { return }
         do {
             let token = try await pairing.issueInvitation()
-            guard generation == current && running else {
+            guard generation == current, invitationGeneration == invitationID, running else {
                 try? await pairing.cancelInvitation()
                 return
             }
             invitation = Self.format(token, separator: "")
-            invitationExpiry?.cancel()
             invitationExpiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(120)) } catch { return }
                 guard let self, self.generation == current, self.invitationGeneration == invitationID else { return }
-                self.invitation = nil
-                self.invitationGeneration = UUID()
-                self.invitationCleanup = Task { try? await self.pairing.cancelInvitation() }
+                self.invalidateInvitation()
             }
         } catch {
-            self.error = .invitation
+            if invitationGeneration == invitationID { self.error = .invitation }
+        }
+    }
+
+    func cancelInvitation() async {
+        if invitation != nil || busy { invalidateInvitation() }
+        await invitationCleanup?.value
+    }
+
+    private func invalidateInvitation() {
+        invitation = nil
+        invitationGeneration = UUID()
+        invitationExpiry?.cancel()
+        invitationExpiry = nil
+        let previous = invitationCleanup
+        invitationCleanup = Task { [pairing] in
+            await previous?.value
+            try? await pairing.cancelInvitation()
         }
     }
 
@@ -440,11 +452,7 @@ final class HostModel: ObservableObject {
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device
-            invitation = nil
-            invitationGeneration = UUID()
-            invitationExpiry?.cancel()
-            invitationExpiry = nil
-            invitationCleanup = Task { try? await pairing.cancelInvitation() }
+            invalidateInvitation()
             refresh()
         case let .mediaRequested(id, device, target, resuming):
             Task { [weak self] in await self?.startMedia(connection: id, device: device, target: target, resuming: resuming) }

@@ -149,7 +149,7 @@
     <string name="zoom_reset">全体表示</string>
     <string name="pairing_in_progress">Macを登録しています…</string>
     <string name="pair_success">ペアリングしました。</string>
-    <string name="pair_failed">ペアリングに失敗しました。Macの状態を確認し、QRコードを読み取り直してください。Macに登録が残った場合は削除してください。</string>
+    <string name="pair_failed">Macを登録できませんでした。MacでQRコードを再発行してから読み取ってください。</string>
     <string name="pairing_network_failed_title">Macを登録できませんでした</string>
     <string name="pairing_network_failed_message">設定を開き、「権限」から「付近のデバイス」を許可してから、QRコードを読み取ってください。</string>
     <string name="delete_paired_message">%1$sの情報をこの端末から削除します。接続を無効にするには、Mac側でもこの端末の登録を削除してください。</string>
