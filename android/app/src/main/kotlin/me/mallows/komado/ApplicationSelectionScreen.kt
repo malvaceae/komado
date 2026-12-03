@@ -80,6 +80,8 @@ internal fun ApplicationSelectionScreen(
     loading: Boolean,
     launchable: Boolean,
     canLaunch: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onLaunch: () -> Unit,
@@ -88,7 +90,6 @@ internal fun ApplicationSelectionScreen(
     onIcon: (ApplicationInfo) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    var query by remember(launchable) { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     val visible = applications.filter { it.name.contains(query.trim(), ignoreCase = true) }
     Scaffold(topBar = {
@@ -128,7 +129,7 @@ internal fun ApplicationSelectionScreen(
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text(stringResource(R.string.application_search)) },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))

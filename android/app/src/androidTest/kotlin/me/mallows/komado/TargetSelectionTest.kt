@@ -11,10 +11,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -541,13 +544,18 @@ class TargetSelectionTest {
                     click(R.string.change_target)
                     click(R.string.select_whole_application)
                     waitForText(context.getString(R.string.application_search))
+                    val search = compose.onNode(hasSetTextAction())
+                    search.performTextReplacement("Edit")
                     compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
                     click(R.string.launch_application)
                     waitForText(launchable.name)
+                    search.performTextReplacement("Launchable")
                     compose.onNodeWithText(launchable.name).performClick()
                     waitForText(replacement.name)
+                    search.assertTextContains("Launchable")
                     compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
                     waitForText(app.name)
+                    search.assertTextContains("Edit")
                     compose.onNodeWithText(app.name).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
