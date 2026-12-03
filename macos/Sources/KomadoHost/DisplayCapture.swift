@@ -34,7 +34,7 @@ final class DisplayCapture {
         init(error: Error) {
             switch error {
             case CaptureError.targetUnavailable: self = .sourceUnavailable
-            case CaptureError.permissionRequired: self = .permissionRequired
+            case CaptureError.permissionRequired, HostPermission.screenRecording: self = .permissionRequired
             default:
                 switch (error as? SCStreamError)?.code {
                 case .noCaptureSource, .noDisplayList, .noWindowList: self = .sourceUnavailable

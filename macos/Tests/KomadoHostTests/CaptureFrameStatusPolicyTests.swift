@@ -1,3 +1,4 @@
+import KomadoCore
 import ScreenCaptureKit
 import XCTest
 @testable import KomadoHost
@@ -12,6 +13,7 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertEqual(reason(.noCaptureSource), .sourceUnavailable)
         XCTAssertEqual(reason(.failedToStopAudioCapture), .audioUnavailable)
         XCTAssertEqual(.init(error: DisplayCapture.CaptureError.permissionRequired), DisplayCapture.StopReason.permissionRequired)
+        XCTAssertEqual(.init(error: HostPermission.screenRecording), DisplayCapture.StopReason.permissionRequired)
     }
 
     func testBlankSuspendedOrStoppedFramesEndCapture() {

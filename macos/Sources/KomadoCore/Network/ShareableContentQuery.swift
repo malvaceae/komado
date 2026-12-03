@@ -22,8 +22,9 @@ public enum ShareableContentQuery {
         defer { deadline.cancel() }
         // ScreenCaptureKitが完了通知を返さない場合も、一覧取得を終えられるようにする。
         start { content, error in
-            if let error { reply.finish(throwing: error) }
-            else if let content {
+            if (error as? SCStreamError)?.code == .userDeclined {
+                reply.finish(throwing: HostPermission.screenRecording)
+            } else if error == nil, let content {
                 reply.yield(content)
                 reply.finish()
             } else { reply.finish(throwing: Failure.unavailable) }
