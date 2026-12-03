@@ -122,7 +122,7 @@ class VideoActivity : ComponentActivity() {
     private val automaticTick = Runnable { automaticStep() }
     private sealed interface Target
     private sealed interface Picker : Target {
-        data object Windows : Picker
+        data class Windows(val notice: Int? = null) : Picker
         data object Applications : Picker
         data class Launchable(val returnTo: Picker) : Picker
     }
@@ -235,7 +235,7 @@ class VideoActivity : ComponentActivity() {
             return
         }
         sessionHost = host
-        val target = if (showingApplicationPicker) Picker.Windows else Selection.Main
+        val target = if (showingApplicationPicker) Picker.Windows() else Selection.Main
         if (target is Selection) targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
@@ -295,10 +295,10 @@ class VideoActivity : ComponentActivity() {
                         if (isCurrent(established) && targetState === request) chooseApplication(established, applications, Picker.Applications)
                     }
                 }
-                Picker.Windows -> {
+                is Picker.Windows -> {
                     showProgress(R.string.application_list_waiting)
                     val windows = established.listWindows()
-                    runOnUiThread { if (isCurrent(established) && targetState === request) chooseWindows(established, windows) }
+                    runOnUiThread { if (isCurrent(established) && targetState === request) chooseWindows(established, windows, target) }
                 }
                 is Picker.Launchable -> {
                     showProgress(R.string.launch_list_waiting)
@@ -309,7 +309,7 @@ class VideoActivity : ComponentActivity() {
         } catch (error: Exception) {
             val message = when (target) {
                 is Selection.Display -> R.string.screen_selection_failed
-                is Selection.Window, Picker.Windows -> R.string.window_selection_failed
+                is Selection.Window, is Picker.Windows -> R.string.window_selection_failed
                 Picker.Applications, is Picker.Launchable -> R.string.application_selection_failed
                 Selection.Main, is Selection.Application -> null
             }
@@ -321,10 +321,16 @@ class VideoActivity : ComponentActivity() {
     private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo> = established.listWindows()) {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            Toast.makeText(this, R.string.target_unavailable, Toast.LENGTH_SHORT).show()
-            chooseWindows(established, windows)
+            chooseWindows(established, windows, pickerAfterUnavailable())
         }
     }
+
+    private fun pickerAfterUnavailable(textUnconfirmed: Boolean = false): Picker.Windows = Picker.Windows(when {
+        textUnconfirmed -> R.string.target_unavailable_text_unconfirmed
+        controlMode && !firstFrameShown && (selected as? Selection.Window)?.info?.onScreen == false ->
+            R.string.offscreen_target_unavailable
+        else -> R.string.target_unavailable
+    })
 
     private fun showTargetChoices() {
         if (active && !switching) remote.choosingTarget = true
@@ -441,8 +447,8 @@ class VideoActivity : ComponentActivity() {
         executor.execute { if (targetState === request) prepareTarget(established, target) }
     }
 
-    private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>) {
-        clearSelection(Picker.Windows)
+    private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>, target: Picker.Windows) {
+        clearSelection(target)
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
         stopWindowWatch()
@@ -453,12 +459,12 @@ class VideoActivity : ComponentActivity() {
             SelectionTheme {
                 BackHandler { finish() }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
-                    loading = picker.loading, canControl = controlMode, onBack = { finish() },
+                    loading = picker.loading, canControl = controlMode, notice = target.notice, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
                             picker.loading = true
                             stopWindowWatch()
-                            loadPicker(established, Picker.Launchable(Picker.Windows))
+                            loadPicker(established, Picker.Launchable(target))
                         }
                     },
                     onDesktop = {
@@ -609,11 +615,11 @@ class VideoActivity : ComponentActivity() {
 
     private fun renderRemoteScreen() {
         val actions = RemoteScreenActions(
-            back = { if (remote.videoReady) beginTargetSwitch(Picker.Windows) else finish() },
+            back = { if (remote.videoReady) beginTargetSwitch(Picker.Windows()) else finish() },
             close = { finish() },
             retry = ::reopenPicker,
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
-            applications = { beginTargetSwitch(Picker.Windows) },
+            applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
                 trackpadEnabled = !trackpadEnabled
@@ -725,7 +731,7 @@ class VideoActivity : ComponentActivity() {
                                     established.sendAnswer(sdp)
                                     val stopped = established.awaitClosure(onCaptureChanged = {
                                         runOnUiThread {
-                                            if (isCurrent(established) && media === owner && !switching && pendingCaptureTarget != Picker.Windows) {
+                                            if (isCurrent(established) && media === owner && !switching && pendingCaptureTarget !is Picker.Windows) {
                                                 selected?.let(::requestCaptureRefresh)
                                             }
                                         }
@@ -739,15 +745,7 @@ class VideoActivity : ComponentActivity() {
                                                 val textUnconfirmed = owner?.endCapture() == true
                                                 clipboardAction = null
                                                 removeClipboardListener()
-                                                val message = when {
-                                                    textUnconfirmed -> R.string.target_unavailable_text_unconfirmed
-                                                    controlMode && !firstFrameShown && selection is Selection.Window &&
-                                                        !selection.info.onScreen -> R.string.offscreen_target_unavailable
-                                                    else -> R.string.target_unavailable
-                                                }
-                                                Toast.makeText(this@VideoActivity, message,
-                                                    if (textUnconfirmed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
-                                                requestCaptureRefresh(Picker.Windows)
+                                                requestCaptureRefresh(pickerAfterUnavailable(textUnconfirmed))
                                             }
                                         }
                                     }) { displays ->
@@ -778,8 +776,7 @@ class VideoActivity : ComponentActivity() {
                         override fun onCaptureStartTimeout(): Boolean {
                             if (!isCurrent(established) || media !== owner) return false
                             if (!switching) {
-                                Toast.makeText(this@VideoActivity, R.string.capture_start_timeout, Toast.LENGTH_SHORT).show()
-                                beginTargetSwitch(Picker.Windows)
+                                beginTargetSwitch(Picker.Windows(R.string.capture_start_timeout))
                             }
                             return switching
                         }
@@ -850,8 +847,7 @@ class VideoActivity : ComponentActivity() {
     private fun firstFrameTimedOut() {
         if (!active || switching || firstFrameShown) return
         if (synchronized(lock) { connection != null } && media != null) {
-            Toast.makeText(this, R.string.first_frame_unavailable, Toast.LENGTH_SHORT).show()
-            beginTargetSwitch(Picker.Windows)
+            beginTargetSwitch(Picker.Windows(R.string.first_frame_unavailable))
         } else {
             stopSession(failed = true)
             remote.status = R.string.first_frame_unavailable

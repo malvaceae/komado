@@ -37,6 +37,7 @@ internal fun WindowSelectionScreen(
     icons: Map<Long, Bitmap>,
     loading: Boolean,
     canControl: Boolean,
+    notice: Int?,
     onBack: () -> Unit,
     onLaunch: () -> Unit,
     onDesktop: () -> Unit,
@@ -85,6 +86,12 @@ internal fun WindowSelectionScreen(
         LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding).wrapContentWidth().widthIn(max = 720.dp),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (shortLandscape) 4.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (notice != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(notice), modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (shortLandscape) {
@@ -119,8 +126,6 @@ internal fun WindowSelectionScreen(
                         Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (!window.onScreen) Text(stringResource(R.string.window_offscreen), textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (canControl) {
                         var expanded by remember(window.id) { mutableStateOf(false) }

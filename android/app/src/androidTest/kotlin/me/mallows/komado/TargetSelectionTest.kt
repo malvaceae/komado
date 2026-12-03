@@ -395,6 +395,73 @@ class TargetSelectionTest {
         }
     }
 
+    @Test fun unavailableOffscreenWindowShowsDesktopFallbackOnSameConnection() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val store = HostStore(context)
+        val window = WindowInfo(7, 320, 240, app.name, "Document", false, app.id)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        fun listWindow() {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        }
+
+                        fun handlePicker() {
+                            listWindow()
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        }
+
+                        handlePicker()
+                        listWindow()
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.TargetUnavailable)
+                        handlePicker()
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val title = hasText(window.title)
+                    val notice = context.getString(R.string.offscreen_target_unavailable)
+                    compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText("画面に表示なし").assertDoesNotExist()
+                    compose.onNodeWithText(notice).assertDoesNotExist()
+                    compose.onNode(title).performClick()
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(hasText(notice)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText(notice).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun missingFirstFrameReturnsToPickerOnSameConnection() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -433,6 +500,7 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(35_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.first_frame_unavailable)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))

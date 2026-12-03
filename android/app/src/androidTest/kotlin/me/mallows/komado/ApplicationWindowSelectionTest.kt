@@ -291,8 +291,7 @@ class ApplicationWindowSelectionTest {
                 compose.onAllNodesWithContentDescription(context.getString(R.string.window_action_title))[0].performClick()
                 compose.onNodeWithText(context.getString(R.string.window_minimize)).performClick()
                 assertTrue(restarted.await(10, TimeUnit.SECONDS))
-                compose.onNodeWithText(context.getString(R.string.window_offscreen)).assertIsDisplayed()
-                compose.onNodeWithText("First").performClick()
+                compose.onNodeWithText("First").assertIsDisplayed().performClick()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {
