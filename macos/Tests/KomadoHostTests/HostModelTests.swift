@@ -7,6 +7,41 @@ import XCTest
 
 final class HostModelTests: XCTestCase {
     @MainActor
+    func testEnablingListeningBeforeTheNetworkAppearsCanBeCanceled() async throws {
+        let service = "me.mallows.komado.test.offline.\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: service))
+        defer {
+            settings.removePersistentDomain(forName: service)
+            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
+        }
+        let identity = HostTLSIdentityStore(service: service)
+        _ = try identity.create()
+        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let model = HostModel(identityStore: identity, registry: registry,
+                              pairing: PairingCoordinator(registry: registry, now: { .zero }),
+                              authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+        XCTAssertFalse(model.networkReady)
+        await model.start()
+        XCTAssertEqual(model.error, .noAddress)
+        XCTAssertTrue(model.restoreListening)
+        XCTAssertTrue(model.waitingForNetwork)
+        XCTAssertTrue(settings.bool(forKey: "restoreListening"))
+        XCTAssertFalse(model.ready)
+
+        await model.stop()
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.restoreListening)
+        XCTAssertFalse(model.waitingForNetwork)
+        XCTAssertFalse(settings.bool(forKey: "restoreListening"))
+        try await waitFor { model.networkReady }
+        XCTAssertFalse(model.running)
+    }
+
+    @MainActor
     func testRestoresListeningAfterInterruptedRunAndStopCancelsIt() async throws {
         let service = "me.mallows.komado.test.restore.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))

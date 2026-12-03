@@ -9,7 +9,10 @@ struct KomadoHostApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            Text(model.running ? (model.connectedDevice != nil ? "接続中" : (model.ready ? "接続待機中" : "準備中")) : (model.restoreListening ? "待ち受け再開待ち" : "停止中"))
+            if model.connectedDevice != nil { Text("接続中") }
+            else if model.waitingForNetwork { Text("ネットワーク接続待ち") }
+            else if model.running { Text(model.ready ? "接続待機中" : "準備中") }
+            else { Text(model.restoreListening ? "接続の再開待ち" : "停止中") }
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
             if let device = model.connectedDevice { Text("接続中: \(device.name)") }
@@ -65,7 +68,7 @@ private struct HostView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 360)
-            if let error = model.error {
+            if let error = model.error, !model.waitingForNetwork {
                 Text(error.rawValue).foregroundStyle(.red)
             }
             ScrollView {
@@ -153,7 +156,7 @@ private struct HostView: View {
                 Text("このMacの確認情報を読み込めませんでした。キーチェーンを確認してください。情報が失われた場合は、設定からペアリングをリセットできます。")
                     .foregroundStyle(.red)
             }
-            if model.restoreListening && !model.running {
+            if model.restoreListening && !model.running && !model.waitingForNetwork {
                 Button("接続の受付を再試行") { Task { await model.start() } }
                     .disabled(model.busy || !model.networkReady || model.fingerprint == nil)
             }
@@ -214,12 +217,14 @@ private struct HostView: View {
 
     private var connectionStatus: String {
         if model.connectedDevice != nil { return "端末と接続中" }
+        if model.waitingForNetwork { return "ネットワーク接続待ち" }
         if model.running { return model.ready ? "接続待機中" : "準備中" }
         return model.restoreListening ? "接続の再開待ち" : "停止中"
     }
 
     private var connectionDetail: String {
         if let device = model.connectedDevice { return "\(device.name)が接続中です。受付をオフにすると接続も切断されます。" }
+        if model.waitingForNetwork { return "ネットワークにつながると接続を受け付けます。" }
         if model.running && model.ready { return "登録済みの端末からの接続を待っています。" }
         if model.running || model.restoreListening { return "接続の準備をしています。" }
         return "接続を受け付けていません。"

@@ -42,6 +42,7 @@ final class HostModel: ObservableObject {
     }
     @Published private(set) var restoreListening: Bool
     @Published private(set) var ready = false
+    var waitingForNetwork: Bool { restoreListening && !ready && error == .noAddress }
     @Published private(set) var busy = false
     @Published private(set) var addresses: [String] = []
     @Published private(set) var pairingEndpoints: [PairingEndpoint] = []
@@ -259,6 +260,8 @@ final class HostModel: ObservableObject {
                 error = .identityMissing
                 return
             }
+            restoreListening = true
+            settings.set(true, forKey: Self.restoreListeningKey)
             let selected = try selectBindings()
             guard !selected.isEmpty else {
                 error = .noAddress
@@ -279,8 +282,6 @@ final class HostModel: ObservableObject {
             ready = false
             running = true
             server = newServer
-            restoreListening = true
-            settings.set(true, forKey: Self.restoreListeningKey)
             try await newServer.start()
         } catch {
             running = false
@@ -293,6 +294,7 @@ final class HostModel: ObservableObject {
     func stop() async {
         restoreListening = false
         settings.removeObject(forKey: Self.restoreListeningKey)
+        if error == .noAddress || error == .listener { error = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let peer = mediaSession
@@ -408,6 +410,7 @@ final class HostModel: ObservableObject {
         }
         guard running, let server else { return }
         guard let available = try? selectBindings() else { return }
+        if restoreListening && available.isEmpty && (error == nil || error == .listener) { error = .noAddress }
         await server.updateListeners(available)
     }
 
@@ -448,7 +451,7 @@ final class HostModel: ObservableObject {
             addresses = pairingEndpoints.map(\.displayName)
             ready = !pairingEndpoints.isEmpty
             if failed { error = .listener }
-            else if ready && error == .listener { error = nil }
+            else if ready && (error == .listener || error == .noAddress) { error = nil }
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device
