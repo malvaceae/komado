@@ -1345,6 +1345,8 @@ class TargetSelectionTest {
     @Test fun canResumeAfterLeavingSharing() = resumeSharing(recreate = false)
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
     @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
+    @Test fun canResumeAfterLeavingWithDisplayPickerOpen() = resumeSharing(recreate = false, picker = TargetOption.DISPLAY)
+    @Test fun canResumeAfterRecreationWithApplicationPickerOpen() = resumeSharing(recreate = true, picker = TargetOption.APPLICATIONS)
 
     @Test fun canResumeTheSelectedWindowBeforeTheFirstFrame() {
         val device = UUID.randomUUID()
@@ -1412,7 +1414,7 @@ class TargetSelectionTest {
         }
     }
 
-    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false) {
+    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false, picker: TargetOption? = null) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1430,6 +1432,17 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
+                            when (picker) {
+                                TargetOption.DISPLAY -> {
+                                    assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                                }
+                                TargetOption.APPLICATIONS -> {
+                                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                                    sendSignal(socket, SignalMessage.Applications(0, emptyList()))
+                                }
+                                else -> Unit
+                            }
                             assertEquals(-1, socket.inputStream.read())
                             disconnected.countDown()
                         }
@@ -1451,6 +1464,21 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     waitForControls()
+                    if (picker != null) {
+                        fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
+                        click(R.string.more)
+                        click(R.string.change_target)
+                        val label = if (picker == TargetOption.DISPLAY) {
+                            click(R.string.select_screen)
+                            context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
+                        } else {
+                            click(R.string.select_whole_application)
+                            context.getString(R.string.application_search)
+                        }
+                        val visible = hasText(label)
+                        compose.waitUntil(15_000) { compose.onAllNodes(visible).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(visible).assertIsDisplayed()
+                    }
                     if (recreate) scenario.recreate()
                     else scenario.moveToState(Lifecycle.State.CREATED)
                     assertTrue(disconnected.await(15, TimeUnit.SECONDS))
