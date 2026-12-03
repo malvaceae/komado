@@ -699,7 +699,9 @@ class VideoActivity : ComponentActivity() {
         }
         fun back() {
             when (val parent = target.returnTo) {
-                is Picker -> reload(parent)
+                is Picker -> {
+                    if (targetState?.target === parent) finish() else reload(parent)
+                }
                 is Selection -> openSelection(established, parent, restoreFrom = target)
             }
         }

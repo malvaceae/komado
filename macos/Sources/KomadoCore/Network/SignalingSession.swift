@@ -171,7 +171,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            Task { await self?.sentCatalog(error: error) }
+            if error != nil { Task { await self?.close() } }
         })
     }
 
@@ -189,7 +189,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            Task { await self?.sentCatalog(error: error) }
+            if error != nil { Task { await self?.close() } }
         })
     }
 
@@ -346,8 +346,8 @@ actor SignalingSession {
                             do { try await Task.sleep(for: .seconds(20)) } catch { return }
                             await self?.close()
                         }
+                        receive()
                         await onLaunchApplication(device, id, selected.url)
-                        if !closed { receive() }
                         return
                     }
                     if message == .watchWindows, mediaState == .idle, !watchingWindows,
@@ -441,6 +441,7 @@ actor SignalingSession {
                         guard !closed, mediaState == .idle else { await close(); return }
                         mediaState = .windowAction
                         windowActionID = id
+                        receive()
                         guard exists else {
                             try sendWindowActionResult(id: id, success: false)
                             return

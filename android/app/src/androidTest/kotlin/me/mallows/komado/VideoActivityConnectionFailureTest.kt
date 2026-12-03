@@ -1,8 +1,10 @@
 package me.mallows.komado
 
 import android.content.Intent
+import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
@@ -37,6 +40,61 @@ class VideoActivityConnectionFailureTest {
     @Test fun backingOutClosesInitialAuthentication() = cancelAuthentication(reconnecting = false)
 
     @Test fun backingOutClosesAutomaticReauthentication() = cancelAuthentication(reconnecting = true)
+
+    @Test fun secondBackClosesTheConnectionWhileWaitingForAnApplicationLaunch() {
+        val executor = Executors.newSingleThreadExecutor()
+        val launching = CountDownLatch(1)
+        val application = ApplicationInfo(71, "Test application")
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(UUID.fromString(pairing.deviceID)).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.LaunchableApplications(0, listOf(application)))
+                        var command = receiveSignal(socket)
+                        if (command == SignalMessage.LaunchableApplicationIcon(application.id)) {
+                            sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(application.id, ByteArray(0)))
+                            command = receiveSignal(socket)
+                        }
+                        assertEquals(SignalMessage.LaunchApplication(application.id), command)
+                        launching.countDown()
+                        assertEquals(-1, socket.inputStream.read())
+                    }
+                }
+                val picker = intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
+                ActivityScenario.launch<VideoActivity>(picker).use { scenario ->
+                    val menu = hasContentDescription(context.getString(R.string.connection_menu)) and hasClickAction()
+                    compose.waitUntil(15_000) { compose.onAllNodes(menu).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(menu).performClick()
+                    compose.onNodeWithText(context.getString(R.string.launch_application)).performClick()
+                    val candidate = hasText(application.name) and hasClickAction()
+                    compose.waitUntil(15_000) { compose.onAllNodes(candidate).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(candidate).performClick()
+                    assertTrue(launching.await(10, TimeUnit.SECONDS))
+                    val instrumentation = InstrumentationRegistry.getInstrumentation()
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    request.get(5, TimeUnit.SECONDS)
+                    compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     private fun cancelAuthentication(reconnecting: Boolean) {
         val executor = Executors.newSingleThreadExecutor()
