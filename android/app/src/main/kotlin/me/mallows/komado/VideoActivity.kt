@@ -1258,10 +1258,12 @@ class VideoActivity : ComponentActivity() {
                             getString(R.string.statistics_size_value, snapshot.width, snapshot.height) else unknown
                         val fps = snapshot.framesPerSecond?.let { getString(R.string.statistics_fps_value, it) } ?: unknown
                         val rtt = snapshot.roundTripSeconds?.let { getString(R.string.statistics_rtt_value, it * 1000) } ?: unknown
-                        val packetLoss = snapshot.packetLossPercent?.let { getString(R.string.statistics_percent_value, it) } ?: unknown
+                        val intervalUnavailable = if (previous == null) getString(R.string.statistics_measuring) else unknown
+                        val packetLoss = previous?.let { snapshot.packetLossPercentSince(it) }
+                            ?.let { getString(R.string.statistics_percent_value, it) } ?: intervalUnavailable
                         val dropped = snapshot.framesDropped?.let { getString(R.string.statistics_count_value, it) } ?: unknown
                         val bitrate = previous?.let { snapshot.receiveBitsPerSecond(it) }
-                            ?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: unknown
+                            ?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: intervalUnavailable
                         remote.statisticsMessage = getString(R.string.statistics_message, size, fps, rtt,
                             snapshot.codec ?: unknown, snapshot.decoder ?: unknown, packetLoss, dropped, bitrate,
                             snapshot.iceState ?: unknown)

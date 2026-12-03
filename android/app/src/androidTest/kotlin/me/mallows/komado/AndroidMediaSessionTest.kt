@@ -474,14 +474,12 @@ class AndroidMediaSessionTest {
                     throw AssertionError("Video statistics did not update")
                 }
                 val snapshot = awaitStatistics {
-                    it.width != null && it.height != null && it.codec != null &&
-                        it.packetLossPercent != null && it.framesDropped != null
+                    it.width != null && it.height != null && it.codec != null && it.framesDropped != null
                 }
                 assertEquals(320, snapshot.width)
                 assertEquals(240, snapshot.height)
                 assertTrue("ICE should be connected for the received video", snapshot.iceState in setOf("connected", "completed"))
                 assertTrue("Video codec should be reported", snapshot.codec != null)
-                assertTrue("Video packet loss should be reported", snapshot.packetLossPercent != null)
                 assertTrue("Dropped video frames should be reported", snapshot.framesDropped != null)
                 val moreFrames = CountDownLatch(3)
                 val additionalSink = VideoSink { moreFrames.countDown() }
@@ -496,6 +494,8 @@ class AndroidMediaSessionTest {
                     val laterStatistics = awaitStatistics { (it.receiveBitsPerSecond(snapshot) ?: 0.0) > 0 }
                     val bitrate = laterStatistics.receiveBitsPerSecond(snapshot)
                     assertTrue("Video bitrate should be positive", bitrate != null && bitrate > 0)
+                    assertEquals("The local video stream should report no recent packet loss",
+                        0.0, laterStatistics.packetLossPercentSince(snapshot))
                 } finally {
                     instrumentation.runOnMainSync { attached?.removeSink(additionalSink) }
                 }

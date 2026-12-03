@@ -23,7 +23,7 @@ class VideoStatisticsTest {
             stat("candidate-pair", "other", mapOf("currentRoundTripTime" to 9.0)),
             stat("inbound-rtp", "audio", mapOf("kind" to "audio")),
         ).associateBy { it.id }
-        assertEquals(VideoStatistics(1280, 720, 29.5, 0.042, "H264", "ExampleDecoder", 10.0, 3.0, "completed"), VideoStatistics.from(stats))
+        assertEquals(VideoStatistics(1280, 720, 29.5, 0.042, "H264", "ExampleDecoder", 3.0, "completed"), VideoStatistics.from(stats))
     }
 
     @Test fun ignoresMissingMalformedOrAmbiguousValues() {
@@ -37,7 +37,7 @@ class VideoStatisticsTest {
         assertNull(result.codec)
         assertNull(result.decoder)
         val second = stat("inbound-rtp", "second", mapOf("kind" to "video", "frameWidth" to 640))
-        assertEquals(VideoStatistics(null, null, null, null, null, null, null, null, null), VideoStatistics.from(mapOf(video.id to video, second.id to second)))
+        assertEquals(VideoStatistics(null, null, null, null, null, null, null, null), VideoStatistics.from(mapOf(video.id to video, second.id to second)))
     }
 
     @Test fun ignoresAnUnrelatedCodec() {
@@ -46,16 +46,27 @@ class VideoStatisticsTest {
         assertNull(VideoStatistics.from(mapOf(video.id to video, audioCodec.id to audioCodec)).codec)
     }
 
-    @Test fun handlesMissingOrInvalidCounters() {
-        fun parse(values: Map<String, Any>): VideoStatistics {
-            val video = stat("inbound-rtp", "video", values + ("kind" to "video"))
-            return VideoStatistics.from(mapOf(video.id to video))
+    @Test fun packetLossUsesTheLatestSamplesFromTheSameStream() {
+        fun sample(time: Long, received: Any, lost: Any?, stream: String = "video"): VideoStatistics {
+            val members = mutableMapOf<String, Any>("kind" to "video", "packetsReceived" to received, "framesDropped" to Double.NaN)
+            if (lost != null) members["packetsLost"] = lost
+            val video = RTCStats(time, "inbound-rtp", stream, members)
+            return VideoStatistics.from(mapOf(stream to video))
         }
-        assertNull(parse(mapOf("packetsReceived" to 0, "packetsLost" to 0)).packetLossPercent)
-        assertNull(parse(mapOf("packetsReceived" to 20, "packetsLost" to -1)).packetLossPercent)
-        assertNull(parse(mapOf("packetsReceived" to 20)).packetLossPercent)
-        assertNull(parse(mapOf("framesDropped" to Double.NaN)).framesDropped)
-        assertEquals(0.0, parse(mapOf("packetsReceived" to 20, "packetsLost" to 0)).packetLossPercent)
+        val beforeLoss = sample(1_000_000, 100, 0)
+        val duringLoss = sample(2_000_000, 190, 10)
+        assertEquals(10.0, duringLoss.packetLossPercentSince(beforeLoss))
+        assertEquals(0.0, sample(3_000_000, 290, 10).packetLossPercentSince(duringLoss))
+        assertEquals(0.0, sample(3_000_000, 320, 8).packetLossPercentSince(duringLoss))
+        val withDuplicates = sample(1_000_000, 100, -4)
+        assertEquals(10.0, sample(2_000_000, 190, 6).packetLossPercentSince(withDuplicates))
+        assertNull(sample(3_000_000, 190, 10).packetLossPercentSince(duringLoss))
+        assertNull(sample(3_000_000, 200, 10, stream = "other").packetLossPercentSince(duringLoss))
+        assertNull(sample(2_000_000, 200, 10).packetLossPercentSince(duringLoss))
+        assertNull(sample(3_000_000, 20, 1).packetLossPercentSince(duringLoss))
+        assertNull(sample(3_000_000, 200, null).packetLossPercentSince(duringLoss))
+        assertNull(sample(3_000_000, 200, Double.NaN).packetLossPercentSince(duringLoss))
+        assertNull(sample(3_000_000, 200, 11).framesDropped)
     }
 
     @Test fun bitrateUsesTwoSamplesFromTheSameVideoStream() {

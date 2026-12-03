@@ -4,17 +4,33 @@ import org.webrtc.RTCStats
 
 internal data class VideoStatistics(val width: Int?, val height: Int?, val framesPerSecond: Double?,
                                     val roundTripSeconds: Double?, val codec: String?, val decoder: String?,
-                                    val packetLossPercent: Double?, val framesDropped: Double?, val iceState: String?) {
-    private data class ReceiveSample(val stream: String, val timestampUs: Double, val bytes: Double)
+                                    val framesDropped: Double?, val iceState: String?) {
+    private data class ReceiveSample(val stream: String, val timestampUs: Double, val bytes: Double?,
+                                     val packetsReceived: Double?, val packetsLost: Double?) {
+        fun elapsedSince(previous: ReceiveSample): Double? = (timestampUs - previous.timestampUs)
+            .takeIf { stream == previous.stream && it.isFinite() && it > 0 }
+    }
     private var receiveSample: ReceiveSample? = null
 
     fun receiveBitsPerSecond(previous: VideoStatistics): Double? {
         val current = receiveSample ?: return null
         val old = previous.receiveSample ?: return null
-        val elapsed = current.timestampUs - old.timestampUs
-        val bytes = current.bytes - old.bytes
-        if (current.stream != old.stream || elapsed <= 0 || bytes < 0) return null
+        val elapsed = current.elapsedSince(old) ?: return null
+        val bytes = (current.bytes ?: return null) - (old.bytes ?: return null)
+        if (bytes < 0) return null
         return (bytes * 8_000_000 / elapsed).takeIf { it.isFinite() }
+    }
+
+    fun packetLossPercentSince(previous: VideoStatistics): Double? {
+        val current = receiveSample ?: return null
+        val old = previous.receiveSample ?: return null
+        if (current.elapsedSince(old) == null) return null
+        val received = (current.packetsReceived ?: return null) - (old.packetsReceived ?: return null)
+        val lost = (current.packetsLost ?: return null) - (old.packetsLost ?: return null)
+        val expected = received + lost
+        if (received < 0 || !expected.isFinite() || expected <= 0) return null
+        // 遅れて届いたパケットや重複により、WebRTCの損失数は減ることがある。
+        return lost.coerceAtLeast(0.0) / expected * 100
     }
 
     companion object {
@@ -41,17 +57,13 @@ internal data class VideoStatistics(val width: Int?, val height: Int?, val frame
                 ?.takeIf { it.startsWith("video/", ignoreCase = true) && it.length > "video/".length }
                 ?.substringAfter('/')
             val decoder = (members["decoderImplementation"] as? String)?.takeIf { it.isNotBlank() }
-            fun count(name: String): Double? = (members[name] as? Number)?.toDouble()
-                ?.takeIf { it.isFinite() && it >= 0 && it % 1.0 == 0.0 }
-            val received = count("packetsReceived")
-            val lost = count("packetsLost")
-            val packetLoss = if (received != null && lost != null && received + lost > 0)
-                lost / (received + lost) * 100 else null
+            fun count(name: String, allowNegative: Boolean = false): Double? = (members[name] as? Number)?.toDouble()
+                ?.takeIf { it.isFinite() && (allowNegative || it >= 0) && it % 1.0 == 0.0 }
             val iceState = transport?.members?.get("iceState") as? String
-            return VideoStatistics(width, height, fps, rtt, codec, decoder, packetLoss, count("framesDropped"), iceState).also { result ->
-                val bytes = count("bytesReceived")
-                if (inbound != null && bytes != null && inbound.timestampUs.isFinite()) {
-                    result.receiveSample = ReceiveSample(inbound.id, inbound.timestampUs, bytes)
+            return VideoStatistics(width, height, fps, rtt, codec, decoder, count("framesDropped"), iceState).also { result ->
+                if (inbound != null && inbound.timestampUs.isFinite()) {
+                    result.receiveSample = ReceiveSample(inbound.id, inbound.timestampUs, count("bytesReceived"),
+                        count("packetsReceived"), count("packetsLost", allowNegative = true))
                 }
             }
         }
