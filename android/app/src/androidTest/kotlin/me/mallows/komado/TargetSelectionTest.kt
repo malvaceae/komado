@@ -423,6 +423,8 @@ class TargetSelectionTest {
     @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
+    @Test fun firstWindowCanResumeAfterLeavingDuringReconnect() =
+        reconnectDuringFirstWindow(afterAnswer = false, leaveWhileReconnecting = true)
     @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
     @Test fun reconnectBeforeTheFirstWindowListResponse() =
@@ -1490,13 +1492,14 @@ class TargetSelectionTest {
         }
     }
 
-    private fun reconnectDuringFirstWindow(afterAnswer: Boolean) {
+    private fun reconnectDuringFirstWindow(afterAnswer: Boolean, leaveWhileReconnecting: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
         val watching = CountDownLatch(1)
+        val reconnecting = CountDownLatch(1)
         val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
@@ -1520,9 +1523,17 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         if (afterAnswer) streamTestVideo(socket, startCapture = false, codec = "VP8") { socket.close() }
                     }
+                    if (leaveWhileReconnecting) (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        reconnecting.countDown()
+                        assertEquals(-1, socket.inputStream.read())
+                    }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        if (!leaveWhileReconnecting) {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.ResumeAllowed)
+                        }
                         respondWithWindow(socket)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
@@ -1533,9 +1544,16 @@ class TargetSelectionTest {
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                     .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     assertTrue(watching.await(15, TimeUnit.SECONDS))
                     compose.onNodeWithText(window.title).performClick()
+                    if (leaveWhileReconnecting) {
+                        assertTrue(reconnecting.await(15, TimeUnit.SECONDS))
+                        scenario.moveToState(Lifecycle.State.CREATED)
+                        scenario.moveToState(Lifecycle.State.RESUMED)
+                        compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
+                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertIsDisplayed().performClick()
+                    }
                     waitForControls()
                     compose.onNodeWithText(window.title).assertIsDisplayed()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))

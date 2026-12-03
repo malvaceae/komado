@@ -165,7 +165,7 @@ class VideoActivity : ComponentActivity() {
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
     private val backgroundTarget get() = selected.takeIf {
-        firstFrameShown && !remote.choosingTarget && remote.displayPicker == null && streamingApplicationPicker == null
+        (firstFrameShown || reconnecting) && !remote.choosingTarget && remote.displayPicker == null && streamingApplicationPicker == null
     }
     private val hasUnconfirmedText get() = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
     private val returningToApps get() = targetState?.returnToApps == true
