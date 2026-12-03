@@ -101,7 +101,10 @@ class VideoActivity : ComponentActivity() {
     private val trackpadSettings by lazy { TrackpadSettings(applicationContext) }
     private var trackpadEnabled: Boolean
         get() = remote.trackpadEnabled
-        set(value) { remote.trackpadEnabled = value }
+        set(value) {
+            remote.trackpadEnabled = value
+            viewport?.setTrackpadMode(value)
+        }
     private enum class ClipboardAction(val automatic: Boolean) {
         GET(false), PREPARE_SEND(false), SEND(false),
         AUTO_START(true), AUTO_POLL(true), AUTO_PREPARE(true), AUTO_SEND(true),
@@ -188,7 +191,6 @@ class VideoActivity : ComponentActivity() {
                     viewport?.setFrameSize(width, height, rotation)
                     remote.zoomAvailable = width > 0 && height > 0 && rotation in listOf(0, 90, 180, 270)
                     if (trackpadEnabled && viewport?.supportsTrackpad() != true) {
-                        viewport?.setTrackpadMode(false)
                         trackpadEnabled = false
                         configureControlFeatures()
                     }
@@ -374,7 +376,6 @@ class VideoActivity : ComponentActivity() {
             viewport?.resetZoom()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            viewport?.setTrackpadMode(false)
             trackpadEnabled = false
         }
         mainHandler.removeCallbacks(resizeForLayout)
@@ -649,7 +650,6 @@ class VideoActivity : ComponentActivity() {
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
                 trackpadEnabled = !trackpadEnabled
-                viewport?.setTrackpadMode(trackpadEnabled)
                 configureControlFeatures()
                 updateControlAvailability()
             },
@@ -928,8 +928,7 @@ class VideoActivity : ComponentActivity() {
             firstFrameDeadline.finish()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            viewport?.setTrackpadMode(false)
-            trackpadEnabled = false
+            if (target !is Selection || target != current?.target) trackpadEnabled = false
             viewport?.clearFrame()
             remote.zoomAvailable = false
             automaticWanted = false
@@ -994,6 +993,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun clearSelection(picker: Picker? = null) {
         targetState = picker?.let { TargetState(it, null, TargetPhase.PICKING) }
+        trackpadEnabled = false
         remote.windowSelected = false
         mainHandler.removeCallbacks(retryConnection)
         dismissVideoStatistics()
@@ -1446,8 +1446,6 @@ class VideoActivity : ComponentActivity() {
         runCatching { media?.close() }
         media = null
         captureRevision = null
-        viewport?.setTrackpadMode(false)
-        trackpadEnabled = false
         viewport?.onVideoHover = null
         automaticWanted = false
         suspendAutomaticClipboard()

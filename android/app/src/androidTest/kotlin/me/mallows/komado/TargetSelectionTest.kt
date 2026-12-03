@@ -79,6 +79,72 @@ class TargetSelectionTest {
     @Test fun reconnectWhileChoosingAWindowReloadsTheList() = reconnectWhileChoosingAWindow(allowed = true)
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
 
+    @Test fun reconnectKeepsTrackpadModeAndCursorPosition() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val dropConnection = CountDownLatch(1)
+        val allowResume = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(dropConnection.await(25, TimeUnit.SECONDS))
+                            socket.close()
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        assertTrue(allowResume.await(15, TimeUnit.SECONDS))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            assertTrue(click.x > 600_000)
+                            assertTrue(click.y in 495_000..505_000)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val trackpad = hasText(context.getString(R.string.trackpad)) and isEnabled()
+                    compose.waitUntil(30_000) { compose.onAllNodes(trackpad).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(trackpad).performClick()
+                    val description = hasContentDescription(context.getString(R.string.control_trackpad), substring = true)
+                    compose.waitUntil(5_000) { compose.onAllNodes(description).fetchSemanticsNodes().isNotEmpty() }
+                    val video = compose.onNode(description)
+                    video.performTouchInput {
+                        down(center)
+                        moveTo(center + Offset(center.x / 2f, 0f))
+                        up()
+                    }
+                    dropConnection.countDown()
+                    val reconnecting = hasText(context.getString(R.string.screen_reconnecting))
+                    compose.waitUntil(10_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
+                    allowResume.countDown()
+                    waitForControls()
+                    video.performTouchInput { click(center) }
+                    task.get(20, TimeUnit.SECONDS)
+                }
+            } finally {
+                dropConnection.countDown()
+                allowResume.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun appsCanBeChosenBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.APPLICATIONS)
     @Test fun toolbarBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.TOOLBAR_BACK)
     @Test fun systemBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.SYSTEM_BACK)
