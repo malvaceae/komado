@@ -322,16 +322,18 @@ class AuthenticatedHostConnection private constructor(
                                         if (stopped) { sendStop(); false } else { busy = true; true }
                                     }
                                     if (!refresh) continue
-                                    val windows = readWindows {
-                                        var response = receiveWatchMessage()
-                                        while (response == SignalMessage.WindowsChanged) {
-                                            dirty = true
-                                            response = receiveWatchMessage()
+                                    val windows = try {
+                                        readWindows {
+                                            var response = receiveWatchMessage()
+                                            while (response == SignalMessage.WindowsChanged) {
+                                                dirty = true
+                                                response = receiveWatchMessage()
+                                            }
+                                            response
                                         }
-                                        response
-                                    }
+                                    } catch (_: HostCatalogUnavailableException) { null }
                                     synchronized(lock) { busy = false; if (stopped) sendStop() }
-                                    if (!synchronized(lock) { stopped }) onWindows(windows)
+                                    if (windows != null && !synchronized(lock) { stopped }) onWindows(windows)
                                 }
                                 SignalMessage.WindowsWatchStopped -> {
                                     if (!synchronized(lock) { stopSent }) throw IOException("Unexpected window watch stop")

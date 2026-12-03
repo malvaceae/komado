@@ -590,7 +590,8 @@ actor SignalingSession {
             changedWindows = current
             if windowWatchReady { try notifyWindowsChanged() }
         } catch {
-            guard !closed, windowWatchID == watchID, !(error is ShareableContentQuery.Failure) else { return }
+            guard !closed, windowWatchID == watchID,
+                  !(error is ShareableContentQuery.Failure), !(error is WindowCatalog.CatalogError) else { return }
             if let permission = error as? HostPermission { await end(with: .permissionRequired(permission)) }
             else { await close() }
         }
