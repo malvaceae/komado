@@ -118,6 +118,7 @@ final class HostModel: ObservableObject {
     private var capture: DisplayCapture?
     private var captureDisplay: CaptureDisplay?
     private var captureInvalidated = false
+    private var applicationWindowWatch: Task<Void, Never>?
     private var controlWindow: WindowControlSafety?
     private var resizedWindow: ControlWindowSnapshot?
     private var resizeNotice: Task<Void, Never>?
@@ -739,6 +740,11 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
+                switch target {
+                case let .application(info, _), let .applicationControl(info, _):
+                    self.watchSharedApplication(processID: Int32(info.id), id: id)
+                default: break
+                }
             } catch {
                 let reason = DisplayCapture.StopReason(error: error)
                 switch reason {
@@ -756,6 +762,36 @@ final class HostModel: ObservableObject {
         }
     }
 
+    private func watchSharedApplication(processID: Int32, id: UUID) {
+        let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observer = WindowChangeMonitor(processID: processID) { changes.yield() }
+        observer.start()
+        changes.yield()
+        applicationWindowWatch = Task { [weak self] in
+            // アクセシビリティ権限がない場合や、アプリが通知を送らない場合もウインドウを確認する。
+            let reconciliation = Task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    changes.yield()
+                }
+            }
+            defer {
+                reconciliation.cancel()
+                observer.stop()
+            }
+            for await _ in updates {
+                guard let self, !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
+                guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { continue }
+                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
+                if let hasWindow = try? WindowCatalog.shareableWindow(for: processID, among: content.windows) != nil, !hasWindow {
+                    self.applicationWindowWatch = nil
+                    await self.invalidateCapture(id: id, unavailable: true)
+                    return
+                }
+            }
+        }
+    }
+
     private func screenConfigurationChanged(id: UUID, stopped: DisplayCapture.StopReason? = nil) async {
         guard mediaID == id else { return }
         switch stopped {
@@ -768,6 +804,7 @@ final class HostModel: ObservableObject {
             await disconnectDevice(notifying: .permissionRequired(.screenRecording))
             return
         case .failed:
+            guard !captureInvalidated else { return }
             guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
                 stopInactiveSession(id: id)
                 return
@@ -810,6 +847,8 @@ final class HostModel: ObservableObject {
             return
         }
         captureInvalidated = true
+        applicationWindowWatch?.cancel()
+        applicationWindowWatch = nil
         mediaGate?.endCapture()
         resizeNotice?.cancel()
         dragDispatcher?.close()
@@ -1131,6 +1170,8 @@ final class HostModel: ObservableObject {
         clipboardTransfer.reset()
         captureDisplay = nil
         captureInvalidated = false
+        applicationWindowWatch?.cancel()
+        applicationWindowWatch = nil
         controlWindow = nil
         resizeNotice?.cancel()
         resizeNotice = nil

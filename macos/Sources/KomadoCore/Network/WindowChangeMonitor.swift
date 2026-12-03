@@ -3,7 +3,7 @@ import ApplicationServices
 import Foundation
 
 @MainActor
-final class WindowChangeMonitor {
+public final class WindowChangeMonitor {
     private nonisolated static let registrationQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "me.mallows.komado.window-observers"
@@ -22,6 +22,7 @@ final class WindowChangeMonitor {
         func stop() { lock.withLock { running = false } }
     }
 
+    private let processID: pid_t?
     private let onChange: @Sendable () -> Void
     private let lifetime = Lifetime()
     private var applicationObservation: NSKeyValueObservation?
@@ -30,11 +31,12 @@ final class WindowChangeMonitor {
     private var running: Set<pid_t> = []
     private var stopped = false
 
-    init(onChange: @escaping @Sendable () -> Void) {
+    public init(processID: pid_t? = nil, onChange: @escaping @Sendable () -> Void) {
+        self.processID = processID
         self.onChange = onChange
     }
 
-    func start() {
+    public func start() {
         guard !stopped, AXIsProcessTrusted() else { return }
         applicationObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.reconcile() }
@@ -42,7 +44,7 @@ final class WindowChangeMonitor {
         reconcile()
     }
 
-    func stop() {
+    public func stop() {
         stopped = true
         lifetime.stop()
         applicationObservation?.invalidate()
@@ -58,8 +60,9 @@ final class WindowChangeMonitor {
     private func reconcile() {
         guard !stopped else { return }
         let current = Set(NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
-            guard app.processIdentifier > 0, app.activationPolicy != .prohibited else { return nil }
-            return app.processIdentifier
+            let pid = app.processIdentifier
+            guard pid > 0, app.activationPolicy != .prohibited, processID == nil || pid == processID else { return nil }
+            return pid
         })
         if current != running, !running.isEmpty { onChange() }
         running = current
