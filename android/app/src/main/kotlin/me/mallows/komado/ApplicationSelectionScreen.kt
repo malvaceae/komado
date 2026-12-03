@@ -53,7 +53,7 @@ import me.mallows.komado.protocol.ApplicationInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ConnectingScreen(hostName: String, onBack: () -> Unit) {
+internal fun ConnectingScreen(hostName: String, status: Int, onBack: () -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { Text(hostName) }, navigationIcon = {
             IconButton(onClick = onBack) {
@@ -64,7 +64,7 @@ internal fun ConnectingScreen(hostName: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 CircularProgressIndicator()
-                Text(stringResource(R.string.screen_authenticating), style = MaterialTheme.typography.bodyMedium,
+                Text(stringResource(status), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

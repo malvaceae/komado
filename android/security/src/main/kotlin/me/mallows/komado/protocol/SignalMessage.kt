@@ -65,6 +65,7 @@ sealed interface SignalMessage {
     data object SessionInactive : SignalMessage
     data class SessionEnded(val reason: HostSessionEndReason) : SignalMessage
     data object TargetUnavailable : SignalMessage
+    data object CatalogUnavailable : SignalMessage
     data object MediaStopped : SignalMessage
     data object CaptureChanged : SignalMessage
     data object CaptureFailed : SignalMessage
@@ -255,6 +256,10 @@ object SignalMessageCodec {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.TargetUnavailable
                 }
+                "catalog.unavailable" -> {
+                    if (fields.size != 2) throw MessageException()
+                    SignalMessage.CatalogUnavailable
+                }
                 "media.stopped" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.MediaStopped
@@ -359,6 +364,7 @@ object SignalMessageCodec {
             SignalMessage.SessionInactive -> listOf("1", "session.inactive")
             is SignalMessage.SessionEnded -> listOf("1", "session.ended", message.reason.wireName)
             SignalMessage.TargetUnavailable -> listOf("1", "target.unavailable")
+            SignalMessage.CatalogUnavailable -> listOf("1", "catalog.unavailable")
             SignalMessage.MediaStopped -> listOf("1", "media.stopped")
             SignalMessage.CaptureChanged -> listOf("1", "capture.changed")
             SignalMessage.CaptureFailed -> listOf("1", "capture.failed")

@@ -404,7 +404,8 @@ actor SignalingSession {
                     if case let .listWindows(offset) = message, mediaState == .idle {
                         if offset == 0 && nextWindowOffset == nil {
                             if changedWindows != nil && !CGPreflightScreenCaptureAccess() { throw HostPermission.screenRecording }
-                            windowSnapshot = changedWindows
+                            if let changedWindows { windowSnapshot = changedWindows }
+                            else if !watchingWindows { windowSnapshot = nil }
                             changedWindows = nil
                             nextWindowOffset = 0
                             sentWindowCount = 0
@@ -435,7 +436,9 @@ actor SignalingSession {
                         guard !watchingWindows else { await close(); return }
                         guard let snapshot = windowSnapshot,
                               let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
-                        let exists = try await WindowCatalog.matches(selected)
+                        let exists: Bool
+                        do { exists = try await WindowCatalog.matches(selected) }
+                        catch is ShareableContentQuery.Failure { exists = false }
                         guard !closed, mediaState == .idle else { await close(); return }
                         mediaState = .windowAction
                         windowActionID = id
@@ -457,12 +460,12 @@ actor SignalingSession {
                     case .startControl: target = .mainDisplayControl
                     case let .startDisplayControl(id), let .startDisplay(id):
                         guard mediaState == .idle, displaySnapshot?.contains(where: { $0.id == id }) == true else { await close(); return }
-                        guard try await DisplayCatalog.active().contains(where: { $0.id == id }) else { try sendTargetUnavailable(); return }
+                        guard try await DisplayCatalog.active().contains(where: { $0.id == id }) else { try sendCatalogResponse(.targetUnavailable); return }
                         if case .startDisplayControl = message { target = .displayControl(id) } else { target = .display(id) }
                     case let .startApplication(id), let .startApplicationControl(id):
                         guard mediaState == .idle, let snapshot = applicationSnapshot,
                               let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
-                        guard try await ApplicationCatalog.matches(selected) else { try sendTargetUnavailable(); return }
+                        guard try await ApplicationCatalog.matches(selected) else { try sendCatalogResponse(.targetUnavailable); return }
                         if case .startApplicationControl = message {
                             target = .applicationControl(info: selected.info, bundleIdentifier: selected.bundleIdentifier)
                         } else {
@@ -471,7 +474,7 @@ actor SignalingSession {
                     case let .startWindowControl(id, _), let .startWindow(id):
                         guard mediaState == .idle, let snapshot = windowSnapshot,
                               let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
-                        guard try await WindowCatalog.matches(selected) else { try sendTargetUnavailable(); return }
+                        guard try await WindowCatalog.matches(selected) else { try sendCatalogResponse(.targetUnavailable); return }
                         if case let .startWindowControl(_, size) = message {
                             target = .windowControl(info: selected.info, processID: selected.processID, size: size)
                         } else {
@@ -510,6 +513,10 @@ actor SignalingSession {
                     Task { await self?.sent(response: response, error: error) }
                 })
             } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
+            catch is ShareableContentQuery.Failure {
+                do { try sendCatalogResponse(.catalogUnavailable) }
+                catch { await close() }
+            }
             catch { await close() }
         } else if complete {
             _ = try? decoder.finish()
@@ -517,9 +524,9 @@ actor SignalingSession {
         } else { receive() }
     }
 
-    private func sendTargetUnavailable() throws {
+    private func sendCatalogResponse(_ message: SignalMessage) throws {
         guard !closed else { return }
-        let frame = try SignalFrame.encode(SignalMessage.targetUnavailable.encode())
+        let frame = try SignalFrame.encode(message.encode())
         connection.send(content: frame, completion: .contentProcessed { [weak self] error in
             Task { await self?.sentCatalog(error: error) }
         })
@@ -583,8 +590,11 @@ actor SignalingSession {
             guard !closed, windowWatchID == watchID, windowSnapshot == snapshot, current != snapshot else { return }
             changedWindows = current
             if windowWatchReady { try notifyWindowsChanged() }
-        } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
-        catch { await close() }
+        } catch {
+            guard !closed, windowWatchID == watchID, !(error is ShareableContentQuery.Failure) else { return }
+            if let permission = error as? HostPermission { await end(with: .permissionRequired(permission)) }
+            else { await close() }
+        }
     }
 
     private func sent(response: SignalMessage, error: NWError?) async {

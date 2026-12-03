@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.network.DeviceAuthenticationRejected
+import me.mallows.komado.network.HostCatalogUnavailableException
 import me.mallows.komado.network.HostPermissionException
 import me.mallows.komado.network.HostSessionEndedException
 import me.mallows.komado.network.HostSessionInactiveException
@@ -237,7 +238,7 @@ class VideoActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(CHOOSE_APPLICATION, false)) {
             showingApplicationPicker = true
-            setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), onBack = { finish() }) } }
+            setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), remote.status, onBack = { finish() }) } }
         } else renderRemoteScreen()
         if (host == null || pairing == null || !active) {
             stopSession(failed = true)
@@ -445,22 +446,31 @@ class VideoActivity : ComponentActivity() {
         executor.execute { if (targetState === request) prepareTarget(established, target) }
     }
 
-    private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>, target: Picker.Windows) {
+    private fun chooseWindows(established: AuthenticatedHostConnection, windows: List<WindowInfo>?, target: Picker.Windows) {
         clearSelection(target)
         applicationPicker?.cancelled?.set(true)
         applicationPicker = null
         stopWindowWatch()
-        val picker = WindowPickerState(windows)
+        val picker = WindowPickerState(windows.orEmpty())
         windowPicker = picker
         showingApplicationPicker = true
+        val retry: (() -> Unit)? = if (windows == null) {
+            {
+                if (windowPicker === picker) {
+                    picker.loading = true
+                    loadPicker(established, target)
+                }
+            }
+        } else null
         setContent {
             SelectionTheme {
                 BackHandler { finish() }
                 val failedWindow = target.failedWindow?.let { failed -> picker.windows.firstOrNull { it.isSameWindow(failed) } }
-                val notice = when (failedWindow?.onScreen) {
-                    true -> R.string.retry_window_selection
-                    false -> R.string.offscreen_target_unavailable
-                    null -> target.notice
+                val notice = when {
+                    retry != null -> R.string.capture_catalog_unavailable
+                    failedWindow?.onScreen == true -> R.string.retry_window_selection
+                    failedWindow != null -> R.string.offscreen_target_unavailable
+                    else -> target.notice
                 }
                 val viewing = failedWindow?.takeUnless { it.onScreen }?.let { window ->
                     {
@@ -468,7 +478,7 @@ class VideoActivity : ComponentActivity() {
                     }
                 }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
-                    loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing,
+                    loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing, onRetry = retry,
                     query = windowQuery, onQueryChange = { windowQuery = it }, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
@@ -506,7 +516,7 @@ class VideoActivity : ComponentActivity() {
                     })
             }
         }
-        watchWindows(established, picker)
+        if (windows != null) watchWindows(established, picker)
     }
 
     private fun watchWindows(established: AuthenticatedHostConnection, picker: WindowPickerState) {
@@ -758,6 +768,7 @@ class VideoActivity : ComponentActivity() {
             }
             if (!reconnecting && !returningToApps) remote.status = R.string.screen_waiting
         }
+        val previousMediaRequest = mediaRequested
         try {
             mediaRequested = true
             established.requestMedia(
@@ -880,7 +891,10 @@ class VideoActivity : ComponentActivity() {
                     session.acceptOffer(offer)
                 } catch (_: Exception) { stopSession(failed = true) }
             }
-        } catch (error: Exception) { signalingFailed(established, error) }
+        } catch (error: Exception) {
+            if (error is HostCatalogUnavailableException) mediaRequested = previousMediaRequest
+            signalingFailed(established, error)
+        }
     }
 
     private fun isCurrent(established: AuthenticatedHostConnection): Boolean =
@@ -900,7 +914,9 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Throwable, fallback: Int? = null) {
-        if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
+        if (error is HostCatalogUnavailableException) {
+            runOnUiThread { if (isCurrent(established)) chooseWindows(established, null, Picker.Windows()) }
+        } else if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
         else runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, fallback) }
     }

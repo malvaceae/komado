@@ -16,7 +16,7 @@ public enum WindowCatalog {
 
     static func all() async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         return try selections(in: content.windows).sorted {
             if $0.info.onScreen != $1.info.onScreen { return $0.info.onScreen }
             if $0.info.application != $1.info.application { return $0.info.application < $1.info.application }
@@ -67,7 +67,7 @@ public enum WindowCatalog {
 
     static func matches(_ expected: WindowSelection) async throws -> Bool {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
     }
 

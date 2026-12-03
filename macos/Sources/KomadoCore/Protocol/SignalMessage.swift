@@ -91,6 +91,7 @@ public enum SignalMessage: Equatable, Sendable {
     case stopMedia
     case mediaStopped
     case targetUnavailable
+    case catalogUnavailable
     case captureChanged
     case captureFailed
     case permissionRequired(HostPermission)
@@ -250,6 +251,9 @@ public enum SignalMessage: Equatable, Sendable {
         case "target.unavailable":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .targetUnavailable
+        case "catalog.unavailable":
+            guard fields.count == 2 else { throw MessageError.invalid }
+            return .catalogUnavailable
         case "media.stopped":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .mediaStopped
@@ -351,6 +355,7 @@ public enum SignalMessage: Equatable, Sendable {
         case .sessionInactive: fields = ["1", "session.inactive"]
         case let .sessionEnded(reason): fields = ["1", "session.ended", reason.rawValue]
         case .targetUnavailable: fields = ["1", "target.unavailable"]
+        case .catalogUnavailable: fields = ["1", "catalog.unavailable"]
         case .mediaStopped: fields = ["1", "media.stopped"]
         case .captureChanged: fields = ["1", "capture.changed"]
         case .captureFailed: fields = ["1", "capture.failed"]

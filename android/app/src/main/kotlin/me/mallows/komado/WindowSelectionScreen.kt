@@ -38,6 +38,7 @@ internal fun WindowSelectionScreen(
     canControl: Boolean,
     notice: Int?,
     onViewWindow: (() -> Unit)?,
+    onRetry: (() -> Unit)?,
     query: String,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
@@ -97,10 +98,14 @@ internal fun WindowSelectionScreen(
                                 Text(stringResource(R.string.view_window_only))
                             }
                         }
+                        if (onRetry != null) {
+                            TextButton(onClick = onRetry, enabled = !loading) { Text(stringResource(R.string.retry_capture_catalog)) }
+                            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            if (onRetry == null) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (shortLandscape) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -116,7 +121,7 @@ internal fun WindowSelectionScreen(
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-            if (visible.isEmpty() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (onRetry == null && visible.isEmpty() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(stringResource(R.string.application_search_empty), modifier = Modifier.padding(vertical = 16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

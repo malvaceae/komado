@@ -486,7 +486,7 @@ final class HostModel: ObservableObject {
               connectedSession == connection, running else { return }
         var success = false
         if accessibilityStatus() && consoleStatus() && NSApplication.shared.isProtectedDataAvailable,
-           let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+           let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
            await server.isActive(sessionID: connection), self.server === server,
            connectedSession == connection, running, accessibilityStatus(), consoleStatus(),
            NSApplication.shared.isProtectedDataAvailable,
@@ -624,7 +624,7 @@ final class HostModel: ObservableObject {
                 case .window, .windowControl, .application, .applicationControl: capturesDisplay = false
                 default: capturesDisplay = true
                 }
-                let content = try await SCShareableContent.excludingDesktopWindows(!capturesDisplay, onScreenWindowsOnly: capturesDisplay)
+                let content = try await ShareableContentQuery.content(excludingDesktopWindows: !capturesDisplay, onScreenWindowsOnly: capturesDisplay)
                 guard self.mediaID == id, !Task.isCancelled else { return }
                 let captured: DisplayCapture
                 switch target {
@@ -696,7 +696,7 @@ final class HostModel: ObservableObject {
                            let resize = WindowResize.start(target: ControlWindowSnapshot(id: info.id, processID: processID, bounds: visible.frame),
                                                           desired: size) {
                             self.windowResize = resize
-                            let updated = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                            let updated = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true)
                             guard self.mediaID == id, !Task.isCancelled else { return }
                             guard let resized = updated.windows.first(where: { WindowCatalog.matches(window: $0, info: info, processID: processID) }) else {
                                 throw DisplayCapture.CaptureError.targetUnavailable
@@ -761,7 +761,7 @@ final class HostModel: ObservableObject {
                 case .userStopped, .permissionRequired:
                     route.endCapture()
                     onStopped(reason)
-                case .failed where error is SCStreamError || error is DisplayCapture.CaptureError:
+                case .failed where error is SCStreamError || error is DisplayCapture.CaptureError || error is ShareableContentQuery.Failure:
                     await self?.screenConfigurationChanged(id: id, stopped: .failed)
                 case .audioUnavailable, .failed:
                     if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
@@ -789,7 +789,7 @@ final class HostModel: ObservableObject {
             }
             for await _ in updates {
                 guard let self, !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { continue }
+                guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false) else { continue }
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                 if let hasWindow = try? WindowCatalog.shareableWindow(for: processID, among: content.windows) != nil, !hasWindow {
                     self.applicationWindowWatch = nil

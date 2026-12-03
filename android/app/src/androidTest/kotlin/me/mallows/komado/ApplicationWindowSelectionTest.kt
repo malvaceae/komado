@@ -50,6 +50,61 @@ class ApplicationWindowSelectionTest {
     @Test fun inactiveMacCanReturnToApplicationSelection() =
         checkRetryAfter(SignalMessage.SessionInactive, R.string.mac_session_inactive)
 
+    @Test fun unavailableCatalogAllowsReloadAndDesktopOnTheSameConnection() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val store = HostStore(context)
+        val window = WindowInfo(1, 320, 240, "Editor", "Document", true, 123)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.CatalogUnavailable)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.CatalogUnavailable)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val notice = context.getString(R.string.capture_catalog_unavailable)
+                    val document = compose.onNodeWithText(window.title)
+                    fun waitFor(text: String) {
+                        compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+                    }
+                    waitFor(notice)
+                    compose.onNodeWithText(context.getString(R.string.retry_capture_catalog)).performClick()
+                    waitFor(window.title)
+                    document.performClick()
+                    waitFor(notice)
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     private fun checkRetryAfter(reason: SignalMessage, message: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val hostId = UUID.randomUUID().toString()

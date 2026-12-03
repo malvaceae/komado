@@ -202,6 +202,12 @@
     },
     {
       "type": "array",
+      "description": "The host could not retrieve capture sources for a list or media request. The request ends and the authenticated connection remains available for another request.",
+      "prefixItems": [{ "const": "1" }, { "const": "catalog.unavailable" }],
+      "minItems": 2, "maxItems": 2, "items": false
+    },
+    {
+      "type": "array",
       "prefixItems": [{ "const": "1" }, { "const": "resume.check" }],
       "minItems": 2, "maxItems": 2, "items": false
     },

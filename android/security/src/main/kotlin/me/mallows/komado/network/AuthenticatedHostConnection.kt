@@ -37,6 +37,7 @@ class PairingConnectionUnavailable(cause: IOException) : IOException("Could not 
 class HostSessionInactiveException : IOException("Host user session is inactive")
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 class HostSessionEndedException(val reason: HostSessionEndReason) : IOException("Host ended the session")
+class HostCatalogUnavailableException : IOException("The host could not retrieve capture sources")
 
 class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
@@ -110,7 +111,9 @@ class AuthenticatedHostConnection private constructor(
             var offset = 0
             do {
                 send(socket, SignalMessage.ListApplications(offset))
-                val page = receive(socket) as? SignalMessage.Applications ?: throw IOException("Expected application list")
+                val response = receive(socket)
+                if (response == SignalMessage.CatalogUnavailable) throw HostCatalogUnavailableException()
+                val page = response as? SignalMessage.Applications ?: throw IOException("Expected application list")
                 if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate application")
                 applications.addAll(page.values)
                 if (applications.size > 65_535) throw IOException("Application list too large")
@@ -122,7 +125,7 @@ class AuthenticatedHostConnection private constructor(
             applicationsRequested = true
             applications
         } catch (error: Exception) {
-            runCatching { close() }
+            if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
         } finally { timeout.cancel(false) }
     }
@@ -215,7 +218,9 @@ class AuthenticatedHostConnection private constructor(
             var offset = 0
             do {
                 send(socket, SignalMessage.ListWindows(offset))
-                val page = receivePage() as? SignalMessage.Windows ?: throw IOException("Expected window list")
+                val response = receivePage()
+                if (response == SignalMessage.CatalogUnavailable) throw HostCatalogUnavailableException()
+                val page = response as? SignalMessage.Windows ?: throw IOException("Expected window list")
                 if (page.values.any { !ids.add(it.id) }) throw IOException("Duplicate window")
                 windows.addAll(page.values)
                 if (windows.size > 65_535) throw IOException("Window list too large")
@@ -227,7 +232,7 @@ class AuthenticatedHostConnection private constructor(
             windowsRequested = true
             return windows
         } catch (error: Exception) {
-            runCatching { close() }
+            if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
         } finally { timeout.cancel(false) }
     }
@@ -373,10 +378,14 @@ class AuthenticatedHostConnection private constructor(
                     mediaState = MediaState.IDLE
                     null
                 }
+                SignalMessage.CatalogUnavailable -> {
+                    mediaState = MediaState.IDLE
+                    throw HostCatalogUnavailableException()
+                }
                 else -> throw IOException("Expected SDP offer")
             }
         } catch (error: Exception) {
-            runCatching { close() }
+            if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
         }
     }

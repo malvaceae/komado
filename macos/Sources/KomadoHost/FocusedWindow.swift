@@ -22,7 +22,7 @@ enum FocusedWindow {
         var raised = element != nil
         repeat {
             try Task.checkCancellation()
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
             guard let current = content.windows.first(where: { $0.windowID == window.windowID && $0.owningApplication?.processID == pid }) else { return nil }
             if current.isOnScreen, let focused = snapshot(), focused.processID == pid, focused.bounds == current.frame {
                 return current
