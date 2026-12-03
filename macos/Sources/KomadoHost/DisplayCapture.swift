@@ -130,7 +130,7 @@ final class DisplayCapture {
             try await stream.startCapture()
             if Task.isCancelled {
                 bridge.deactivate()
-                try? await stream.stopCapture()
+                try? await stopCapture(stream)
                 throw CancellationError()
             }
             return DisplayCapture(stream: stream, bridge: bridge, configuration: configuration)
@@ -144,8 +144,22 @@ final class DisplayCapture {
         guard !stopped else { return }
         stopped = true
         bridge.deactivate()
-        do { try await stream.stopCapture() }
+        do { try await Self.stopCapture(stream) }
         catch let error as SCStreamError where error.code == .attemptToStopStreamState { }
+    }
+
+    private static func stopCapture(_ stream: SCStream) async throws {
+        // ScreenCaptureKitの終了通知が届かない場合も、次の共有を始められるようにする。
+        let completion = AsyncThrowingStream<Void, Error> { reply in
+            let deadline = Task {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                reply.finish()
+            }
+            reply.onTermination = { _ in deadline.cancel() }
+            stream.stopCapture { error in reply.finish(throwing: error) }
+        }
+        var iterator = completion.makeAsyncIterator()
+        _ = try await iterator.next()
     }
 
     func setAudioEnabled(_ value: Bool) async throws {
