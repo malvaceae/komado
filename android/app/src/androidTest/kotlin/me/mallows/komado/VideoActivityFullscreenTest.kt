@@ -1,10 +1,12 @@
 package me.mallows.komado
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,18 +29,23 @@ import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.PointerDrag
+import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.webrtc.DataChannel
 import org.webrtc.JavaI420Buffer
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,6 +55,58 @@ class VideoActivityFullscreenTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val video get() = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+
+    @Test fun aDialogReleasesAnActiveMouseDragWithoutEndingSharing() {
+        val drags = LinkedBlockingQueue<PointerDrag>()
+        withVideoSession(onChannel = { channel ->
+            channel.registerObserver(object : DataChannel.Observer {
+                override fun onStateChange() = Unit
+                override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    val data = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
+                    runCatching { PointerDragCodec.decode(data) }.getOrNull()?.let(drags::add)
+                }
+            })
+        }) { scenario, _ ->
+            video.performMouseInput {
+                moveTo(center)
+                press()
+                moveTo(center + Offset(width / 4f, 0f))
+            }
+            assertEquals(PointerDrag.Phase.BEGIN, drags.poll(5, TimeUnit.SECONDS)?.phase)
+            val move = requireNotNull(drags.poll(5, TimeUnit.SECONDS))
+            assertEquals(PointerDrag.Phase.MOVE, move.phase)
+            lateinit var dialog: AlertDialog
+            scenario.onActivity { activity ->
+                dialog = AlertDialog.Builder(activity).setMessage("Test dialog").show()
+            }
+            try {
+                compose.waitUntil(5_000) {
+                    var focused = true
+                    scenario.onActivity { focused = it.hasWindowFocus() }
+                    !focused
+                }
+                val end = requireNotNull(drags.poll(5, TimeUnit.SECONDS)) { "The drag must end when the dialog takes focus" }
+                assertEquals(PointerDrag.Phase.END, end.phase)
+                assertEquals(move.x, end.x)
+                assertEquals(move.y, end.y)
+            } finally {
+                scenario.onActivity { dialog.dismiss() }
+                video.performMouseInput { release() }
+            }
+            assertNull(drags.poll(300, TimeUnit.MILLISECONDS))
+            textNode(R.string.keyboard).assertIsDisplayed()
+            video.performMouseInput {
+                moveTo(center)
+                press()
+                moveTo(center + Offset(width / 4f, 0f))
+                release()
+            }
+            for (phase in listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.END)) {
+                assertEquals(phase, drags.poll(5, TimeUnit.SECONDS)?.phase)
+            }
+        }
+    }
 
     @Test fun lastFrameRemainsVisibleWhenFullscreenChangesWithoutNewFrames() {
         val sending = AtomicBoolean(true)
@@ -237,6 +297,7 @@ class VideoActivityFullscreenTest {
         sendFrames: () -> Boolean = { true },
         windowAfterRemoval: WindowInfo? = null,
         unconfirmedText: String? = null,
+        onChannel: (DataChannel) -> Unit = {},
         test: (ActivityScenario<VideoActivity>, CountDownLatch) -> Unit,
     ) {
         val device = UUID.randomUUID()
@@ -256,6 +317,7 @@ class VideoActivityFullscreenTest {
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         // API 37のエミュレーターではH.264デコーダーが映像を返さないことがある。
                         streamTestVideo(socket, createFrame = ::testFrame, codec = "VP8", sendFrames = sendFrames) { channel ->
+                            onChannel(channel)
                             val pendingText = unconfirmedText?.let { channel.nextMessage() }
                             assertTrue(disconnect.await(45, TimeUnit.SECONDS))
                             if (pendingText != null) {

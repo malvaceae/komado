@@ -554,6 +554,23 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun endingADragOnlyReleasesItOnceIfTheCallbackCancelsTheGesture() = withSurface { viewport ->
+        var releases = 0
+        compose.runOnIdle {
+            viewport.onVideoDrag = { phase, _, _ ->
+                if (phase == PointerDrag.Phase.END && ++releases == 1) viewport.cancelGesture()
+                true
+            }
+        }
+        compose.onNodeWithContentDescription(label).performMouseInput {
+            moveTo(center)
+            press()
+            moveTo(center + Offset(width / 4f, 0f))
+            release()
+        }
+        compose.runOnIdle { assertEquals(1, releases) }
+    }
+
     @Test fun touchReachesViewportWhenVideoIsAttached() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val factory = MediaFactory.create(context)

@@ -1232,6 +1232,7 @@ class VideoActivity : ComponentActivity() {
             request?.let(::requestClipboard)
             if (automaticWanted) beginAutomaticClipboard()
         } else {
+            viewport?.cancelGesture()
             removeClipboardListener()
             if (automaticWanted) suspendAutomaticClipboard()
         }

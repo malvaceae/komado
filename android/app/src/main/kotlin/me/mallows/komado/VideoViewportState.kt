@@ -335,11 +335,11 @@ internal class VideoViewportState(context: Context) {
 
     private fun finishDrag(point: Offset) {
         if (!dragging) return
+        dragging = false
         val target = clampToVideo(point) ?: dragPosition
         if (onVideoDrag?.invoke(PointerDrag.Phase.END, target.x, target.y) != true && target != dragPosition) {
             onVideoDrag?.invoke(PointerDrag.Phase.END, dragPosition.x, dragPosition.y)
         }
-        dragging = false
     }
 
     private fun clampToVideo(point: Offset): Offset? =
