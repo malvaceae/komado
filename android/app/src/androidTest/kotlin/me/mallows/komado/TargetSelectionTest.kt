@@ -1012,13 +1012,17 @@ class TargetSelectionTest {
 
     @Test fun appsCanBeChosenWhileClipboardSyncIsWaiting() = switchDuringClipboardSync(targetDisappeared = false)
 
-    private fun switchDuringClipboardSync(targetDisappeared: Boolean) {
+    @Test fun appsCanBeChosenWhileManualClipboardReadIsWaiting() =
+        switchDuringClipboardSync(targetDisappeared = false, automatic = false)
+
+    private fun switchDuringClipboardSync(targetDisappeared: Boolean, automatic: Boolean = true) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
-        val polling = CountDownLatch(1)
+        val pendingRequest = CountDownLatch(1)
+        val received = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1046,15 +1050,20 @@ class TargetSelectionTest {
                             }
                             error("Automatic clipboard polling did not start")
                         }
+                        fun waitForRead(channel: DataChannel): ClipboardRequest {
+                            val request = ClipboardCodec.decodeRequest(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(ClipboardOperation.Get, request.operation)
+                            return request
+                        }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val poll = waitForPoll(channel)
+                            val request = if (automatic) waitForPoll(channel) else waitForRead(channel)
                             if (targetDisappeared) sendSignal(socket, SignalMessage.TargetUnavailable)
-                            polling.countDown()
+                            pendingRequest.countDown()
                             socket.soTimeout = 5_000
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             socket.soTimeout = 35_000
-                            val late = ClipboardResponse(poll.sequence, ClipboardResult.Text("Previous clipboard sample"))
+                            val late = ClipboardResponse(request.sequence, ClipboardResult.Text("Previous clipboard sample"))
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(late)), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -1065,7 +1074,15 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel -> waitForPoll(channel) }
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            if (automatic) waitForPoll(channel)
+                            else {
+                                val read = waitForRead(channel)
+                                val reply = ClipboardResponse(read.sequence, ClipboardResult.Text("Current clipboard sample"))
+                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                                assertTrue(received.await(10, TimeUnit.SECONDS))
+                            }
+                        }
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java)
@@ -1076,36 +1093,59 @@ class TargetSelectionTest {
                     scenario.onActivity { activity ->
                         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Test", initial))
                     }
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    val clipboard = hasText(context.getString(R.string.clipboard_automatic))
-                    compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(clipboard)
-                    compose.onNode(isToggleable() and clipboard).performClick().assertIsOn()
-                    compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and hasAnyAncestor(isDialog()))
-                        .performSemanticsAction(SemanticsActions.Dismiss)
-                    compose.waitUntil(5_000) {
-                        if (task.isDone) task.get()
-                        var focused = false
-                        scenario.onActivity { focused = it.hasWindowFocus() }
-                        focused
-                    }
-                    if (!targetDisappeared) {
-                        if (!polling.await(15, TimeUnit.SECONDS)) {
+                    fun requestClipboard() {
+                        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                        val label = if (automatic) R.string.clipboard_automatic else R.string.clipboard_receive
+                        val clipboard = hasText(context.getString(label))
+                        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(clipboard)
+                        if (automatic) {
+                            compose.onNode(isToggleable() and clipboard).performClick().assertIsOn()
+                            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and hasAnyAncestor(isDialog()))
+                                .performSemanticsAction(SemanticsActions.Dismiss)
+                        } else {
+                            compose.onNode(clipboard and hasAnyAncestor(isDialog())).performClick()
+                        }
+                        compose.waitUntil(5_000) {
                             if (task.isDone) task.get()
-                            error("The first clipboard poll did not reach the host")
+                            var focused = false
+                            scenario.onActivity { focused = it.hasWindowFocus() }
+                            focused
+                        }
+                    }
+                    requestClipboard()
+                    if (!targetDisappeared) {
+                        if (!pendingRequest.await(15, TimeUnit.SECONDS)) {
+                            if (task.isDone) task.get()
+                            error("The clipboard request did not reach the host")
                         }
                         compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                     }
                     val search = hasText(context.getString(R.string.application_search))
-                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(15_000) {
+                        if (task.isDone) task.get()
+                        compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty()
+                    }
                     scenario.onActivity { activity ->
                         val contents = activity.getSystemService(ClipboardManager::class.java).primaryClip
                         assertEquals(initial, contents?.getItemAt(0)?.text?.toString())
                     }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
+                    if (!automatic) {
+                        requestClipboard()
+                        compose.waitUntil(5_000) {
+                            var current: String? = null
+                            scenario.onActivity {
+                                current = it.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+                            }
+                            current == "Current clipboard sample"
+                        }
+                        received.countDown()
+                    }
                     task.get(25, TimeUnit.SECONDS)
                 }
             } finally {
+                received.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

@@ -350,7 +350,7 @@ class VideoActivity : ComponentActivity() {
     private fun beginTargetSwitch(target: Target, preserveWindowSize: Boolean = false) {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
-        if (manualClipboardPending || media?.hasUnconfirmedText() != false ||
+        if (media?.hasUnconfirmedText() != false ||
             (preserveWindowSize && (remote.choosingTarget || remote.displayPicker != null))) {
             if (preserveWindowSize) mainHandler.postDelayed(refreshCapture, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
@@ -381,6 +381,7 @@ class VideoActivity : ComponentActivity() {
         suspendAutomaticClipboard()
         clipboardAction = null
         clipboardRequestOnFocus = null
+        removeClipboardListener()
         updateControlAvailability()
         remote.status = R.string.switching_target
         switchExecutor.execute {
