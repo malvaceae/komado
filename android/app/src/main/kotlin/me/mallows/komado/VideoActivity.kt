@@ -167,8 +167,7 @@ class VideoActivity : ComponentActivity() {
     private val backgroundTarget get() = selected.takeIf {
         firstFrameShown && !remote.choosingTarget && remote.displayPicker == null && streamingApplicationPicker == null
     }
-    private val backgroundRetry get() =
-        if (backgroundTarget == null) R.string.retry_application_selection else R.string.resume_sharing
+    private val hasUnconfirmedText get() = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
     private val returningToApps get() = targetState?.returnToApps == true
     private var lastVideoTapSent = false
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
@@ -1033,7 +1032,7 @@ class VideoActivity : ComponentActivity() {
                             if (media === owner && (track == null || (isCurrent(established) && !switching && !returningToApps))) renderer?.show(track)
                         }
                         override fun onFailure() {
-                            if (isCurrent(established) && media === owner && !switching) stopSession(failed = true)
+                            if (isCurrent(established) && media === owner && !switching) stopAfterMediaFailure()
                         }
                         override fun onCaptureStartTimeout(): Boolean {
                             if (!isCurrent(established) || media !== owner) return false
@@ -1138,8 +1137,8 @@ class VideoActivity : ComponentActivity() {
             val current = targetState
             val openApplicationList = streamingApplicationPicker?.target
             val target = openApplicationList ?: pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
-            if (target == null || remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
-                stopSession(failed = true)
+            if (target == null || hasUnconfirmedText) {
+                stopAfterMediaFailure()
                 return@runOnUiThread
             }
             val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
@@ -1258,14 +1257,14 @@ class VideoActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(WINDOW_QUERY, windowQuery)
-        val textUnconfirmed = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
+        val textUnconfirmed = hasUnconfirmedText
         val status = when {
             !active -> remote.status
             textUnconfirmed -> R.string.text_delivery_unconfirmed
             else -> R.string.screen_closed
         }
-        val action = if (active) backgroundRetry else remote.retryLabel
         val target = if (active) backgroundTarget else recoveryTarget
+        val action = if (active) retryActionFor(target) else remote.retryLabel
         outState.putInt(RECOVERY_STATUS, status)
         outState.putInt(RECOVERY_ACTION, action ?: 0)
         outState.putBoolean(TEXT_DELIVERY_UNCONFIRMED, textUnconfirmed)
@@ -1276,7 +1275,7 @@ class VideoActivity : ComponentActivity() {
     override fun onStop() {
         if (active) {
             recoveryTarget = backgroundTarget
-            stopSession(failed = false, retryAction = backgroundRetry.takeUnless { isFinishing })
+            stopSession(failed = false, retryAction = retryActionFor(recoveryTarget).takeUnless { isFinishing })
         }
         super.onStop()
     }
@@ -1681,15 +1680,23 @@ class VideoActivity : ComponentActivity() {
 
     private fun controlSendFailed() {
         // チャネルが閉じる途中なら、切断処理に任せてMacからの終了理由を受け取る。
-        if (active && media?.isTransportClosing() != true) stopSession(failed = true)
+        if (active && media?.isTransportClosing() != true) stopAfterMediaFailure()
     }
+
+    private fun stopAfterMediaFailure() {
+        recoveryTarget = selected.takeIf { firstFrameShown && hasUnconfirmedText }
+        stopSession(failed = true, retryAction = retryActionFor(recoveryTarget))
+    }
+
+    private fun retryActionFor(target: Selection?) =
+        if (target == null) R.string.retry_application_selection else R.string.resume_sharing
 
     private fun stopSession(failed: Boolean, retryAction: Int? = if (failed) R.string.retry_application_selection else null) {
         val wasSharing = firstFrameShown
         setFullscreen(false)
         showRemoteView()
         clearSelection()
-        remote.textDeliveryUnconfirmed = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
+        remote.textDeliveryUnconfirmed = hasUnconfirmedText
         firstFrameDeadline.finish()
         val current = synchronized(lock) {
             active = false

@@ -1705,7 +1705,10 @@ class TargetSelectionTest {
     @Test fun captureFailureWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() =
         recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed)
 
-    private fun recoverAfterUnconfirmedText(failure: SignalMessage, notice: Int) {
+    @Test fun canReopenOriginalWindowToCheckUnconfirmedText() =
+        recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed)
+
+    private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1713,6 +1716,7 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val original = WindowInfo(7, 320, 240, app.name, "Original document", true, app.id)
         val replacement = original.copy(id = 8, title = "Replacement document")
+        val resumeRequested = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1720,46 +1724,63 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
+                    fun SSLSocket.listWindow(window: WindowInfo) {
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(this))
+                        sendSignal(this, SignalMessage.Windows(0, listOf(window)))
+                    }
+                    fun SSLSocket.openFromPicker(window: WindowInfo) {
+                        listWindow(window)
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(this))
+                        sendSignal(this, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(this))
+                        sendSignal(this, SignalMessage.WindowsWatchStopped)
+                        listWindow(window)
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(this))
+                    }
                     server.acceptAuthenticated(device).use { socket ->
-                        fun sendWindow(window: WindowInfo) {
-                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
-                        }
-                        fun open(window: WindowInfo) {
-                            sendWindow(window)
-                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.WindowsWatching)
-                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                            sendWindow(window)
-                            assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
-                        }
-                        open(original)
+                        socket.openFromPicker(original)
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals("元の入力", text.text)
+                            if (failure == null) {
+                                socket.close()
+                                return@streamTestVideo
+                            }
                             sendSignal(socket, failure)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             val late = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        open(replacement)
+                        if (failure != null) {
+                            socket.openFromPicker(replacement)
+                            streamTestVideo(socket, codec = "VP8") { channel ->
+                                val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                                assertEquals("新しい入力", text.text)
+                                val result = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
+                            }
+                        }
+                    }
+                    if (failure == null) server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(0L, resumeRequested.count)
+                        socket.listWindow(original)
+                        assertEquals(SignalMessage.StartWindowControl(original.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals("新しい入力", text.text)
-                            val result = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
-                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
                         }
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                     .putExtra(VideoActivity.CONTROL_MODE, true).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-                    fun type(window: WindowInfo, text: String) {
+                    fun open(window: WindowInfo) {
                         val title = hasText(window.title)
                         compose.waitUntil(20_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNode(title).performClick()
+                    }
+                    fun type(text: String) {
                         waitForControls()
                         val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                         compose.onNode(keyboard).performClick()
@@ -1773,11 +1794,23 @@ class TargetSelectionTest {
                             assertTrue(requireNotNull(view.onCreateInputConnection(EditorInfo())).commitText(text, 1))
                         }
                     }
-                    type(original, "元の入力")
+                    open(original)
+                    type("元の入力")
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(context.getString(notice))).fetchSemanticsNodes().isNotEmpty()
                     }
-                    type(replacement, "新しい入力")
+                    if (failure == null) {
+                        scenario.recreate()
+                        compose.onNodeWithText(context.getString(notice)).assertIsDisplayed()
+                        resumeRequested.countDown()
+                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                        waitForControls()
+                        compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                            .performTouchInput { click(center) }
+                    } else {
+                        open(replacement)
+                        type("新しい入力")
+                    }
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
