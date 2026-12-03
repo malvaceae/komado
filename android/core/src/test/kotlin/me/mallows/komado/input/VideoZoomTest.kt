@@ -53,6 +53,28 @@ class VideoZoomTest {
         assertTrue(zoom.layout(800, 400, 240, 320, 0))
         assertEquals(2.0, zoom.scale)
         assertEquals(0.0, zoom.panX)
-        assertEquals(90.0, zoom.panY)
+        assertEquals(45.0, zoom.panY)
+    }
+
+    @Test fun changingFitScaleKeepsTheSamePartOfTheVideoCentered() {
+        val zoom = VideoZoom()
+        fun center(width: Int, height: Int): NormalizedPoint {
+            val viewport = requireNotNull(VideoViewport.create(width.toDouble(), height.toDouble(), 560.0, 420.0,
+                zoom.scale, zoom.panX, zoom.panY, 1))
+            return requireNotNull(viewport.normalize(width / 2.0, height / 2.0))
+        }
+        assertTrue(zoom.layout(420, 780, 560, 420, 0))
+        zoom.zoom(3.0, 210.0, 390.0)
+        zoom.pan(90.0, -54.0)
+        val portrait = center(420, 780)
+        assertTrue(zoom.layout(760, 350, 560, 420, 0))
+        val landscape = center(760, 350)
+        assertEquals(portrait.x, landscape.x, 1e-9)
+        assertEquals(portrait.y, landscape.y, 1e-9)
+
+        assertTrue(zoom.layout(2600, 310, 560, 420, 0))
+        assertEquals(0.0, zoom.panX)
+        assertTrue(zoom.layout(420, 780, 560, 420, 0))
+        assertEquals(portrait, center(420, 780))
     }
 }

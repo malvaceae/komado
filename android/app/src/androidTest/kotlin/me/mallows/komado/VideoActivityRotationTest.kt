@@ -10,7 +10,9 @@ import android.graphics.PointF
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,7 +49,11 @@ import org.webrtc.JavaI420Buffer
 class VideoActivityRotationTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun keyboardKeepsVideoVisibleAndLandscapeTapsAligned() {
+    @Test fun keyboardKeepsVideoVisibleAndLandscapeTapsAligned() = tapAfterRotation(zoomed = false)
+
+    @Test fun pannedZoomKeepsTheSameVideoAreaVisibleAfterRotation() = tapAfterRotation(zoomed = true)
+
+    private fun tapAfterRotation(zoomed: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -88,8 +96,11 @@ class VideoActivityRotationTest {
                             compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty()
                         }
                         val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        checkPortraitKeyboard(scenario, video)
-                        tapMarkWithLandscapeKeyboard(scenario, video)
+                        if (zoomed) tapMarkAfterRotatingZoomedVideo(scenario, video)
+                        else {
+                            checkPortraitKeyboard(scenario, video)
+                            tapMarkWithLandscapeKeyboard(scenario, video)
+                        }
                         task.get(10, TimeUnit.SECONDS)
                     }
                 }
@@ -123,7 +134,6 @@ class VideoActivityRotationTest {
     }
 
     private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         compose.waitUntil(10_000) {
             var landscape = false
@@ -132,12 +142,57 @@ class VideoActivityRotationTest {
         }
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
+        tap(findVisibleMark(video))
+    }
+
+    private fun tapMarkAfterRotatingZoomedVideo(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.run { height > width } }
+        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+        val zoom = compose.onNodeWithText(context.getString(R.string.zoom_in))
+        repeat(3) { zoom.performClick() }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.zoom_in))).fetchSemanticsNodes().isEmpty() }
+        video.performTouchInput {
+            swipe(Offset(width * 0.91f, height * 0.19f), Offset(width * 0.11f, height * 0.68f), durationMillis = 230)
+        }
+        fun centeredSourcePoint(point: PointF, bounds: Rect): PointF {
+            val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
+            return PointF(240 + (bounds.center.x - point.x) / scale, 60 + (bounds.center.y - point.y) / scale)
+        }
+        val portrait = centeredSourcePoint(findVisibleMark(video), video.fetchSemanticsNode().boundsInWindow)
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        var landscape: PointF? = null
+        var center: PointF? = null
+        try {
+            compose.waitUntil(10_000) {
+                val bounds = video.fetchSemanticsNode().boundsInWindow
+                if (bounds.width <= bounds.height) return@waitUntil false
+                val mark = findMark(bounds) ?: return@waitUntil false
+                val current = centeredSourcePoint(mark, bounds)
+                landscape = mark
+                center = current
+                kotlin.math.abs(current.x - portrait.x) <= 3f && kotlin.math.abs(current.y - portrait.y) <= 3f
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Expected the same source center $portrait after rotation, found $center", failure)
+        }
+        tap(requireNotNull(landscape))
+    }
+
+    private fun findVisibleMark(video: SemanticsNodeInteraction): PointF {
         var mark: PointF? = null
         compose.waitUntil(10_000) {
             mark = findMark(video.fetchSemanticsNode().boundsInWindow)
             mark != null
         }
-        val point = requireNotNull(mark)
+        return requireNotNull(mark)
+    }
+
+    private fun tap(point: PointF) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         val time = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
