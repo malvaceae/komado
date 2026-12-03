@@ -1232,6 +1232,72 @@ class TargetSelectionTest {
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
     @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
 
+    @Test fun canResumeTheSelectedWindowBeforeTheFirstFrame() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val waitingForVideo = CountDownLatch(1)
+        val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    fun sendWindow(socket: SSLSocket) {
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        sendWindow(socket)
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        sendWindow(socket)
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        streamTestVideo(socket, startCapture = false, codec = "VP8") {
+                            waitingForVideo.countDown()
+                            assertEquals(-1, socket.inputStream.read())
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        sendWindow(socket)
+                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
+                    val title = hasText(window.title)
+                    compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(title).performClick()
+                    assertTrue(waitingForVideo.await(15, TimeUnit.SECONDS))
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    scenario.recreate()
+                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertIsDisplayed().performClick()
+                    waitForControls()
+                    compose.onNode(title).assertIsDisplayed()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
