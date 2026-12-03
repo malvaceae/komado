@@ -1101,7 +1101,8 @@ class VideoActivity : ComponentActivity() {
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
-            val target = pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
+            val openApplicationList = streamingApplicationPicker?.target
+            val target = openApplicationList ?: pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
             if (target == null || remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true) {
                 stopSession(failed = true)
                 return@runOnUiThread
@@ -1120,7 +1121,7 @@ class VideoActivity : ComponentActivity() {
             firstFrameDeadline.finish()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            if (target !is Selection || target != current?.target) trackpadEnabled = false
+            if (openApplicationList == null && (target !is Selection || target != current?.target)) trackpadEnabled = false
             viewport?.clearFrame()
             remote.zoomAvailable = false
             automaticWanted = false

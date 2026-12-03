@@ -165,6 +165,79 @@ class TargetSelectionTest {
         }
     }
 
+    @Test fun reconnectRestoresTheStreamingApplicationListAndSearch() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val replacement = ApplicationInfo(43, "Editor Second")
+        val other = ApplicationInfo(44, "Terminal")
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
+                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
+                            socket.close()
+                        }
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
+                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Applications(0, listOf(replacement, other)))
+                        assertEquals(SignalMessage.StartApplicationControl(replacement.id), receiveWithoutApplicationIcons(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
+                    fun waitFor(text: String) {
+                        compose.waitUntil(20_000) {
+                            task.isDone || compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        if (task.isDone) task.get()
+                    }
+                    waitForControls()
+                    click(R.string.more)
+                    click(R.string.change_target)
+                    click(R.string.select_whole_application)
+                    waitFor(app.name)
+                    val search = compose.onNode(hasSetTextAction())
+                    search.performTextReplacement("Edit")
+                    compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
+                    click(R.string.refresh)
+                    waitFor(replacement.name)
+                    search.assertTextContains("Edit")
+                    compose.onNodeWithText(app.name).assertDoesNotExist()
+                    compose.onNodeWithText(other.name).assertDoesNotExist()
+                    compose.onNodeWithText(replacement.name).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun applicationListFailureCanBeRetriedWithoutChangingListOrConnection() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
