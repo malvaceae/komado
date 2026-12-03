@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.text.format.DateUtils
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +21,8 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -29,6 +32,7 @@ import me.mallows.komado.security.DeviceSigningKey
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -91,7 +95,7 @@ class MainActivityComposeTest {
         val scenario = compose.activityRule.scenario
         val store = HostStore(activity)
         val id = UUID.randomUUID().toString()
-        val name = "Test Mac ${id.take(8)}"
+        val name = "編集チーム共用のMacBook Pro ${id.take(8)}"
         val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}")
         val other = Host(UUID.randomUUID().toString(), "Other Mac", "127.0.0.1", pairing =
             Pairing(UUID.randomUUID().toString(), "CD".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
@@ -127,6 +131,9 @@ class MainActivityComposeTest {
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
             compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
             remove()
+            val layouts = mutableListOf<TextLayoutResult>()
+            confirmation.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(layouts.single().hasVisualOverflow)
             rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
             compose.onNodeWithText(activity.getString(R.string.remove_registration_title)).assertIsDisplayed()
             confirmation.assertIsDisplayed()

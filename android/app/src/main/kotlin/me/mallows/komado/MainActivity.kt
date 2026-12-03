@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 
@@ -268,18 +270,29 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close_dialog)) } },
             )
-            is HomeDialog.Delete -> AlertDialog(
-                onDismissRequest = { dialog = HomeDialog.Manage },
-                title = { Text(stringResource(R.string.remove_registration_title)) },
-                text = { Text(if (current.host.pairing == null) current.host.name else
-                    stringResource(R.string.remove_registration_message, current.host.name)) },
-                confirmButton = {
-                    TextButton(onClick = { removeHost(current.host) }) {
-                        Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
-            )
+            is HomeDialog.Delete -> {
+                val configuration = LocalConfiguration.current
+                val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+                AlertDialog(
+                    onDismissRequest = { dialog = HomeDialog.Manage },
+                    title = { Text(stringResource(R.string.remove_registration_title)) },
+                    text = {
+                        Text(
+                            if (current.host.pairing == null) current.host.name else
+                                stringResource(R.string.remove_registration_message, current.host.name),
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { removeHost(current.host) }) {
+                            Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
+                    modifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
+                    properties = DialogProperties(usePlatformDefaultWidth = !shortLandscape),
+                )
+            }
         }
     }
 

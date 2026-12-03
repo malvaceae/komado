@@ -8,7 +8,7 @@
     <string name="last_connected">最終接続：%1$s</string>
     <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
-    <string name="remove_registration_title">登録を解除しますか？</string>
+    <string name="remove_registration_title">登録解除の確認</string>
     <string name="remove_registration_error">登録を解除できませんでした。</string>
     <string name="add_host">Macを追加</string>
     <string name="scan_title">QRコード読み取り</string>
