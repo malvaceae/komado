@@ -804,9 +804,9 @@ class VideoActivity : ComponentActivity() {
                         setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
                         finish()
                     }
-                } else reopenConnection(controlMode, target = recoveryTarget)
+                } else reopenConnection(controlMode)
             },
-            retryViewing = { reopenConnection(control = false, target = recoveryTarget) },
+            retryViewing = { reopenConnection(control = false) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
@@ -874,9 +874,10 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun reopenConnection(control: Boolean, target: Selection? = null) {
+    private fun reopenConnection(control: Boolean) {
         val host = sessionHost ?: return
         if (isFinishing) return
+        val target = recoveryTarget
         startActivity(Intent(this, VideoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT).putExtra(HOST_ID, host.id)
             .putExtra(CHOOSE_APPLICATION, target == null).putExtra(CONTROL_MODE, control).putExtra(WINDOW_QUERY, windowQuery)
             .putExtra(RECOVERY_TARGET, target?.encodeRecoveryTarget())
@@ -1304,6 +1305,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun stopAfterConnectionFailure(missingPermission: Boolean) {
+        recoveryTarget = selected
         stopSession(failed = true)
         remote.status = if (missingPermission) R.string.local_network_connection_failed else R.string.mac_connection_failed
         remote.retryLabel = R.string.retry_connection

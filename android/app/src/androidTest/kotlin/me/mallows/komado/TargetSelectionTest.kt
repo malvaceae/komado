@@ -1179,8 +1179,9 @@ class TargetSelectionTest {
 
     @Test fun canResumeAfterLeavingSharing() = resumeSharing(recreate = false)
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
+    @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
 
-    private fun resumeSharing(recreate: Boolean) {
+    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1202,6 +1203,10 @@ class TargetSelectionTest {
                             disconnected.countDown()
                         }
                     }
+                    if (failFirstAttempt) (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                    }
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(0L, resumeRequested.count)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
@@ -1222,6 +1227,16 @@ class TargetSelectionTest {
                     compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
                     resumeRequested.countDown()
                     compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                    if (failFirstAttempt) {
+                        val failure = if (context.needsLocalNetworkPermission()) R.string.local_network_connection_failed
+                            else R.string.mac_connection_failed
+                        val status = hasText(context.getString(failure))
+                        compose.waitUntil(15_000) {
+                            runCatching { compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
+                        }
+                        compose.onNode(status).assertIsDisplayed()
+                        compose.onNodeWithText(context.getString(R.string.retry_connection)).performClick()
+                    }
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
