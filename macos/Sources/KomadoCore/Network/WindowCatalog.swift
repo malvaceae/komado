@@ -17,13 +17,29 @@ public enum WindowCatalog {
     static func all() async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        return try selections(in: content.windows).sorted {
+            if $0.info.onScreen != $1.info.onScreen { return $0.info.onScreen }
+            if $0.info.application != $1.info.application { return $0.info.application < $1.info.application }
+            if $0.info.title != $1.info.title { return $0.info.title < $1.info.title }
+            return $0.info.id < $1.info.id
+        }
+    }
+
+    public static func shareableWindow(for processID: Int32, among windows: [SCWindow]) throws -> SCWindow? {
+        let owned = windows.filter { $0.owningApplication?.processID == processID }
+        let eligible = Set(try selections(in: owned).map(\.info.id))
+        return owned.first { $0.isOnScreen && eligible.contains($0.windowID) }
+            ?? owned.first { eligible.contains($0.windowID) }
+    }
+
+    private static func selections(in windows: [SCWindow]) throws -> [WindowSelection] {
         let canInspectWindows = AXIsProcessTrusted()
         let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
         var policies: [Int32: NSApplication.ActivationPolicy] = [:]
         var geometry: [Int32: [(bounds: CGRect, element: AXUIElement)]] = [:]
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
-        for window in content.windows {
+        for window in windows {
             let title = catalogLabel(window.title ?? "", fallback: "")
             guard let selection = selection(window, title: title) else { continue }
             let processID = selection.processID
@@ -46,12 +62,7 @@ public enum WindowCatalog {
             result.append(selection)
             guard result.count <= Int(UInt16.max) else { throw CatalogError.unavailable }
         }
-        return result.sorted {
-            if $0.info.onScreen != $1.info.onScreen { return $0.info.onScreen }
-            if $0.info.application != $1.info.application { return $0.info.application < $1.info.application }
-            if $0.info.title != $1.info.title { return $0.info.title < $1.info.title }
-            return $0.info.id < $1.info.id
-        }
+        return result
     }
 
     static func matches(_ expected: WindowSelection) async throws -> Bool {

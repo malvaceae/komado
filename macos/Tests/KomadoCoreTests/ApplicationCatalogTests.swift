@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import CoreGraphics
 import XCTest
 @testable import KomadoCore
@@ -32,13 +31,6 @@ final class ApplicationCatalogTests: XCTestCase {
         let applications = try await ApplicationCatalog.all()
         XCTAssertEqual(Set(applications.map(\.info.id)).count, applications.count)
         XCTAssertTrue(applications.allSatisfy { NSRunningApplication(processIdentifier: Int32($0.info.id))?.activationPolicy != .prohibited })
-        if AXIsProcessTrusted() {
-            for application in applications where NSRunningApplication(processIdentifier: Int32(application.info.id))?.activationPolicy == .accessory {
-                var value: CFTypeRef?
-                let result = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(Int32(application.info.id)), kAXWindowsAttribute as CFString, &value)
-                if result == .success, let windows = value as? [AXUIElement] { XCTAssertFalse(windows.isEmpty) }
-            }
-        }
         guard let application = applications.first(where: {
             NSRunningApplication(processIdentifier: Int32($0.info.id))?.icon != nil
         }) else { throw XCTSkip("No available application icon") }
@@ -50,5 +42,45 @@ final class ApplicationCatalogTests: XCTestCase {
         XCTAssertTrue([32, 64, 96].contains(bitmap.pixelsWide))
         XCTAssertEqual(bitmap.pixelsHigh, bitmap.pixelsWide)
         XCTAssertLessThanOrEqual(data.count, 8192)
+    }
+
+    @MainActor
+    func testClosingTheLastWindowMakesTheApplicationUnshareable() async throws {
+        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission is required") }
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        app.setActivationPolicy(.regular)
+        defer { app.setActivationPolicy(policy) }
+        let processID = UInt32(ProcessInfo.processInfo.processIdentifier)
+        func listedApplication() async throws -> ApplicationSelection? {
+            try await ApplicationCatalog.all().first { $0.info.id == processID }
+        }
+        let beforeOpening = try await listedApplication()
+        XCTAssertNil(beforeOpening)
+
+        var window: NSWindow? = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 320, height: 240),
+                                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window?.isReleasedWhenClosed = false
+        window?.title = "Komado application catalog"
+        window?.orderFrontRegardless()
+        defer { window?.close() }
+        let openingDeadline = ContinuousClock.now + .seconds(5)
+        var afterOpening = try await listedApplication()
+        while afterOpening == nil, .now < openingDeadline {
+            try await Task.sleep(for: .milliseconds(100))
+            afterOpening = try await listedApplication()
+        }
+        let selected = try XCTUnwrap(afterOpening)
+
+        window?.close()
+        window = nil
+        let deadline = ContinuousClock.now + .seconds(4)
+        while try await WindowCatalog.all().contains(where: { $0.info.applicationID == processID }), .now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let afterClosing = try await listedApplication()
+        XCTAssertNil(afterClosing)
+        let stillMatches = try await ApplicationCatalog.matches(selected)
+        XCTAssertFalse(stillMatches)
     }
 }

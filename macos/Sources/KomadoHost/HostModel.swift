@@ -610,12 +610,12 @@ final class HostModel: ObservableObject {
                 self.resizedWindow = nil
                 let maximumMacroblocks = min(self.captureResolution.maximumMacroblocks,
                                              session.sendsVP8 ? CaptureResolution.standard.maximumMacroblocks : CaptureResolution.h264Level31Macroblocks)
-                let onScreenOnly: Bool
+                let capturesDisplay: Bool
                 switch target {
-                case .window, .windowControl, .application, .applicationControl: onScreenOnly = false
-                default: onScreenOnly = true
+                case .window, .windowControl, .application, .applicationControl: capturesDisplay = false
+                default: capturesDisplay = true
                 }
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
+                let content = try await SCShareableContent.excludingDesktopWindows(!capturesDisplay, onScreenWindowsOnly: capturesDisplay)
                 guard self.mediaID == id, !Task.isCancelled else { return }
                 let captured: DisplayCapture
                 switch target {
@@ -643,11 +643,12 @@ final class HostModel: ObservableObject {
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
-                    }) else { throw DisplayCapture.CaptureError.targetUnavailable }
-                    let window = content.windows.first { $0.isOnScreen && $0.owningApplication?.processID == application.processID }
-                    let display = window.flatMap { selected in
-                        content.displays.first { $0.frame.contains(CGPoint(x: selected.frame.midX, y: selected.frame.midY)) }
-                    } ?? content.displays.first { $0.displayID == CGMainDisplayID() }
+                    }), let window = try WindowCatalog.shareableWindow(for: application.processID, among: content.windows) else {
+                        throw DisplayCapture.CaptureError.targetUnavailable
+                    }
+                    let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+                    let display = content.displays.first { window.isOnScreen && $0.frame.contains(center) }
+                        ?? content.displays.first { $0.displayID == CGMainDisplayID() }
                     guard let display, let state = CaptureDisplay.current(display.displayID) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     self.captureDisplay = state
                     self.sharingDisplayName = info.name

@@ -1,8 +1,5 @@
 import AppKit
-import ApplicationServices
-import CoreGraphics
 import Foundation
-@preconcurrency import ScreenCaptureKit
 
 struct ApplicationSelection: Sendable {
     let info: ApplicationInfo
@@ -11,35 +8,21 @@ struct ApplicationSelection: Sendable {
 
 @MainActor
 enum ApplicationCatalog {
-    enum CatalogError: Error { case unavailable }
-
     static func all() async throws -> [ApplicationSelection] {
-        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        let canInspectWindows = AXIsProcessTrusted()
         var ids = Set<UInt32>()
-        let values = try content.applications.compactMap { application -> ApplicationSelection? in
-            guard application.processID > 0,
-                  let running = NSRunningApplication(processIdentifier: application.processID),
-                  running.activationPolicy != .prohibited else { return nil }
-            if isWindowlessAccessory(running, canInspectWindows: canInspectWindows) { return nil }
-            let id = UInt32(application.processID)
-            guard ids.insert(id).inserted else { throw CatalogError.unavailable }
-            return ApplicationSelection(info: ApplicationInfo(id: id, name: catalogLabel(application.applicationName, fallback: "アプリ")),
-                                        bundleIdentifier: application.bundleIdentifier)
+        let values = try await WindowCatalog.all().compactMap { window -> ApplicationSelection? in
+            let id = window.info.applicationID
+            guard ids.insert(id).inserted else { return nil }
+            return ApplicationSelection(info: ApplicationInfo(id: id, name: window.info.application),
+                                        bundleIdentifier: window.bundleIdentifier)
         }
-        guard values.count <= Int(UInt16.max) else { throw CatalogError.unavailable }
         return values.sorted { $0.info.name == $1.info.name ? $0.info.id < $1.info.id : $0.info.name < $1.info.name }
     }
 
     static func matches(_ expected: ApplicationSelection) async throws -> Bool {
-        guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        return content.applications.contains { matches(application: $0, id: expected.info.id, bundleIdentifier: expected.bundleIdentifier) }
-    }
-
-    static func matches(application: SCRunningApplication, id: UInt32, bundleIdentifier: String) -> Bool {
-        application.processID > 0 && UInt32(application.processID) == id && application.bundleIdentifier == bundleIdentifier
+        try await WindowCatalog.all().contains {
+            $0.info.applicationID == expected.info.id && $0.bundleIdentifier == expected.bundleIdentifier
+        }
     }
 
     static func icon(processID: Int32, bundleIdentifier: String) -> Data {
@@ -47,21 +30,6 @@ enum ApplicationCatalog {
               (application.bundleIdentifier ?? "") == bundleIdentifier else { return Data() }
         return catalogIcon(application.icon)
     }
-}
-
-@MainActor
-func isWindowlessAccessory(_ application: NSRunningApplication, canInspectWindows: Bool) -> Bool {
-    application.activationPolicy == .accessory && hasNoAccessibleWindows(application, canInspectWindows: canInspectWindows)
-}
-
-@MainActor
-func hasNoAccessibleWindows(_ application: NSRunningApplication, canInspectWindows: Bool) -> Bool {
-    guard canInspectWindows else { return false }
-    let element = AXUIElementCreateApplication(application.processIdentifier)
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-          let windows = value as? [AXUIElement] else { return false }
-    return windows.isEmpty
 }
 
 @MainActor
