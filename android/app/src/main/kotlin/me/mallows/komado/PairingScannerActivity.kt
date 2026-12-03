@@ -54,10 +54,7 @@ class PairingScannerActivity : ComponentActivity() {
     private var cameraPreview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else {
-            canRequestCamera = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
-            status = R.string.camera_permission_denied
-        }
+        if (granted) startCamera() else showCameraPermissionRequired()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,13 +100,21 @@ class PairingScannerActivity : ComponentActivity() {
                 }
             }
         }
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
-        else cameraPermission.launch(Manifest.permission.CAMERA)
+        when {
+            checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> startCamera()
+            savedInstanceState == null -> cameraPermission.launch(Manifest.permission.CAMERA)
+            else -> showCameraPermissionRequired()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+    }
+
+    private fun showCameraPermissionRequired() {
+        canRequestCamera = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+        status = R.string.camera_permission_denied
     }
 
     private fun startCamera() {
