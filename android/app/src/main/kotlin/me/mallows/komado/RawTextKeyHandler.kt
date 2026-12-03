@@ -3,6 +3,10 @@ package me.mallows.komado
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 
+@Suppress("DEPRECATION")
+internal fun KeyEvent.committedCharacters(): String? =
+    if (action == KeyEvent.ACTION_MULTIPLE && keyCode == KeyEvent.KEYCODE_UNKNOWN) characters?.takeIf { it.isNotEmpty() } else null
+
 internal class RawTextKeyHandler(private val send: (String) -> Boolean) {
     private var accent = 0
     private val handled = mutableSetOf<Int>()

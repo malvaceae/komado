@@ -3,6 +3,7 @@ package me.mallows.komado
 import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.inputmethod.BaseInputConnection
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
@@ -112,11 +113,21 @@ class SpecialKeyBarTest {
                     assertEquals(physicalKey.sequence + 1, text.sequence)
                     val ack = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
                     assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ack), false)))
+                    val fallbackMessage = channel.nextMessage()
+                    scenario.onActivity { activity ->
+                        val focused = activity.window.decorView.findFocus() as RemoteKeyboardView
+                        assertTrue(BaseInputConnection(focused, false).commitText("日本語😀", 1))
+                    }
+                    val fallback = KeyboardTextCodec.decode(fallbackMessage.get(5, TimeUnit.SECONDS))
+                    assertEquals("日本語😀", fallback.text)
+                    assertEquals(text.sequence + 1, fallback.sequence)
+                    val fallbackAck = KeyboardTextResultCodec.encode(KeyboardTextResult(fallback.sequence, posted = true))
+                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(fallbackAck), false)))
                     val returnMessage = channel.nextMessage()
                     pressPhysicalKey(KeyEvent.KEYCODE_ENTER)
                     val returnKey = KeyboardKeyCodec.decode(returnMessage.get(5, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.ENTER, returnKey.key)
-                    assertEquals(text.sequence + 1, returnKey.sequence)
+                    assertEquals(fallback.sequence + 1, returnKey.sequence)
                     val keypadMessage = channel.nextMessage()
                     pressPhysicalKey(KeyEvent.KEYCODE_NUMPAD_ENTER)
                     val keypadKey = KeyboardKeyCodec.decode(keypadMessage.get(5, TimeUnit.SECONDS))

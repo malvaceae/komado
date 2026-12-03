@@ -77,6 +77,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         if (closed) return false
         if (getComposingSpanStart(content) >= 0) return false
+        event.committedCharacters()?.let { return commitText(it, 1) }
         val chord = HardwareKeyMapper.map(event)
         if (chord == null) return when (event.action) {
             KeyEvent.ACTION_DOWN -> rawText.down(event)

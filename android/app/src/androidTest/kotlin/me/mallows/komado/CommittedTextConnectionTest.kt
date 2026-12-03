@@ -81,6 +81,25 @@ class CommittedTextConnectionTest {
             connection.closeConnection()
         }
     }
+
+    @Test fun acceptsCharacterEventsWithoutInterruptingComposition() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val sent = mutableListOf<String>()
+            val connection = CommittedTextConnection(View(instrument.targetContext)) { sent.add(it); true }
+            val characters = KeyEvent(0, "日本語😀", 0, 0)
+            assertTrue(connection.setComposingText("変換中", 1))
+            assertFalse(connection.sendKeyEvent(characters))
+            assertEquals("変換中", connection.editable.toString())
+            assertTrue(sent.isEmpty())
+            assertTrue(connection.commitText("変換後", 1))
+            assertTrue(connection.sendKeyEvent(characters))
+            assertEquals(listOf("変換後", "日本語😀"), sent)
+            connection.closeConnection()
+            assertFalse(connection.sendKeyEvent(characters))
+        }
+    }
+
     @Test fun sendsCommittedTextOnlyOnce() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         instrument.runOnMainSync {

@@ -77,6 +77,17 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         return super.onKeyUp(keyCode, event)
     }
 
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        if (!closed && current?.hasComposition() != true) {
+            val characters = event.committedCharacters()
+            if (characters != null) {
+                rawText.reset()
+                return current?.commitText(characters, 1) ?: sendText(characters)
+            }
+        }
+        return super.onKeyMultiple(keyCode, repeatCount, event)
+    }
+
     fun close() {
         if (closed) return
         closed = true

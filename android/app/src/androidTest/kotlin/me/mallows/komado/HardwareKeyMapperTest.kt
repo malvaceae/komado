@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import androidx.test.core.app.ActivityScenario
@@ -14,9 +15,36 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class HardwareKeyMapperTest {
+    @Test fun androidFallbackEditorDeliversCharactersBeforeTheFollowingShortcut() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val sent = LinkedBlockingQueue<String>()
+        val characters = "日本語😀"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var keyboard: RemoteKeyboardView
+            scenario.onActivity { activity ->
+                keyboard = RemoteKeyboardView(activity, sendKey = { key, modifiers -> sent.add("$key-$modifiers") },
+                    sendText = { sent.add(it) })
+                activity.setContentView(keyboard)
+                assertTrue(keyboard.requestFocus())
+            }
+            instrument.waitForIdleSync()
+            scenario.onActivity {
+                val fallback = BaseInputConnection(keyboard, false)
+                assertTrue(fallback.commitText(characters, 1))
+            }
+            instrument.sendKeySync(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_T, 0, KeyEvent.META_CTRL_ON))
+            instrument.sendKeySync(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_T))
+            assertEquals(characters, sent.poll(5, TimeUnit.SECONDS))
+            assertEquals("T-4", sent.poll(5, TimeUnit.SECONDS))
+            assertTrue(sent.isEmpty())
+        }
+    }
+
     @Test fun staleInputConnectionCannotSendAfterFocusMoves() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
