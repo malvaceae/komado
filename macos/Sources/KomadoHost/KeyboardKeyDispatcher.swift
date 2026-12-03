@@ -17,7 +17,8 @@ final class KeyboardKeyDispatcher {
     }
 
     @discardableResult
-    func send(_ input: KeyboardKey, captureRevision: UInt64, sessionAllowed: Bool) -> Bool {
+    func send(_ input: KeyboardKey, captureRevision: UInt64, sessionAllowed: Bool,
+              post: ((CGEvent) -> Void)? = nil) -> Bool {
         guard !closed, sessionAllowed, trusted(), input.sequence > sequence,
               input.captureRevision == captureRevision, (try? input.encode()) != nil,
               let source = CGEventSource(stateID: .hidSystemState),
@@ -32,6 +33,7 @@ final class KeyboardKeyDispatcher {
         up.flags = flags
         guard trusted(), !closed else { return false }
         sequence = input.sequence
+        let post = post ?? self.post
         post(down)
         post(up)
         return true
