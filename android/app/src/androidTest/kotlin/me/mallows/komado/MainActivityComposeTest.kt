@@ -34,6 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.net.SocketTimeoutException
 import java.security.KeyFactory
 import java.security.KeyStoreException
 import java.security.Signature
@@ -234,6 +235,39 @@ class MainActivityComposeTest {
         compose.onNodeWithText(retry).assertDoesNotExist()
         compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
         assertTrue(HostStore(activity).load().all { it.id in before })
+    }
+
+    @Test fun scanningAnAlreadyRegisteredMacKeepsTheExistingRegistration() {
+        TestTlsServer().use { server ->
+            val store = HostStore(compose.activity)
+            val pairing = Pairing(UUID.randomUUID().toString(), server.fingerprint.hex(),
+                "me.mallows.komado.pair.${UUID.randomUUID()}")
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "registered.local", pairing = pairing)
+            val invitation = PairingInvitation("Renamed Mac", "127.0.0.1", server.listener.localPort,
+                pairing.fingerprint, "AB".repeat(32))
+            assertTrue(store.add(host))
+            createdHosts.add(host.id)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            compose.activityRule.scenario.recreate()
+
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
+                    .apply { isAccessible = true }.invoke(activity, invitation)
+            }
+
+            server.listener.soTimeout = 2_000
+            assertThrows(SocketTimeoutException::class.java) { server.listener.accept().close() }
+            val activity = compose.activity
+            val add = compose.onNodeWithText(activity.getString(R.string.add_host))
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            add.assertIsEnabled()
+            compose.onNodeWithText(activity.getString(R.string.pairing_failed_title)).assertDoesNotExist()
+            assertEquals(listOf(host), store.load().filter { it.pairing?.fingerprint == pairing.fingerprint })
+            assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
+        }
     }
 
     private fun ByteArray.hex(): String = joinToString("") { "%02X".format(it) }

@@ -16,8 +16,9 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
     fun load(): List<Host> = synchronized(lock) { read() }
 
     fun add(host: Host): Boolean = synchronized(lock) {
+        val pairing = host.pairing ?: return false
         val current = read()
-        if (host.pairing == null || current.any { it.id == host.id }) return false
+        if (current.any { it.id == host.id || it.pairing?.fingerprint == pairing.fingerprint }) return false
         write(current + host)
     }
 
@@ -26,6 +27,8 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val current = read()
         val host = current.firstOrNull { it.id == expected.id } ?: return false
         if (host != expected.copy(lastConnectedAt = host.lastConnectedAt)) return false
+        val fingerprint = replacement.pairing.fingerprint
+        if (host.pairing?.fingerprint != fingerprint && current.any { it.pairing?.fingerprint == fingerprint }) return false
         write(current.map { if (it.id == host.id) replacement else it })
     }
 

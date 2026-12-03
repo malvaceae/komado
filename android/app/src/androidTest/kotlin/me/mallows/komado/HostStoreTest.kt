@@ -26,6 +26,9 @@ class HostStoreTest {
         assertFalse(store.add(host))
         assertTrue(store.add(host.copy(pairing = paired)))
         assertFalse(store.add(host.copy(pairing = paired)))
+        val secondPairing = paired.copy(deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}")
+        val secondHost = host.copy(id = UUID.randomUUID().toString(), address = "other.local", pairing = secondPairing)
+        assertFalse(store.add(secondHost))
         val saved = store.load().single()
         assertEquals(paired, saved.pairing)
         assertTrue(store.remove(saved))
@@ -39,14 +42,18 @@ class HostStoreTest {
         val replacement = host.copy(address = "new-mac.local", pairing = paired.copy(
             deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}"))
         assertTrue(store.add(host))
+        val other = Host(UUID.randomUUID().toString(), "Other Mac", "other.local", pairing = paired.copy(
+            fingerprint = "CD".repeat(32), deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}"))
+        assertTrue(store.add(other))
+        assertFalse(store.replaceRegistration(other, other.copy(pairing = replacement.pairing)))
         assertTrue(store.recordConnection(host, 1_700_000_000_000))
         assertFalse(store.replaceRegistration(host, replacement.copy(id = UUID.randomUUID().toString())))
         assertTrue(store.replaceRegistration(host, replacement))
         assertFalse(store.replaceRegistration(host, replacement.copy(address = "stale.local")))
-        assertEquals(listOf(replacement), store.load())
+        assertEquals(listOf(replacement, other), store.load())
         assertTrue(store.remove(replacement))
         assertFalse(store.replaceRegistration(replacement, host))
-        assertTrue(store.load().isEmpty())
+        assertEquals(listOf(other), store.load())
     }
 
     @Test fun rejectsCorruptedPairingMetadataWithoutOverwritingIt() {

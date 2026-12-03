@@ -105,10 +105,10 @@ class MainActivity : ComponentActivity() {
                 HomeDialogs()
                 val result = registration.state
                 LaunchedEffect(result) {
-                    if (result == MacRegistration.State.REGISTERED) {
+                    if (result == MacRegistration.State.REGISTERED || result == MacRegistration.State.ALREADY_REGISTERED) {
                         replacingHostId = null
                         refresh()
-                        toast(R.string.pair_success)
+                        toast(if (result == MacRegistration.State.REGISTERED) R.string.pair_success else R.string.pair_already_registered)
                         registration.acknowledgeResult()
                     }
                 }
