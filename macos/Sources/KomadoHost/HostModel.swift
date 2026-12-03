@@ -980,10 +980,8 @@ final class HostModel: ObservableObject {
         }
         let coordinate = input.pointerCoordinate
         let mapping = coordinate.flatMap { _ in capture.frameMapping }
-        if coordinate != nil, mapping == nil {
-            dragDispatcher?.cancel()
-            return
-        }
+        let missingMapping = coordinate != nil && mapping == nil
+        if missingMapping { dragDispatcher?.cancel() }
         if case let .drag(drag) = input {
             if drag.phase != .begin, dragDispatcher?.isDragging != true { return }
         } else if coordinate != nil, dragDispatcher?.isDragging == true {
@@ -1108,6 +1106,8 @@ final class HostModel: ObservableObject {
             case .click, .scroll, .drag, .move, .clipboard: break
             }
         }
+        // 座標情報が欠けていても、共有先の消失は先に処理する。
+        guard !missingMapping else { return }
         var invalidDrag = false
         var executed = false
         var textPosted = false
