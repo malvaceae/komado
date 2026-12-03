@@ -568,9 +568,9 @@ final class HostModel: ObservableObject {
             mediaTarget = target
         }
         let route = MediaSessionGate()
-        let failed: @Sendable () -> Void = { [weak self] in
+        let failed: @Sendable (HostMediaSession.Failure) -> Void = { [weak self] reason in
             Task { @MainActor [weak self] in
-                if !route.captureEnded { self?.mediaFailed(id: id) }
+                if !route.captureEnded { self?.mediaFailed(id: id, reason: reason) }
             }
         }
         mediaGate = route
@@ -777,6 +777,8 @@ final class HostModel: ObservableObject {
                     onStopped(reason)
                 case .failed where error is SCStreamError || error is DisplayCapture.CaptureError || error is ShareableContentQuery.Failure:
                     await self?.screenConfigurationChanged(id: id, stopped: .failed)
+                case .failed where error is MediaSessionGate.ConnectionError:
+                    self?.mediaFailed(id: id, reason: .connection)
                 case .audioUnavailable, .failed:
                     if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
                 }
@@ -945,7 +947,7 @@ final class HostModel: ObservableObject {
         }
     }
 
-    private func mediaFailed(id: UUID) {
+    private func mediaFailed(id: UUID, reason: HostMediaSession.Failure = .media) {
         guard mediaID == id else { return }
         guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
             stopInactiveSession(id: id)
@@ -953,7 +955,8 @@ final class HostModel: ObservableObject {
         }
         let connection = mediaConnection
         stopMedia(rememberManualResize: true)
-        error = .capture
+        if reason == .media { error = .capture }
+        else if error == .capture { error = nil }
         let current = server
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
     }

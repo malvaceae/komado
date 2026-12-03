@@ -17,8 +17,10 @@ final class HostMediaSessionTests: XCTestCase {
             let route = MediaSessionGate()
             if allowed { route.connected() }
             let inputs = InputCount(), failures = InputCount()
-            let delegate = HostPeerDelegate(route: route, onControl: { _ in inputs.increment() },
-                                            onFailure: { failures.increment() })
+            let delegate = HostPeerDelegate(route: route, onControl: { _ in inputs.increment() }) { reason in
+                XCTAssertEqual(reason, .media)
+                failures.increment()
+            }
             let factory = MediaFactory.create()
             let peer = try XCTUnwrap(factory.peerConnection(with: LKRTCConfiguration(),
                 constraints: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: delegate))
@@ -46,7 +48,10 @@ final class HostMediaSessionTests: XCTestCase {
         let route = MediaSessionGate()
         let notified = expectation(description: "Connection failure")
         notified.assertForOverFulfill = true
-        let delegate = HostPeerDelegate(route: route, onControl: nil, onFailure: { notified.fulfill() })
+        let delegate = HostPeerDelegate(route: route, onControl: nil) { reason in
+            XCTAssertEqual(reason, .connection)
+            notified.fulfill()
+        }
         XCTAssertTrue(delegate.responds(to: NSSelectorFromString("peerConnection:didChangeConnectionState:")))
         let factory = MediaFactory.create()
         let peer = try XCTUnwrap(factory.peerConnection(with: LKRTCConfiguration(),
@@ -67,7 +72,10 @@ final class HostMediaSessionTests: XCTestCase {
         let route = MediaSessionGate()
         route.connected()
         let failures = InputCount()
-        let delegate = HostPeerDelegate(route: route, onControl: nil, onFailure: { failures.increment() })
+        let delegate = HostPeerDelegate(route: route, onControl: nil) { reason in
+            XCTAssertEqual(reason, .connection)
+            failures.increment()
+        }
         let factory = MediaFactory.create()
         let peer = try XCTUnwrap(factory.peerConnection(with: LKRTCConfiguration(),
             constraints: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: delegate))
@@ -81,7 +89,7 @@ final class HostMediaSessionTests: XCTestCase {
         XCTAssertFalse(route.isAllowed)
 
         let localFailures = InputCount()
-        let localDelegate = HostPeerDelegate(route: route, onControl: nil, onFailure: { localFailures.increment() })
+        let localDelegate = HostPeerDelegate(route: route, onControl: nil, onFailure: { _ in localFailures.increment() })
         localDelegate.close()
         localDelegate.dataChannelDidChangeState(channel)
         XCTAssertEqual(localFailures.value, 0)
@@ -90,7 +98,7 @@ final class HostMediaSessionTests: XCTestCase {
     @MainActor
     func testOfferAndSessionLifecycle() async throws {
         let route = MediaSessionGate()
-        let session = try HostMediaSession(route: route, onFailure: {})
+        let session = try HostMediaSession(route: route, onFailure: { _ in })
         XCTAssertThrowsError(try session.announceCapture(revision: 1))
         XCTAssertFalse(session.sendClipboardResponse(ClipboardResponse(sequence: 1, result: .unavailable)))
         XCTAssertFalse(session.sendTextResult(.init(sequence: 1, status: .posted)))

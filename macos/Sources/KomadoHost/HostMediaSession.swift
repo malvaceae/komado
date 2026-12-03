@@ -5,6 +5,7 @@ import KomadoCore
 @MainActor
 final class HostMediaSession {
     enum SessionError: Error { case creationFailed, unexpectedState, gatheringFailed }
+    enum Failure: Equatable, Sendable { case connection, media }
     private enum State { case idle, makingOffer, awaitingAnswer, applyingAnswer, answerApplied, closed }
 
     private let factory: LKRTCPeerConnectionFactory
@@ -16,7 +17,7 @@ final class HostMediaSession {
     private let videoSender: LKRTCRtpSender
     private let audioTrack: LKRTCAudioTrack
     private let dataChannel: LKRTCDataChannel
-    private let onFailure: @Sendable () -> Void
+    private let onFailure: @Sendable (Failure) -> Void
     private var state: State = .idle
     private var pendingRevision: UInt64?
     private var announced = false
@@ -26,7 +27,7 @@ final class HostMediaSession {
     var sendsVP8: Bool { videoSender.parameters.codecs.first?.name == "VP8" }
 
     init(route: MediaSessionGate, preferVP8: Bool = false, onControl: (@Sendable (ControlInput) -> Void)? = nil,
-         onFailure: @escaping @Sendable () -> Void) throws {
+         onFailure: @escaping @Sendable (Failure) -> Void) throws {
         let factory = MediaFactory.create(preferVP8: preferVP8)
         let audioCapture = AudioCapture()
         guard factory.audioDeviceModule.setManualRenderingMode(true) == 0 else { throw SessionError.creationFailed }
@@ -78,13 +79,13 @@ final class HostMediaSession {
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 guard let self, self.pendingRevision != nil else { return }
                 self.close()
-                self.onFailure()
+                self.onFailure(.connection)
             }
         }
     }
 
     private func channelOpened() {
-        do { try sendCaptureIfReady() } catch { close(); onFailure() }
+        do { try sendCaptureIfReady() } catch { close(); onFailure(.media) }
     }
 
     private func sendCaptureIfReady() throws {
@@ -177,7 +178,7 @@ final class HostMediaSession {
 
 final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChannelDelegate, @unchecked Sendable {
     private let route: MediaSessionGate
-    private let onFailure: @Sendable () -> Void
+    private let onFailure: @Sendable (HostMediaSession.Failure) -> Void
     private let onControl: (@Sendable (ControlInput) -> Void)?
     private let gathering: AsyncStream<Void>
     private let continuation: AsyncStream<Void>.Continuation
@@ -188,7 +189,8 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     private let control = ControlInputGate()
     private var onChannelOpen: (@Sendable () -> Void)?
 
-    init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Void)?, onFailure: @escaping @Sendable () -> Void) {
+    init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Void)?,
+         onFailure: @escaping @Sendable (HostMediaSession.Failure) -> Void) {
         self.route = route
         self.onControl = onControl
         self.onFailure = onFailure
@@ -221,13 +223,13 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
 
     func enableControl(revision: UInt64) -> Bool { control.enable(revision: revision) }
 
-    private func fail() {
+    private func fail(_ reason: HostMediaSession.Failure) {
         let notify = lock.withLock {
             guard !closed, !failureNotified else { return false }
             failureNotified = true
             return true
         }
-        if notify { control.close(); route.close(); onFailure() }
+        if notify { control.close(); route.close(); onFailure(reason) }
     }
 
     func dataChannelDidChangeState(_ dataChannel: LKRTCDataChannel) {
@@ -235,19 +237,19 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
             let callback = lock.withLock { closed ? nil : onChannelOpen }
             callback?()
         } else if dataChannel.readyState == .closing || dataChannel.readyState == .closed {
-            fail()
+            fail(.connection)
         }
     }
 
     func dataChannel(_ dataChannel: LKRTCDataChannel, didReceiveMessageWith buffer: LKRTCDataBuffer) {
         controlDeliveryLock.withLock {
             guard route.isAllowed else {
-                if !route.captureEnded { fail() }
+                if !route.captureEnded { fail(.media) }
                 return
             }
-            guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(); return }
+            guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(.media); return }
             let callback = lock.withLock { closed ? nil : onControl }
-            guard let callback else { fail(); return }
+            guard let callback else { fail(.media); return }
             callback(input)
         }
     }
@@ -264,12 +266,12 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     }
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
         if newState == .failed || newState == .disconnected {
-            fail()
+            fail(.connection)
         }
     }
     @objc(peerConnection:didChangeConnectionState:)
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCPeerConnectionState) {
         if newState == .connected { route.connected() }
-        else if newState == .failed || newState == .disconnected { fail() }
+        else if newState == .failed || newState == .disconnected { fail(.connection) }
     }
 }
