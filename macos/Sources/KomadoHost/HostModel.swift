@@ -1095,8 +1095,7 @@ final class HostModel: ObservableObject {
                     let hit = ControlWindowSnapshot.at(point)
                     if window.permits(point: point, hit: hit, windows: windows) {
                         allowed = true
-                    } else if case let .click(click) = input, click.button == .left, click.count == 1,
-                              mapping.sourceSize != nil, hit?.processID == current.processID,
+                    } else if mapping.sourceSize != nil, hit?.processID == current.processID,
                               let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID) {
                         allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
                                                                focusedElement: owner.element, windows: windows)
