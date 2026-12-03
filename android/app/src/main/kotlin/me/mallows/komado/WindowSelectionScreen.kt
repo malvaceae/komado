@@ -18,9 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,7 @@ internal fun WindowSelectionScreen(
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
     val compact = shortLandscape || maxHeight < 480.dp
     val limitedHeight = shortLandscape && maxHeight < 160.dp
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     val cardHeight = when {
         limitedHeight -> 72.dp
         compact -> 92.dp
@@ -104,16 +108,17 @@ internal fun WindowSelectionScreen(
     }) { padding ->
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (shortLandscape && onRetry == null) {
-                Column(Modifier.fillMaxWidth(0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.fillMaxWidth(if (largeText) 0.30f else 0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) {
                     if (!limitedHeight) {
                         Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(bottom = 8.dp))
                     }
-                    ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.fillMaxWidth(), showIcon = false)
+                    ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.fillMaxWidth(), compact = true)
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-            LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.weight(1f).fillMaxHeight().wrapContentWidth().widthIn(max = 720.dp),
+            LazyVerticalGrid(columns = if (largeText) GridCells.Adaptive(240.dp) else GridCells.Fixed(3),
+                modifier = Modifier.weight(1f).fillMaxHeight().wrapContentWidth().widthIn(max = 720.dp),
                 contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp, vertical = if (compact) 4.dp else 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (notice != null || onRetry != null) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -149,38 +154,61 @@ internal fun WindowSelectionScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(visible, key = { it.id }) { window ->
-                    Box(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().heightIn(min = cardHeight).clickable(enabled = !loading) { onWindow(window) }
-                            .padding(horizontal = 4.dp, vertical = cardPadding), horizontalAlignment = Alignment.CenterHorizontally) {
-                            val icon = icons[window.applicationId]
-                            if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(iconSize))
-                            else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(iconSize),
-                                tint = MaterialTheme.colorScheme.primary)
-                            Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = if (limitedHeight) 4.dp else 8.dp), textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (canControl) {
-                            var expanded by remember(window.id) { mutableStateOf(false) }
-                            Box(Modifier.align(Alignment.TopEnd)) {
-                                IconButton(onClick = { expanded = true }, enabled = !loading, modifier = Modifier.size(32.dp)) {
-                                    Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title))
-                                }
-                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                    listOf(R.string.window_minimize to WindowAction.MINIMIZE, R.string.window_restore to WindowAction.RESTORE,
-                                        R.string.window_close to WindowAction.CLOSE).forEach { (label, action) ->
-                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                            expanded = false
-                                            onWindowAction(window, action)
-                                        })
-                                    }
-                                }
+                    val icon = icons[window.applicationId]
+                    val actions: @Composable (() -> Unit)? = if (canControl) {
+                        { WindowActions(enabled = !loading, compact = !largeText, onAction = { onWindowAction(window, it) }) }
+                    } else null
+                    val select = Modifier.fillMaxWidth().clickable(enabled = !loading) { onWindow(window) }
+                    if (largeText) {
+                        ListItem(
+                            headlineContent = { Text(window.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(window.application, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingContent = { WindowIcon(icon, Modifier.size(24.dp)) },
+                            trailingContent = actions,
+                            modifier = select,
+                        )
+                    } else {
+                        Box(Modifier.fillMaxWidth()) {
+                            Column(select.heightIn(min = cardHeight).padding(horizontal = 4.dp, vertical = cardPadding),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                WindowIcon(icon, Modifier.size(iconSize))
+                                Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = if (limitedHeight) 4.dp else 8.dp),
+                                    textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                            if (actions != null) Box(Modifier.align(Alignment.TopEnd)) { actions() }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WindowIcon(icon: Bitmap?, modifier: Modifier) {
+    if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = modifier)
+    else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = modifier,
+        tint = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun WindowActions(enabled: Boolean, compact: Boolean, onAction: (WindowAction) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = enabled, modifier = if (compact) Modifier.size(32.dp) else Modifier) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            listOf(R.string.window_minimize to WindowAction.MINIMIZE, R.string.window_restore to WindowAction.RESTORE,
+                R.string.window_close to WindowAction.CLOSE).forEach { (label, action) ->
+                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                    expanded = false
+                    onAction(action)
+                })
             }
         }
     }
@@ -196,11 +224,14 @@ private fun ConnectedStatus() {
 }
 
 @Composable
-private fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifier: Modifier, showIcon: Boolean = true) {
+private fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifier: Modifier, compact: Boolean = false) {
     val keyboard = LocalSoftwareKeyboardController.current
-    TextField(value = query, onValueChange = onChange, modifier = modifier,
-        singleLine = true, label = { Text(stringResource(R.string.application_search)) },
-        leadingIcon = if (showIcon) ({ Icon(painterResource(R.drawable.ic_search), contentDescription = null) }) else null,
+    val label = stringResource(R.string.application_search)
+    TextField(value = query, onValueChange = onChange,
+        modifier = if (compact) modifier.semantics { contentDescription = label } else modifier,
+        singleLine = true, label = if (compact) null else ({ Text(label) }),
+        placeholder = if (compact) ({ Text(stringResource(R.string.search)) }) else null,
+        leadingIcon = if (compact) null else ({ Icon(painterResource(R.drawable.ic_search), contentDescription = null) }),
         shape = MaterialTheme.shapes.large,
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
