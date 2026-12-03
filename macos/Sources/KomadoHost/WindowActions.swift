@@ -5,6 +5,18 @@ import ScreenCaptureKit
 
 @MainActor
 enum WindowActions {
+    @MainActor
+    private final class WindowCandidate {
+        let element: AXUIElement
+        let bounds: CGRect?
+        lazy var title: String? = WindowActions.attribute(kAXTitleAttribute, of: element)
+
+        init(_ element: AXUIElement) {
+            self.element = element
+            bounds = accessibleWindowBounds(of: element)
+        }
+    }
+
     static func perform(_ action: WindowAction, window: SCWindow, windows: [SCWindow]) -> Bool {
         guard let element = element(for: window, among: windows) else { return false }
         switch action {
@@ -25,16 +37,17 @@ enum WindowActions {
         guard let owner = window.owningApplication, owner.processID > 0,
               let elements = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)) else { return nil }
         return element(for: window, owner: owner, owned: windows.filter { $0.owningApplication?.processID == owner.processID },
-                       elements: elements)
+                       candidates: elements.map(WindowCandidate.init))
     }
 
     static func visibleElements(processID: Int32, among windows: [SCWindow]) -> [CGWindowID: AXUIElement] {
         let owned = windows.filter { $0.owningApplication?.processID == processID }
         guard let owner = owned.first?.owningApplication,
               let elements = accessibleWindows(of: AXUIElementCreateApplication(processID)) else { return [:] }
+        let candidates = elements.map(WindowCandidate.init)
         var visible: [CGWindowID: AXUIElement] = [:]
         for window in owned where window.isOnScreen {
-            visible[window.windowID] = element(for: window, owner: owner, owned: owned, elements: elements)
+            visible[window.windowID] = element(for: window, owner: owner, owned: owned, candidates: candidates)
         }
         return visible
     }
@@ -53,19 +66,18 @@ enum WindowActions {
     }
 
     private static func element(for window: SCWindow, owner: SCRunningApplication, owned: [SCWindow],
-                                elements: [AXUIElement]) -> AXUIElement? {
+                                candidates: [WindowCandidate]) -> AXUIElement? {
         let sameFrame = owned.filter { $0.frame == window.frame }
         guard sameFrame.contains(where: { $0.windowID == window.windowID }) else { return nil }
-        let matches = elements.filter { accessibleWindowBounds(of: $0) == window.frame }
-        if sameFrame.count == 1, matches.count == 1 { return matches[0] }
+        let matches = candidates.filter { $0.bounds == window.frame }
+        if sameFrame.count == 1, matches.count == 1 { return matches[0].element }
 
         // Mission Controlでは収録側の座標がプレビューに合わせて変わる。
         guard let title = window.title, !title.isEmpty else { return nil }
-        let candidates = matches.isEmpty ? elements : matches
         let possibleWindows = matches.isEmpty ? owned : sameFrame
-        let titled = candidates.compactMap { element -> (AXUIElement, String)? in
-            guard let label: String = attribute(kAXTitleAttribute, of: element) else { return nil }
-            return (element, label)
+        let titled = (matches.isEmpty ? candidates : matches).compactMap { candidate -> (AXUIElement, String)? in
+            guard let label = candidate.title else { return nil }
+            return (candidate.element, label)
         }
         let exact = titled.filter { $0.1 == title }
         if !exact.isEmpty {

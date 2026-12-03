@@ -8,6 +8,88 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowActionsTests: XCTestCase {
+    @MainActor func testVisibleWindowsReuseAccessibilityFrames() async throws {
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
+            throw XCTSkip("Accessibility, screen capture and an active display are required")
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.environment = ProcessInfo.processInfo.environment.merging(["KOMADO_WINDOW_LOOKUP_TEST": directory.path]) { _, test in test }
+        helper.arguments = ["-e", #"""
+            import AppKit
+            final class ProbeWindow: NSWindow {
+                static var frameReads = 0
+                override func accessibilityFrame() -> NSRect {
+                    Self.frameReads += 1
+                    return super.accessibilityFrame()
+                }
+            }
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let windows = (0..<16).map { index in
+                let x = 100 + CGFloat(index < 4 ? 0 : index) * 14
+                let window = ProbeWindow(contentRect: NSRect(x: x, y: 110, width: 320, height: 240),
+                                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                window.title = "Komado lookup fixture \(index)"
+                window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                window.orderBack(nil)
+                window.display()
+                return window
+            }
+            let test = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KOMADO_WINDOW_LOOKUP_TEST"]!)
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+                let reset = test.appending(path: "reset")
+                if FileManager.default.fileExists(atPath: reset.path) {
+                    ProbeWindow.frameReads = 0
+                    try? FileManager.default.removeItem(at: reset)
+                }
+                let report = test.appending(path: "report")
+                if FileManager.default.fileExists(atPath: report.path) {
+                    try? Data(String(ProbeWindow.frameReads).utf8).write(to: test.appending(path: "count"), options: .atomic)
+                    try? FileManager.default.removeItem(at: report)
+                }
+            }
+            withExtendedLifetime(windows) { app.run() }
+            """#]
+        try helper.run()
+        defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
+        let pid = helper.processIdentifier
+        var windows: [SCWindow] = []
+        for _ in 0..<100 {
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+            windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.isOnScreen && $0.frame.width == 320 }
+            if windows.count == 16 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(windows.count, 16)
+
+        let reset = directory.appending(path: "reset")
+        try Data().write(to: reset)
+        for _ in 0..<40 where FileManager.default.fileExists(atPath: reset.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reset.path))
+        let matches = WindowActions.visibleElements(processID: pid, among: windows)
+        try Data().write(to: directory.appending(path: "report"))
+        let count = directory.appending(path: "count")
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: count.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let reads = try XCTUnwrap(Int(String(contentsOf: count, encoding: .utf8)))
+        XCTAssertGreaterThan(reads, 0)
+        XCTAssertLessThanOrEqual(reads, windows.count * 4)
+        XCTAssertEqual(matches.count, windows.count)
+        for window in windows {
+            let element = try XCTUnwrap(matches[window.windowID])
+            var title: CFTypeRef?
+            XCTAssertEqual(AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title), .success)
+            XCTAssertEqual(title as? String, window.title)
+        }
+    }
+
     @MainActor func testClosingAnUnresponsiveWindowReturnsBeforeTheAppRecovers() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
             throw XCTSkip("Accessibility, screen capture and an active display are required")
