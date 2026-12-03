@@ -1023,7 +1023,7 @@ final class HostModel: ObservableObject {
             let allowed: Bool
             switch input {
             case .text, .key:
-                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil || plainEscape) {
+                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true) {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
                                                            focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
                     if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
