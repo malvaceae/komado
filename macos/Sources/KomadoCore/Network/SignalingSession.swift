@@ -372,8 +372,8 @@ actor SignalingSession {
                         if changedWindows != nil { try notifyWindowsChanged() }
                         windowReconciliation = Task { [weak self] in
                             while !Task.isCancelled {
-                                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                                 await self?.reconcileWindows()
+                                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                             }
                         }
                         return
