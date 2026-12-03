@@ -945,6 +945,9 @@ final class HostModel: ObservableObject {
         guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
+        let plainEscape: Bool
+        if case let .key(key) = input { plainEscape = key.key == .escape && key.modifiers == 0 }
+        else { plainEscape = false }
         guard mediaTarget?.isControl == true,
               sharingScreen, NSApplication.shared.isProtectedDataAvailable,
               consoleStatus(),
@@ -993,6 +996,7 @@ final class HostModel: ObservableObject {
         }
         let geometry: CaptureGeometry
         var textWindow: (element: AXUIElement, resolvedSheet: Bool)?
+        var sheetWindow: AXUIElement?
         if let window = controlWindow {
             guard let windows = ControlWindowSnapshot.onScreen() else {
                 if let confirmedText { rejectText(confirmedText, route: route, id: id) }
@@ -1021,10 +1025,11 @@ final class HostModel: ObservableObject {
             let allowed: Bool
             switch input {
             case .text, .key:
-                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil) {
+                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil || plainEscape) {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
                                                            focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
                     if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
+                    if allowed, plainEscape, focused.resolvedSheet { sheetWindow = focused.element }
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
                 if let coordinate, let mapping,
@@ -1119,7 +1124,12 @@ final class HostModel: ObservableObject {
                     textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
                 }
                 textPosted = textInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
-            case let (.key(key), _): _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
+            case let (.key(key), _):
+                if let sheetWindow {
+                    if !FocusedWindow.cancelAttachedSheet(of: sheetWindow) { mediaSession?.notifyInputBlocked(.keyboardKey) }
+                } else {
+                    _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
+                }
             case let (.scroll(scroll), mapping?): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let (.drag(drag), mapping?): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
             case let (.move(move), mapping?): _ = moveDispatcher?.send(move, geometry: geometry, mapping: mapping, sessionAllowed: true)

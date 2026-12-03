@@ -86,6 +86,54 @@ enum FocusedWindow {
         return AXUIElementSetAttributeValue(field, selectedText, text as CFString) == .success
     }
 
+    static func cancelAttachedSheet(of window: AXUIElement) -> Bool {
+        guard let pid = processID(of: window), let sheet = focusedSheet(of: window, processID: pid) else { return false }
+        var actions: CFArray?
+        if AXUIElementCopyActionNames(sheet, &actions) == .success,
+           let names = actions as? [String], names.contains(kAXCancelAction) {
+            guard let focused = focusedSheet(of: window, processID: pid), CFEqual(focused, sheet) else { return false }
+            return AXUIElementPerformAction(sheet, kAXCancelAction as CFString) == .success
+        }
+        guard let button = element(kAXCancelButtonAttribute, of: sheet) ?? savePanelCancelButton(of: sheet),
+              role(of: button) == kAXButtonRole as String, processID(of: button) == pid,
+              let focused = focusedSheet(of: window, processID: pid), CFEqual(focused, sheet) else { return false }
+        return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
+    private static func focusedSheet(of window: AXUIElement, processID pid: Int32) -> AXUIElement? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let sheet = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              role(of: sheet) == kAXSheetRole as String,
+              let owner = windowOwningSheet(sheet), CFEqual(owner, window),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return sheet
+    }
+
+    private static func savePanelCancelButton(of sheet: AXUIElement) -> AXUIElement? {
+        // 標準の保存パネルはキャンセルボタンの識別子を公開する。
+        guard string(kAXIdentifierAttribute, of: sheet) == "save-panel" else { return nil }
+        var pending = [sheet]
+        var visited: Set<AXUIElement> = []
+        var match: AXUIElement?
+        while let parent = pending.popLast() {
+            guard visited.insert(parent).inserted else { continue }
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(parent, kAXChildrenAttribute as CFString, &value) == .success,
+                  let children = value as? [AXUIElement] else { continue }
+            for child in children {
+                let childRole = role(of: child)
+                if childRole == kAXButtonRole as String {
+                    guard string(kAXIdentifierAttribute, of: child) == "CancelButton" else { continue }
+                    if let match, !CFEqual(match, child) { return nil }
+                    match = child
+                } else if childRole != kAXWindowRole as String, childRole != kAXSheetRole as String {
+                    pending.append(child)
+                }
+            }
+        }
+        return match
+    }
+
     // メニューとポップオーバーにはAXWindowがない場合がある。
     static func processID(at point: CGPoint) -> Int32? {
         guard let hit = element(at: point) else { return nil }
@@ -133,8 +181,12 @@ enum FocusedWindow {
     }
 
     private static func role(of item: AXUIElement) -> String? {
+        string(kAXRoleAttribute, of: item)
+    }
+
+    private static func string(_ name: String, of item: AXUIElement) -> String? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &value) == .success else { return nil }
+        guard AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success else { return nil }
         return value as? String
     }
 
