@@ -8,6 +8,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
 
 internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
@@ -52,6 +54,13 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         input.showSoftInput(this, 0)
     }
 
+    fun isKeyboardVisible() = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+    fun hideKeyboard() {
+        val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        input.hideSoftInputFromWindow(windowToken, 0)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (closed || current?.hasComposition() == true) { rawText.reset(); return super.onKeyDown(keyCode, event) }
         val chord = HardwareKeyMapper.map(event)
@@ -75,8 +84,7 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         rawText.reset()
         current?.closeConnection()
         current = null
-        val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        input.hideSoftInputFromWindow(windowToken, 0)
+        hideKeyboard()
         clearFocus()
     }
 }

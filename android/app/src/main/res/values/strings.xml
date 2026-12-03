@@ -31,7 +31,6 @@
     <string name="more">その他</string>
     <string name="direct_touch_mode">直接タッチモード</string>
     <string name="trackpad_mode">トラックパッドモード</string>
-    <string name="shortcut_key">英数字キー</string>
     <string name="modifier_command">Command</string>
     <string name="modifier_option">Option</string>
     <string name="modifier_control">Control</string>
