@@ -41,7 +41,12 @@ final class WindowCatalogTests: XCTestCase {
         }
         let standardID = try XCTUnwrap(windows.first { $0.frame.width == 320 }).windowID
         let overlayID = try XCTUnwrap(windows.first { $0.frame.width == 100 }).windowID
-        let catalog = try await WindowCatalog.all()
+        var catalog: [WindowSelection] = []
+        for _ in 0..<30 {
+            catalog = try await WindowCatalog.all()
+            if catalog.contains(where: { $0.info.id == standardID || $0.info.id == overlayID }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
         XCTAssertEqual(catalog.first { $0.info.id == standardID }?.info.title, "タイトルなし")
         XCTAssertFalse(catalog.contains { $0.info.id == overlayID })
     }
