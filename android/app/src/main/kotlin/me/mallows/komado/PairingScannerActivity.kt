@@ -16,28 +16,38 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LiveData
@@ -65,49 +75,14 @@ class PairingScannerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         preview = PreviewView(this).apply {
-            scaleType = PreviewView.ScaleType.FIT_CENTER
+            // カメラ映像の拡大が隣の説明やボタンに重ならないようにする。
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
         }
         setContent {
             KomadoTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-                        Text(stringResource(R.string.scan_title), style = MaterialTheme.typography.headlineSmall)
-                        val message = if (status == R.string.camera_permission_denied && !canRequestCamera) {
-                            R.string.camera_permission_settings
-                        } else status
-                        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                        when (status) {
-                            R.string.camera_permission_denied -> Button(onClick = {
-                                if (canRequestCamera) {
-                                    cameraPermission.launch(Manifest.permission.CAMERA)
-                                } else {
-                                    startActivity(appSettingsIntent())
-                                }
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
-                            }
-                            R.string.camera_unavailable -> Button(onClick = {
-                                releaseCamera()
-                                startCamera()
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.retry_camera))
-                            }
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (status != R.string.camera_permission_denied) {
-                                AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize()
-                                    .alpha(if (status == R.string.camera_unavailable) 0f else 1f))
-                            }
-                            if (status == R.string.scan_pairing_instruction) {
-                                Box(Modifier.size(220.dp).border(2.dp, Color.White, RoundedCornerShape(16.dp)))
-                            }
-                        }
-                        OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                            Text(stringResource(R.string.cancel))
-                        }
-                    }
+                    ScannerScreen()
                 }
             }
         }
@@ -115,6 +90,82 @@ class PairingScannerActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> startCamera()
             savedInstanceState == null -> cameraPermission.launch(Manifest.permission.CAMERA)
             else -> showCameraPermissionRequired()
+        }
+    }
+
+    @Composable
+    private fun ScannerScreen() {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+            val showsCamera = status != R.string.camera_permission_denied && status != R.string.camera_unavailable
+            if (showsCamera && maxWidth > maxHeight) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CameraPreview(Modifier.weight(1f).fillMaxHeight())
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                            ScannerInstructions(MaterialTheme.typography.titleLarge)
+                        }
+                        CancelButton()
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    if (showsCamera) {
+                        ScannerInstructions()
+                        CameraPreview(Modifier.weight(1f).fillMaxWidth())
+                    } else {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            ScannerInstructions()
+                        }
+                    }
+                    CancelButton()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ScannerInstructions(titleStyle: TextStyle = MaterialTheme.typography.headlineSmall) {
+        Text(stringResource(R.string.scan_title), style = titleStyle.copy(lineBreak = LineBreak.Heading))
+        val message = if (status == R.string.camera_permission_denied && !canRequestCamera) {
+            R.string.camera_permission_settings
+        } else status
+        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+        when (status) {
+            R.string.camera_permission_denied -> Button(onClick = {
+                if (canRequestCamera) {
+                    cameraPermission.launch(Manifest.permission.CAMERA)
+                } else {
+                    startActivity(appSettingsIntent())
+                }
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
+            }
+            R.string.camera_unavailable -> Button(onClick = {
+                releaseCamera()
+                startCamera()
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.retry_camera))
+            }
+        }
+    }
+
+    @Composable
+    private fun CameraPreview(modifier: Modifier) {
+        Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+            AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+            if (status == R.string.scan_pairing_instruction) {
+                Box(Modifier.padding(12.dp).sizeIn(maxWidth = 220.dp, maxHeight = 220.dp)
+                    .aspectRatio(1f).border(2.dp, Color.White, RoundedCornerShape(16.dp)))
+            }
+        }
+    }
+
+    @Composable
+    private fun CancelButton() {
+        OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+            Text(stringResource(R.string.cancel))
         }
     }
 

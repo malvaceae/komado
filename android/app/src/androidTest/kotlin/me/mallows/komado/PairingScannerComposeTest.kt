@@ -1,6 +1,8 @@
 package me.mallows.komado
 
 import android.Manifest
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
@@ -12,28 +14,49 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class PairingScannerComposeTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun cameraPreviewAndCancel() {
+    @Test fun cameraPreviewAndCancel() = checkPreviewAndCancel(landscape = false)
+
+    @Test fun landscapeKeepsCameraBesideTheControls() = checkPreviewAndCancel(landscape = true)
+
+    private fun checkPreviewAndCancel(landscape: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val permission = instrumentation.uiAutomation.executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
         ParcelFileDescriptor.AutoCloseInputStream(permission).use { it.readBytes() }
         ActivityScenario.launch(PairingScannerActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            val cameraLocation = IntArray(2)
+            var cameraWidth = 0
             compose.waitUntil(20_000) {
                 var streaming = false
                 scenario.onActivity { activity ->
-                    val preview = findPreview(activity.window.decorView)
-                    streaming = preview?.previewStreamState?.value == PreviewView.StreamState.STREAMING
+                    val preview = findPreview(activity.window.decorView) ?: return@onActivity
+                    streaming = activity.resources.configuration.orientation == orientation &&
+                        preview.previewStreamState.value == PreviewView.StreamState.STREAMING
+                    if (streaming) {
+                        preview.getLocationInWindow(cameraLocation)
+                        cameraWidth = preview.width
+                    }
                 }
                 streaming
             }
             compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.cancel)).assertIsDisplayed().performClick()
+            val cancel = compose.onNodeWithText(context.getString(R.string.cancel)).assertIsDisplayed()
+            if (landscape) {
+                val bounds = cancel.fetchSemanticsNode().boundsInWindow
+                assertTrue(cameraLocation[0] + cameraWidth <= bounds.left || bounds.right <= cameraLocation[0])
+            }
+            cancel.performClick()
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
