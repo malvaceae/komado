@@ -27,7 +27,7 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 
 @MainActor
 final class DisplayCapture {
-    enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable }
+    enum CaptureError: Error { case permissionRequired, invalidDimensions, targetUnavailable, startTimedOut }
     enum StopReason: Sendable {
         case sourceUnavailable, audioUnavailable, userStopped, permissionRequired, failed
 
@@ -127,15 +127,19 @@ final class DisplayCapture {
                                        sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.audio"))
         }
         do {
-            try await stream.startCapture()
-            if Task.isCancelled {
-                bridge.deactivate()
-                try? await stopCapture(stream)
-                throw CancellationError()
+            try await captureCompletion(timeoutError: .startTimedOut, lateSuccess: { [weak stream] in
+                if let stream { try? await stopCapture(stream) }
+            }) {
+                stream.startCapture(completionHandler: $0)
             }
+            try Task.checkCancellation()
             return DisplayCapture(stream: stream, bridge: bridge, configuration: configuration)
         } catch {
             bridge.deactivate()
+            switch error {
+            case is CancellationError, CaptureError.startTimedOut: try? await stopCapture(stream)
+            default: break
+            }
             throw error
         }
     }
@@ -149,14 +153,25 @@ final class DisplayCapture {
     }
 
     private static func stopCapture(_ stream: SCStream) async throws {
-        // ScreenCaptureKitの終了通知が届かない場合も、次の共有を始められるようにする。
-        let completion = AsyncThrowingStream<Void, Error> { reply in
+        try await captureCompletion { stream.stopCapture(completionHandler: $0) }
+    }
+
+    private static func captureCompletion(timeoutError: CaptureError? = nil,
+                                          lateSuccess: (@MainActor @Sendable () async -> Void)? = nil,
+                                          _ request: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
+        // ScreenCaptureKitが完了通知を返さない場合も、収録の切り替えを続けられるようにする。
+        let completion = AsyncThrowingStream<Void, Error>(bufferingPolicy: .bufferingOldest(1)) { reply in
             let deadline = Task {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                reply.finish()
+                reply.finish(throwing: timeoutError)
             }
             reply.onTermination = { _ in deadline.cancel() }
-            stream.stopCapture { error in reply.finish(throwing: error) }
+            request { error in
+                if error == nil, case .terminated = reply.yield(()), let lateSuccess {
+                    Task { await lateSuccess() }
+                }
+                reply.finish(throwing: error)
+            }
         }
         var iterator = completion.makeAsyncIterator()
         _ = try await iterator.next()
