@@ -27,14 +27,14 @@ final class HostModelTests: XCTestCase {
                               accessibilityStatus: { false }, accessibilityPrompt: {})
         XCTAssertFalse(model.networkReady)
         await model.start()
-        XCTAssertEqual(model.error, .noAddress)
+        XCTAssertNil(model.error)
         XCTAssertTrue(model.restoreListening)
         XCTAssertTrue(model.waitingForNetwork)
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
         XCTAssertFalse(model.ready)
 
         model.requestAccessibilityPermission()
-        XCTAssertEqual(model.error, .noAddress)
+        XCTAssertNil(model.error)
         XCTAssertTrue(model.waitingForNetwork)
 
         await model.stop()
@@ -67,8 +67,8 @@ final class HostModelTests: XCTestCase {
         settings.set(deviceID.uuidString, forKey: "resumeDeviceID")
         settings.set(true, forKey: "restoreListening")
         let restored = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
-        try await waitFor { restored.ready || restored.error != nil }
-        if restored.error == .noAddress { throw XCTSkip("No active local interface") }
+        try await waitFor { restored.ready || restored.waitingForNetwork || restored.error != nil }
+        if restored.waitingForNetwork { throw XCTSkip("No active local interface") }
         XCTAssertNil(restored.error)
         XCTAssertTrue(restored.running)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), deviceID.uuidString)
@@ -239,7 +239,7 @@ final class HostModelTests: XCTestCase {
         model.createIdentity()
         XCTAssertNotNil(model.fingerprint)
         await model.start()
-        if model.error == .noAddress { throw XCTSkip("No active local interface") }
+        if model.waitingForNetwork { throw XCTSkip("No active local interface") }
         try await waitFor { model.ready || model.error != nil }
         XCTAssertNil(model.error)
         XCTAssertTrue(model.ready)

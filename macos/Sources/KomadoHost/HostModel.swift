@@ -22,7 +22,6 @@ enum HostError: String {
     case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
     case identityMissing = "先にこのMacの確認情報を作成してください。"
     case pairingReset = "ペアリングをリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
-    case noAddress = "利用できるネットワークアドレスがありません。"
     case listener = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
     case invitation = "ペアリング情報を作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
@@ -42,7 +41,7 @@ final class HostModel: ObservableObject {
     }
     @Published private(set) var restoreListening: Bool
     @Published private(set) var ready = false
-    var waitingForNetwork: Bool { restoreListening && !ready && error == .noAddress }
+    @Published private(set) var waitingForNetwork = false
     @Published private(set) var busy = false
     @Published private(set) var addresses: [String] = []
     @Published private(set) var pairingEndpoints: [PairingEndpoint] = []
@@ -260,6 +259,7 @@ final class HostModel: ObservableObject {
         busy = true
         defer { busy = false }
         error = nil
+        waitingForNetwork = false
         do {
             guard let identity = try identityStore.load() else {
                 error = .identityMissing
@@ -269,7 +269,7 @@ final class HostModel: ObservableObject {
             settings.set(true, forKey: Self.restoreListeningKey)
             let selected = try selectBindings()
             guard !selected.isEmpty else {
-                error = .noAddress
+                waitingForNetwork = true
                 return
             }
             let run = UUID()
@@ -308,7 +308,8 @@ final class HostModel: ObservableObject {
 
     private func stopListening() async {
         restoreListening = false
-        if error == .noAddress || error == .listener { error = nil }
+        waitingForNetwork = false
+        if error == .listener { error = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let peer = mediaSession
@@ -431,7 +432,7 @@ final class HostModel: ObservableObject {
         }
         guard running, let server else { return }
         guard let available = try? selectBindings() else { return }
-        if restoreListening && available.isEmpty && (error == nil || error == .listener) { error = .noAddress }
+        waitingForNetwork = restoreListening && available.isEmpty
         await server.updateListeners(available)
     }
 
@@ -472,7 +473,7 @@ final class HostModel: ObservableObject {
             addresses = pairingEndpoints.map(\.displayName)
             ready = !pairingEndpoints.isEmpty
             if failed { error = .listener }
-            else if ready && (error == .listener || error == .noAddress) { error = nil }
+            else if ready && error == .listener { error = nil }
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device
