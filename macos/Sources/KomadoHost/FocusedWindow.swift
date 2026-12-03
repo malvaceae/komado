@@ -59,18 +59,30 @@ enum FocusedWindow {
         return (pid, bounds, focused, !CFEqual(current, focused))
     }
 
-    static func replaceSelectedTextInSheet(_ text: String, of window: AXUIElement) -> Bool? {
-        guard #available(macOS 14.2, *), let pid = processID(of: window) else { return nil }
+    static func replaceSelectedText(_ text: String, of window: AXUIElement, sheetOnly: Bool) -> Bool? {
+        if sheetOnly {
+            guard #available(macOS 14.2, *) else { return nil }
+        }
+        guard let pid = processID(of: window) else { return nil }
         let application = AXUIElementCreateApplication(pid)
-        guard let field = element(kAXFocusedUIElementAttribute, of: application), processID(of: field) == pid,
-              role(of: field) == kAXTextFieldRole as String,
-              let owner = windowAncestor(of: field, requiresSheet: true), CFEqual(owner, window) else { return nil }
-        var writable: DarwinBoolean = false
         let selectedText = kAXSelectedTextAttribute as CFString
-        guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
+        let target = element(kAXFocusedUIElementAttribute, of: application).flatMap { field -> AXUIElement? in
+            let fieldRole = role(of: field)
+            guard processID(of: field) == pid,
+                  fieldRole == kAXTextFieldRole as String || (!sheetOnly && fieldRole == kAXTextAreaRole as String),
+                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly), CFEqual(owner, window) else { return nil }
+            var writable: DarwinBoolean = false
+            guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
+            return field
+        }
+        if !sheetOnly {
+            guard let current = element(kAXFocusedWindowAttribute, of: application), let focused = windowOwningSheet(current),
+                  CFEqual(focused, window), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        }
+        guard let field = target else { return nil }
         guard let focused = element(kAXFocusedUIElementAttribute, of: application), CFEqual(focused, field),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        // 保存パネルはアプリとは別のプロセスでキーを受け取るため、欄を指定して文字を挿入する。
+        // フォーカスが移っても、文字の挿入先が変わらないよう入力欄を指定する。
         return AXUIElementSetAttributeValue(field, selectedText, text as CFString) == .success
     }
 

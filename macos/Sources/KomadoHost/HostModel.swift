@@ -1087,7 +1087,7 @@ final class HostModel: ObservableObject {
         var invalidDrag = false
         var executed = false
         var textPosted = false
-        var sheetTextInserted: Bool?
+        var textInserted: Bool?
         route.whileConnected {
             executed = true
             lastHandledControlSequence = input.sequence
@@ -1095,10 +1095,11 @@ final class HostModel: ObservableObject {
             case let .click(click): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let .text(text):
                 if let textWindow {
-                    let inserted = FocusedWindow.replaceSelectedTextInSheet(text.text, of: textWindow.element)
-                    sheetTextInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
+                    let inserted = FocusedWindow.replaceSelectedText(text.text, of: textWindow.element,
+                                                                    sheetOnly: controlWindow == nil || textWindow.resolvedSheet)
+                    textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
                 }
-                textPosted = sheetTextInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
+                textPosted = textInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
             case let .key(key): _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
             case let .scroll(scroll): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let .drag(drag): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
@@ -1107,7 +1108,7 @@ final class HostModel: ObservableObject {
             }
         }
         if !executed, route.captureEnded { return }
-        if let confirmedText, sheetTextInserted == false {
+        if let confirmedText, textInserted == false {
             rejectText(confirmedText, route: route, id: id)
             return
         }
