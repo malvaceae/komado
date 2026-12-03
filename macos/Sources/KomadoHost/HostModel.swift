@@ -948,7 +948,7 @@ final class HostModel: ObservableObject {
         guard mediaTarget?.isControl == true,
               sharingScreen, NSApplication.shared.isProtectedDataAvailable,
               consoleStatus(),
-              let mapping = capture?.frameMapping,
+              let capture,
               input.sequence > lastHandledControlSequence else {
             if mediaID == id, confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
             return
@@ -975,9 +975,15 @@ final class HostModel: ObservableObject {
             if !delivered, !route.captureEnded { mediaFailed(id: id) }
             return
         }
+        let coordinate = input.pointerCoordinate
+        let mapping = coordinate.flatMap { _ in capture.frameMapping }
+        if coordinate != nil, mapping == nil {
+            dragDispatcher?.cancel()
+            return
+        }
         if case let .drag(drag) = input {
             if drag.phase != .begin, dragDispatcher?.isDragging != true { return }
-        } else if input.pointerCoordinate != nil, dragDispatcher?.isDragging == true {
+        } else if coordinate != nil, dragDispatcher?.isDragging == true {
             // 別のクリックの押下と解放をドラッグ中のボタンに混ぜない。
             return
         }
@@ -999,8 +1005,10 @@ final class HostModel: ObservableObject {
                 return
             }
             if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
-            if resizedWindow != nil, input.pointerCoordinate != nil { return }
-            let bounds = input.pointerCoordinate == nil ? current.bounds : window.captureBounds(for: current, mapping: mapping, windows: windows)
+            if resizedWindow != nil, coordinate != nil { return }
+            let bounds: CGRect?
+            if let mapping { bounds = window.captureBounds(for: current, mapping: mapping, windows: windows) }
+            else { bounds = current.bounds }
             guard let bounds, let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
                 dragDispatcher?.cancel()
                 return
@@ -1019,7 +1027,7 @@ final class HostModel: ObservableObject {
                     if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
-                if let coordinate = input.pointerCoordinate,
+                if let coordinate, let mapping,
                    let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
                                                                     y: Double(coordinate.y) / 1_000_000),
                    let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
@@ -1068,7 +1076,7 @@ final class HostModel: ObservableObject {
                         if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
                     } else { allowed = false }
                 case .click, .scroll, .drag, .move:
-                    if let coordinate = input.pointerCoordinate,
+                    if let coordinate, let mapping,
                        let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
                                                                         y: Double(coordinate.y) / 1_000_000),
                        let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
@@ -1102,20 +1110,20 @@ final class HostModel: ObservableObject {
         route.whileConnected {
             executed = true
             lastHandledControlSequence = input.sequence
-            switch input {
-            case let .click(click): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case let .text(text):
+            switch (input, mapping) {
+            case let (.click(click), mapping?): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
+            case let (.text(text), _):
                 if let textWindow {
                     let inserted = FocusedWindow.replaceSelectedText(text.text, of: textWindow.element,
                                                                     sheetOnly: controlWindow == nil || textWindow.resolvedSheet)
                     textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
                 }
                 textPosted = textInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
-            case let .key(key): _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
-            case let .scroll(scroll): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case let .drag(drag): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
-            case let .move(move): _ = moveDispatcher?.send(move, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case .clipboard: break
+            case let (.key(key), _): _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true)
+            case let (.scroll(scroll), mapping?): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
+            case let (.drag(drag), mapping?): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
+            case let (.move(move), mapping?): _ = moveDispatcher?.send(move, geometry: geometry, mapping: mapping, sessionAllowed: true)
+            default: break
             }
         }
         if !executed, route.captureEnded { return }
