@@ -324,8 +324,8 @@ private struct HostView: View {
     private var addDeviceButton: some View {
         Button("端末を追加") {
             Task {
+                showingPairing = true
                 await model.issueInvitation()
-                if model.invitation != nil { showingPairing = true }
             }
         }
         .buttonStyle(.borderedProminent)
@@ -336,7 +336,10 @@ private struct HostView: View {
     private var pairingSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("端末を追加").font(.title2.bold())
-            if let invitation = model.invitation {
+            if !model.ready {
+                Text(model.error == .listener ? HostError.listener.rawValue : connectionDetail)
+                    .foregroundStyle(.secondary)
+            } else if let invitation = model.invitation, let image = pairingImage(invitation: invitation) {
                 Text("接続する端末のKomadoでQRコードを読み取ってください。")
                 Picker("接続先", selection: Binding(
                     get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
@@ -344,16 +347,14 @@ private struct HostView: View {
                 )) {
                     ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
                 }
-                if let image = pairingImage(invitation: invitation) {
-                    Image(decorative: image, scale: 1)
-                        .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
-                        .frame(width: 256, height: 256)
-                }
+                Image(decorative: image, scale: 1)
+                    .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+                    .frame(width: 256, height: 256)
                 Text("QRコードの有効期限は2分です。信頼できる端末で読み取ってください。")
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.busy {
                 ProgressView("QRコードを作成しています…")
-            } else if model.error == .invitation {
+            } else if model.error == .invitation || model.invitation != nil {
                 Text("QRコードを作成できませんでした。")
             } else {
                 Text("QRコードを再発行してください。")
