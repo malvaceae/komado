@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.text.format.DateUtils
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -28,11 +29,13 @@ import me.mallows.komado.security.DeviceSigningKey
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.security.KeyFactory
+import java.security.KeyStoreException
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
@@ -84,31 +87,66 @@ class MainActivityComposeTest {
 
     @Test fun registeredMacCanBeRemoved() {
         val activity = compose.activity
+        val scenario = compose.activityRule.scenario
+        val store = HostStore(activity)
         val id = UUID.randomUUID().toString()
         val name = "Test Mac ${id.take(8)}"
         val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}")
         val other = Host(UUID.randomUUID().toString(), "Other Mac", "127.0.0.1", pairing =
             Pairing(UUID.randomUUID().toString(), "CD".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
-        assertTrue(HostStore(activity).add(other))
+        assertTrue(store.add(other))
         createdHosts.add(other.id)
         val at = 1_700_000_000_000L
-        assertTrue(HostStore(activity).add(Host(id, name, "fd00::1", pairing = pairing, lastConnectedAt = at)))
+        val host = Host(id, name, "fd00::1", pairing = pairing, lastConnectedAt = at)
+        assertTrue(store.add(host))
         createdHosts.add(id)
-        compose.activityRule.scenario.recreate()
-        compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
-        compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
-        val formatted = DateUtils.formatDateTime(activity, at,
-            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
-        compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
-            .performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            runCatching { compose.onNodeWithText(activity.getString(R.string.delete_host_title)).assertIsDisplayed() }.isSuccess
+        val key = DeviceSigningKey(pairing.keyAlias)
+        val otherKey = DeviceSigningKey(requireNotNull(other.pairing).keyAlias)
+        key.getOrCreatePublicKeyDER()
+        otherKey.getOrCreatePublicKeyDER()
+        scenario.recreate()
+        compose.withRestoredOrientation(scenario) {
+            fun rotateTo(request: Int, orientation: Int) {
+                scenario.onActivity { it.requestedOrientation = request }
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
+            }
+            fun remove() = compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
+                .performScrollTo().performClick()
+            val settings = compose.onNode(hasText(activity.getString(R.string.host_settings)) and hasAnyAncestor(isDialog()))
+            val confirmation = compose.onNodeWithText(activity.getString(R.string.delete_paired_message, name))
+
+            rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
+            rotateTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            settings.assertIsDisplayed()
+            compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
+            val formatted = DateUtils.formatDateTime(activity, at,
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
+            compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
+            remove()
+            rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            confirmation.assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
+            settings.assertIsDisplayed()
+            assertTrue(store.load().contains(host))
+
+            remove()
+            confirmation.assertIsDisplayed()
+            val command = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK")
+            ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
+            settings.assertIsDisplayed()
+            assertTrue(store.load().contains(host))
+
+            remove()
+            assertTrue(store.recordConnection(host, at + 60_000))
+            compose.onNodeWithText(activity.getString(R.string.delete)).performClick()
+            settings.assertIsDisplayed()
+            compose.onNodeWithText(name).assertDoesNotExist()
         }
-        compose.onNodeWithText(activity.getString(R.string.delete)).performClick()
-        compose.onNodeWithText(name).assertDoesNotExist()
-        assertTrue(HostStore(activity).load().any { it.id == other.id })
+        assertEquals(listOf(other), store.load().filter { it.id in createdHosts })
+        assertThrows(KeyStoreException::class.java) { key.signChallenge(ByteArray(32)) }
+        assertTrue(otherKey.signChallenge(ByteArray(32)).isNotEmpty())
     }
 
     @Test fun completesAuthenticatedQrPairingAfterRotation() {

@@ -84,6 +84,10 @@ class MainActivity : ComponentActivity() {
         pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
         enableEdgeToEdge()
         refresh()
+        if (readable && savedInstanceState?.getBoolean(MANAGING_HOSTS) == true) {
+            val deleteHostId = savedInstanceState.getString(DELETE_HOST_ID)
+            dialog = hosts.firstOrNull { it.id == deleteHostId }?.let { HomeDialog.Delete(it) } ?: HomeDialog.Manage
+        }
         setContent {
             KomadoTheme {
                 HostHome()
@@ -112,6 +116,9 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_HOST_ID, pendingHostId)
+        val current = dialog
+        outState.putBoolean(MANAGING_HOSTS, current != null)
+        outState.putString(DELETE_HOST_ID, (current as? HomeDialog.Delete)?.host?.id)
     }
 
     private fun refresh() {
@@ -204,12 +211,14 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        when (val current = dialog) {
+        val current = dialog ?: return
+        val scroll = rememberScrollState()
+        when (current) {
             HomeDialog.Manage -> AlertDialog(
                 onDismissRequest = { dialog = null },
                 title = { Text(stringResource(R.string.host_settings)) },
                 text = {
-                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
                         if (hosts.isEmpty()) Text(stringResource(R.string.empty_hosts))
                         hosts.forEachIndexed { index, host ->
                             if (index > 0) HorizontalDivider()
@@ -237,13 +246,12 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
             )
             is HomeDialog.Delete -> AlertDialog(
-                onDismissRequest = { dialog = null },
+                onDismissRequest = { dialog = HomeDialog.Manage },
                 title = { Text(stringResource(R.string.delete_host_title)) },
                 text = { Text(if (current.host.pairing == null) current.host.name else getString(R.string.delete_paired_message, current.host.name)) },
                 confirmButton = { TextButton(onClick = { removeHost(current.host) }) { Text(stringResource(R.string.delete)) } },
-                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
+                dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
             )
-            null -> Unit
         }
     }
 
@@ -280,13 +288,15 @@ class MainActivity : ComponentActivity() {
                 if (runCatching { DeviceSigningKey(it.keyAlias).delete() }.isFailure) toast(R.string.key_delete_error)
             }
         } else toast(R.string.save_error)
-        dialog = null
         refresh()
+        dialog = if (readable) HomeDialog.Manage else null
     }
 
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
         const val PENDING_HOST_ID = "pendingHostId"
+        const val MANAGING_HOSTS = "managingHosts"
+        const val DELETE_HOST_ID = "deleteHostId"
     }
 }

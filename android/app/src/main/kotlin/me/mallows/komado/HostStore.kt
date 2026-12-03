@@ -31,8 +31,9 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
 
     fun remove(expected: Host): Boolean = synchronized(lock) {
         val current = read()
-        if (current.none { it == expected }) return false
-        write(current.filterNot { it.id == expected.id })
+        val host = current.firstOrNull { it.id == expected.id } ?: return false
+        if (host != expected.copy(lastConnectedAt = host.lastConnectedAt)) return false
+        write(current.filterNot { it.id == host.id })
     }
 
     private fun read(): List<Host> {

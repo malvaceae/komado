@@ -58,7 +58,8 @@ class HostStoreTest {
         assertTrue(store.recordConnection(host, 1_700_000_000_000))
         val connected = store.load().single()
         assertEquals(1_700_000_000_000L, connected.lastConnectedAt)
-        assertTrue(store.remove(connected))
+        assertFalse(store.remove(host.copy(port = host.port + 1)))
+        assertTrue(store.remove(host))
         assertFalse(store.recordConnection(host, 1_700_000_000_001))
         assertTrue(store.load().isEmpty())
     }
