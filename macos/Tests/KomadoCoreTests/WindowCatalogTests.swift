@@ -11,6 +11,11 @@ final class WindowCatalogTests: XCTestCase {
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
             throw XCTSkip("Screen capture, accessibility and an active display are required")
         }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let move = directory.appending(path: "move")
+        let moved = directory.appending(path: "moved")
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
         helper.arguments = ["-e", """
@@ -39,8 +44,16 @@ final class WindowCatalogTests: XCTestCase {
             }
             overlappingOverlay.setFrame(standard.frame, display: true)
             third.setFrame(second.frame, display: true)
-            app.run()
-            """]
+            let move = URL(fileURLWithPath: CommandLine.arguments.last!)
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+                Task { @MainActor in
+                    guard (try? FileManager.default.removeItem(at: move)) != nil else { return }
+                    standard.setFrame(standard.frame.offsetBy(dx: 72, dy: 0), display: true)
+                    try? Data().write(to: move.deletingLastPathComponent().appending(path: "moved"), options: .atomic)
+                }
+            }
+            withExtendedLifetime(timer) { app.run() }
+            """, move.path]
         try helper.run()
         defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
         var windows: [SCWindow] = []
@@ -113,6 +126,13 @@ final class WindowCatalogTests: XCTestCase {
         XCTAssertTrue(afterRecovery.contains { $0.info.id == standardID })
         XCTAssertFalse(afterRecovery.contains { $0.info.id == overlayID })
         XCTAssertFalse(afterRecovery.contains { $0.info.id == overlappingOverlayID })
+
+        try Data().write(to: move, options: .atomic)
+        for _ in 0..<50 where !FileManager.default.fileExists(atPath: moved.path) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+        XCTAssertEqual(try WindowCatalog.shareableWindow(for: pid, among: [standard])?.windowID, standardID)
     }
 
     @MainActor

@@ -40,6 +40,7 @@ public enum WindowCatalog {
                                        by: { $0.owningApplication?.processID })
         var policies: [Int32: NSApplication.ActivationPolicy] = [:]
         var geometry: [Int32: [(bounds: CGRect, element: AXUIElement)]] = [:]
+        var onScreen: [[String: Any]]?
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
         for window in windows {
@@ -54,8 +55,19 @@ public enum WindowCatalog {
             if title.isEmpty || needsStandardWindow || (!window.isOnScreen && (!hasNormalLayer || policy == .accessory)) {
                 guard canInspectWindows else { continue }
                 if geometry[processID] == nil { geometry[processID] = windowGeometry(for: processID) }
-                var matches = (geometry[processID] ?? []).lazy.compactMap { entry -> String? in
-                    guard entry.bounds == window.frame, let subrole = windowSubrole(entry.element),
+                let candidates = geometry[processID] ?? []
+                guard !candidates.isEmpty else { continue }
+                var bounds = window.frame
+                // 収録一覧に移動前の座標が残ることがあるため、表示中の通常ウインドウは現在位置で照合する。
+                if hasNormalLayer, window.isOnScreen {
+                    if onScreen == nil {
+                        onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                            as? [[String: Any]] ?? []
+                    }
+                    bounds = onScreenWindowBounds(id: window.windowID, processID: processID, in: onScreen ?? []) ?? bounds
+                }
+                var matches = candidates.lazy.compactMap { entry -> String? in
+                    guard entry.bounds == bounds, let subrole = windowSubrole(entry.element),
                           subrole == standardSubrole || (!needsStandardWindow &&
                             (subrole == kAXDialogSubrole as String || subrole == kAXFloatingWindowSubrole as String)) else { return nil }
                     return subrole
@@ -85,6 +97,15 @@ public enum WindowCatalog {
             guard let bounds = accessibleWindowBounds(of: window) else { return nil }
             return (bounds, window)
         }
+    }
+
+    private static func onScreenWindowBounds(id: CGWindowID, processID: Int32, in windows: [[String: Any]]) -> CGRect? {
+        guard let info = windows.first(where: {
+                  ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
+                      ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID
+              }),
+              let bounds = info[kCGWindowBounds as String] as? [String: Any] else { return nil }
+        return CGRect(dictionaryRepresentation: bounds as CFDictionary)
     }
 
     private static func windowSubrole(_ window: AXUIElement) -> String? {
