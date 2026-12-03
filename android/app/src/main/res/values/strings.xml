@@ -127,6 +127,7 @@
     <string name="capture_start_timeout">共有の開始を確認できませんでした。アプリを選び直してください。</string>
     <string name="retry_connection">接続し直す</string>
     <string name="retry_application_selection">アプリを選び直す</string>
+    <string name="resume_sharing">共有を再開</string>
     <string name="retry_view_only">表示だけで接続</string>
     <string name="retry_control">操作するために再接続</string>
     <string name="view_only_status">表示のみ</string>

@@ -147,7 +147,7 @@ class VideoActivity : ComponentActivity() {
         data class Application(val info: ApplicationInfo) : Selection
         data class Window(val info: WindowInfo, val viewOnly: Boolean = false) : Selection
     }
-    private var permissionRecoveryTarget: Selection? = null
+    private var recoveryTarget: Selection? = null
     private var sessionHost: Host? = null
     private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
     private var mediaRequested = false
@@ -164,6 +164,11 @@ class VideoActivity : ComponentActivity() {
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
+    private val backgroundTarget get() = selected.takeIf {
+        firstFrameShown && !remote.choosingTarget && remote.displayPicker == null && streamingApplicationPicker == null
+    }
+    private val backgroundRetry get() =
+        if (backgroundTarget == null) R.string.retry_application_selection else R.string.resume_sharing
     private val returningToApps get() = targetState?.returnToApps == true
     private var lastVideoTapSent = false
     private var firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
@@ -191,7 +196,8 @@ class VideoActivity : ComponentActivity() {
             active = false
             remote.ended = true
             sessionHost = host?.takeIf { it.pairing != null }
-            permissionRecoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET))
+            recoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET),
+                savedInstanceState.getBoolean(RECOVERY_VIEW_ONLY))
             remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
             if (sessionHost != null) {
                 remote.status = savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed)
@@ -259,7 +265,7 @@ class VideoActivity : ComponentActivity() {
                 onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
         val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
-        val recoveryTarget = decodeRecoveryTarget(recoveryData)
+        val recoveryTarget = decodeRecoveryTarget(recoveryData, intent.getBooleanExtra(RECOVERY_VIEW_ONLY, false))
         showingApplicationPicker = intent.getBooleanExtra(CHOOSE_APPLICATION, false) || (recoveryData != null && recoveryTarget == null)
         if (showingApplicationPicker) {
             setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), remote.status, onBack = { finish() }) } }
@@ -799,9 +805,9 @@ class VideoActivity : ComponentActivity() {
                         setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
                         finish()
                     }
-                } else reopenConnection(controlMode, target = permissionRecoveryTarget)
+                } else reopenConnection(controlMode, target = recoveryTarget)
             },
-            retryViewing = { reopenConnection(control = false, target = permissionRecoveryTarget) },
+            retryViewing = { reopenConnection(control = false, target = recoveryTarget) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
@@ -874,7 +880,8 @@ class VideoActivity : ComponentActivity() {
         if (isFinishing) return
         startActivity(Intent(this, VideoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT).putExtra(HOST_ID, host.id)
             .putExtra(CHOOSE_APPLICATION, target == null).putExtra(CONTROL_MODE, control).putExtra(WINDOW_QUERY, windowQuery)
-            .putExtra(RECOVERY_TARGET, target?.encodeRecoveryTarget()))
+            .putExtra(RECOVERY_TARGET, target?.encodeRecoveryTarget())
+            .putExtra(RECOVERY_VIEW_ONLY, (target as? Selection.Window)?.viewOnly == true))
         finish()
     }
 
@@ -885,13 +892,13 @@ class VideoActivity : ComponentActivity() {
         is Selection.Window -> SignalMessage.Windows(0, listOf(info))
     })
 
-    private fun decodeRecoveryTarget(data: ByteArray?): Selection? {
+    private fun decodeRecoveryTarget(data: ByteArray?, viewOnly: Boolean): Selection? {
         val message = data?.let { runCatching { SignalMessageCodec.decode(it) }.getOrNull() }
         return when (message) {
             SignalMessage.StartMedia -> Selection.Main
             is SignalMessage.Displays -> message.values.singleOrNull()?.let { Selection.Display(it) }
             is SignalMessage.Applications -> message.values.singleOrNull()?.let { Selection.Application(it) }
-            is SignalMessage.Windows -> message.values.singleOrNull()?.let { Selection.Window(it) }
+            is SignalMessage.Windows -> message.values.singleOrNull()?.let { Selection.Window(it, viewOnly) }
             else -> null
         }
     }
@@ -1109,7 +1116,7 @@ class VideoActivity : ComponentActivity() {
     private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
         val stoppedByHost = error is HostSessionEndedException && error.reason == HostSessionEndReason.HOST_STOPPED
         if (error is HostPermissionException && error.permission == HostPermission.ACCESSIBILITY) {
-            permissionRecoveryTarget = selected
+            recoveryTarget = selected
         }
         stopSession(failed = !stoppedByHost)
         remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
@@ -1257,15 +1264,20 @@ class VideoActivity : ComponentActivity() {
             textUnconfirmed -> R.string.text_delivery_unconfirmed
             else -> R.string.screen_closed
         }
-        val action = if (active) R.string.retry_application_selection else remote.retryLabel
+        val action = if (active) backgroundRetry else remote.retryLabel
+        val target = if (active) backgroundTarget else recoveryTarget
         outState.putInt(RECOVERY_STATUS, status)
         outState.putInt(RECOVERY_ACTION, action ?: 0)
         outState.putBoolean(TEXT_DELIVERY_UNCONFIRMED, textUnconfirmed)
-        outState.putByteArray(RECOVERY_TARGET, permissionRecoveryTarget?.encodeRecoveryTarget())
+        outState.putByteArray(RECOVERY_TARGET, target?.encodeRecoveryTarget())
+        outState.putBoolean(RECOVERY_VIEW_ONLY, (target as? Selection.Window)?.viewOnly == true)
     }
 
     override fun onStop() {
-        if (active) stopSession(failed = false, offerRetry = !isFinishing)
+        if (active) {
+            recoveryTarget = backgroundTarget
+            stopSession(failed = false, retryAction = backgroundRetry.takeUnless { isFinishing })
+        }
         super.onStop()
     }
 
@@ -1285,7 +1297,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun stopAfterAuthenticationFailure(message: Int?) {
-        stopSession(failed = true, offerRetry = message == null)
+        stopSession(failed = true, retryAction = R.string.retry_application_selection.takeIf { message == null })
         if (message != null) {
             remote.status = message
             remote.retryLabel = R.string.reregister_mac
@@ -1667,7 +1679,7 @@ class VideoActivity : ComponentActivity() {
         return sent
     }
 
-    private fun stopSession(failed: Boolean, offerRetry: Boolean = failed) {
+    private fun stopSession(failed: Boolean, retryAction: Int? = if (failed) R.string.retry_application_selection else null) {
         val wasSharing = firstFrameShown
         setFullscreen(false)
         showRemoteView()
@@ -1701,7 +1713,7 @@ class VideoActivity : ComponentActivity() {
         keyboard?.close()
         keyboard = null
         remote.zoomAvailable = false
-        remote.retryLabel = if (offerRetry && sessionHost != null) R.string.retry_application_selection else null
+        remote.retryLabel = retryAction.takeIf { sessionHost != null }
         remote.ended = true
         runCatching { renderer?.close() }
         renderer = null
@@ -1717,6 +1729,7 @@ class VideoActivity : ComponentActivity() {
         private const val RECOVERY_STATUS = "me.mallows.komado.recovery_status"
         private const val RECOVERY_ACTION = "me.mallows.komado.recovery_action"
         private const val RECOVERY_TARGET = "me.mallows.komado.recovery_target"
+        private const val RECOVERY_VIEW_ONLY = "me.mallows.komado.recovery_view_only"
         private const val TEXT_DELIVERY_UNCONFIRMED = "me.mallows.komado.text_delivery_unconfirmed"
     }
 }

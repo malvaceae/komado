@@ -945,7 +945,7 @@ class TargetSelectionTest {
     @Test fun unavailableOffscreenWindowCanBeViewedOnSameConnection() =
         recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY)
 
-    @Test fun pickerRestoresControlAfterBackgroundingAViewOnlyWindow() =
+    @Test fun viewOnlyWindowStaysViewOnlyWhenResumed() =
         recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND)
 
     @Test fun closedOffscreenWindowDoesNotSuggestOpeningTheDesktop() =
@@ -1036,6 +1036,15 @@ class TargetSelectionTest {
                     if (retryAfterBackground) server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.Windows(0, listOf(visible)))
+                        assertEquals(SignalMessage.StartWindow(window.id), receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val input = channel.nextMessage()
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.MediaStopped)
+                            assertTrue(!input.isDone)
+                        }
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(visible)))
                         assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatching)
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
@@ -1078,9 +1087,14 @@ class TargetSelectionTest {
                             compose.onNode(hasContentDescription(context.getString(R.string.video_description)))
                                 .performTouchInput { click(center) }
                             if (retryAfterBackground) {
-                                scenario.moveToState(Lifecycle.State.CREATED)
-                                scenario.moveToState(Lifecycle.State.RESUMED)
-                                compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
+                                scenario.recreate()
+                                compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                                compose.waitUntil(20_000) {
+                                    if (task.isDone) task.get()
+                                    compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty()
+                                }
+                                compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
+                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                                 compose.waitUntil(15_000) { compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty() }
                             } else {
                                 compose.onNodeWithText(context.getString(R.string.applications)).performClick()
@@ -1163,17 +1177,16 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun canChooseAnAppAgainAfterLeavingSharing() = chooseAgainAfterLeavingSharing(recreate = false)
-    @Test fun canChooseAnAppAgainAfterActivityRecreation() = chooseAgainAfterLeavingSharing(recreate = true)
+    @Test fun canResumeAfterLeavingSharing() = resumeSharing(recreate = false)
+    @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
 
-    private fun chooseAgainAfterLeavingSharing(recreate: Boolean) {
+    private fun resumeSharing(recreate: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val executor = Executors.newSingleThreadExecutor()
         val disconnected = CountDownLatch(1)
-        val watching = CountDownLatch(1)
-        val pickerVerified = CountDownLatch(1)
+        val resumeRequested = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1190,12 +1203,12 @@ class TargetSelectionTest {
                         }
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
-                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.WindowsWatching)
-                        watching.countDown()
-                        assertTrue(pickerVerified.await(15, TimeUnit.SECONDS))
+                        assertEquals(0L, resumeRequested.count)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java)
@@ -1207,15 +1220,14 @@ class TargetSelectionTest {
                     assertTrue(disconnected.await(15, TimeUnit.SECONDS))
                     if (!recreate) scenario.moveToState(Lifecycle.State.RESUMED)
                     compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
-                    assertTrue(watching.await(15, TimeUnit.SECONDS))
-                    compose.onNodeWithText(context.getString(R.string.application_search)).assertIsDisplayed()
-                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    pickerVerified.countDown()
+                    resumeRequested.countDown()
+                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
                     request.get(15, TimeUnit.SECONDS)
                 }
             } finally {
-                pickerVerified.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()
