@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.content.Intent
 import android.view.KeyEvent
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -311,6 +312,69 @@ class VideoActivityConnectionFailureTest {
                     compose.onNodeWithText(context.getString(R.string.open_app_settings)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.screen_reconnecting)).assertDoesNotExist()
                     request.get(10, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                executor.shutdownNow()
+                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun retryAfterLosingConnectionInApplicationPickerResumesSharing() {
+        assumeTrue(context.needsLocalNetworkPermission())
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            val device = UUID.fromString(pairing.deviceID)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
+                            assertTrue(disconnect.await(20, TimeUnit.SECONDS))
+                        }
+                    }
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
+                        }
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host)).use {
+                    fun waitFor(node: SemanticsMatcher) {
+                        compose.waitUntil(20_000) {
+                            request.isDone || runCatching { compose.onAllNodes(node).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
+                        }
+                        if (request.isDone) request.get()
+                    }
+                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
+                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                    waitFor(keyboard)
+                    click(R.string.more)
+                    click(R.string.change_target)
+                    click(R.string.select_whole_application)
+                    waitFor(hasText(context.getString(R.string.application_search)))
+                    disconnect.countDown()
+                    waitFor(hasText(context.getString(R.string.local_network_connection_failed)))
+                    click(R.string.retry_connection)
+                    waitFor(keyboard)
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    request.get(15, TimeUnit.SECONDS)
                 }
             } finally {
                 disconnect.countDown()

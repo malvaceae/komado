@@ -164,10 +164,11 @@ class VideoActivity : ComponentActivity() {
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
-    private val backgroundTarget: Selection?
+    private val resumableSelection: Selection?
         get() {
-            if (returningToApps) return null
-            var target = targetState?.target
+            val state = targetState ?: return null
+            if (state.returnToApps) return null
+            var target = state.target
             while (target is Picker.Applications) target = target.returnTo
             return target as? Selection
         }
@@ -1286,7 +1287,7 @@ class VideoActivity : ComponentActivity() {
             textUnconfirmed -> R.string.text_delivery_unconfirmed
             else -> R.string.screen_closed
         }
-        val target = if (active) backgroundTarget else recoveryTarget
+        val target = if (active) resumableSelection else recoveryTarget
         val action = if (active) retryActionFor(target) else remote.retryLabel
         outState.putInt(RECOVERY_STATUS, status)
         outState.putInt(RECOVERY_ACTION, action ?: 0)
@@ -1297,7 +1298,7 @@ class VideoActivity : ComponentActivity() {
 
     override fun onStop() {
         if (active) {
-            recoveryTarget = backgroundTarget
+            recoveryTarget = resumableSelection
             stopSession(failed = false, retryAction = retryActionFor(recoveryTarget).takeUnless { isFinishing })
         }
         super.onStop()
@@ -1327,7 +1328,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun stopAfterConnectionFailure(missingPermission: Boolean) {
-        recoveryTarget = selected
+        recoveryTarget = resumableSelection
         stopSession(failed = true)
         remote.status = if (missingPermission) R.string.local_network_connection_failed else R.string.mac_connection_failed
         remote.retryLabel = R.string.retry_connection
