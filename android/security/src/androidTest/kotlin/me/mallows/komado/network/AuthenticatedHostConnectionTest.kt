@@ -569,7 +569,8 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
-    @Test fun displayControlRequestUsesSelectedDisplay() {
+    @Test fun displayControlRequestUsesSelectedDisplayAfterListRetry() {
+        val display = DisplayInfo(123, 1920, 1080, "Display")
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
             val id = UUID.randomUUID()
@@ -581,13 +582,19 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.Challenge(ByteArray(32)))
                     receive(socket) as SignalMessage.Proof
                     send(socket, SignalMessage.Accepted(id))
-                    assertEquals(SignalMessage.StartDisplayControl(123), receive(socket))
+                    assertEquals(SignalMessage.ListDisplays, receive(socket))
+                    send(socket, SignalMessage.CatalogUnavailable)
+                    assertEquals(SignalMessage.ListDisplays, receive(socket))
+                    send(socket, SignalMessage.Displays(listOf(display)))
+                    assertEquals(SignalMessage.StartDisplayControl(display.id), receive(socket))
                 }
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
                     "Android test", ByteArray(32), key)
-                connection.requestMedia(displayId = 123, control = true)
+                assertThrows(HostCatalogUnavailableException::class.java) { connection.listDisplays() }
+                assertEquals(listOf(display), connection.listDisplays())
+                connection.requestMedia(displayId = display.id, control = true)
                 connection.close()
                 task.get(20, TimeUnit.SECONDS)
             } finally {

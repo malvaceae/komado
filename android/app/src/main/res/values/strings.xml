@@ -104,6 +104,7 @@
     <string name="screen_authenticating">Macを認証中…</string>
     <string name="no_available_screens">利用できる画面がありません。</string>
     <string name="screen_list_waiting">画面一覧を取得中…</string>
+    <string name="screen_list_unavailable">Macからディスプレイ一覧を取得できませんでした。</string>
     <string name="window_list_waiting">ウインドウ一覧を取得中…</string>
     <string name="screen_waiting">画面を接続中…</string>
     <string name="screen_connected">画面を表示中</string>

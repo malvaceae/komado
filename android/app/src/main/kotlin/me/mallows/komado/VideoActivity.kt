@@ -414,7 +414,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun showDisplays() {
         val established = synchronized(lock) { connection } ?: return
-        remote.displayPicker = DisplayPicker()
+        remote.displayPicker = DisplayPicker.Loading
         switchExecutor.execute {
             try { established.requestStreamingDisplays() }
             catch (error: Exception) { signalingFailed(established, error) }
@@ -697,6 +697,7 @@ class VideoActivity : ComponentActivity() {
                 remote.displayPicker = null
                 beginTargetSwitch(Selection.Display(display))
             },
+            reloadDisplays = ::showDisplays,
             dismissDisplays = { remote.displayPicker = null },
             sendClipboard = { requestClipboard(ClipboardAction.PREPARE_SEND) },
             receiveClipboard = { requestClipboard(ClipboardAction.GET) },
@@ -831,8 +832,8 @@ class VideoActivity : ComponentActivity() {
                                         }
                                     }) { displays ->
                                         runOnUiThread {
-                                            if (isCurrent(established) && media === owner && remote.displayPicker != null && !switching) {
-                                                remote.displayPicker = DisplayPicker(displays)
+                                            if (isCurrent(established) && media === owner && remote.displayPicker == DisplayPicker.Loading && !switching) {
+                                                remote.displayPicker = if (displays == null) DisplayPicker.Unavailable else DisplayPicker.Ready(displays)
                                             }
                                         }
                                     }
@@ -922,7 +923,11 @@ class VideoActivity : ComponentActivity() {
 
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Throwable, fallback: Int? = null) {
         if (error is HostCatalogUnavailableException) {
-            runOnUiThread { if (isCurrent(established)) chooseWindows(established, null, Picker.Windows()) }
+            runOnUiThread {
+                if (!isCurrent(established)) return@runOnUiThread
+                if (selected is Selection.Display) loadPicker(established, Picker.Windows(R.string.screen_list_unavailable))
+                else chooseWindows(established, null, Picker.Windows())
+            }
         } else if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
         else runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, fallback) }

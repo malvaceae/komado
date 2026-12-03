@@ -253,13 +253,11 @@ actor SignalingSession {
                         return
                     }
                     if message == .listDisplays && (mediaState == .idle || mediaState == .complete) {
+                        displaySnapshot = nil
                         let displays = try await DisplayCatalog.active()
                         guard !closed else { return }
-                        let response = try SignalFrame.encode(SignalMessage.displays(displays).encode())
                         displaySnapshot = displays
-                        connection.send(content: response, completion: .contentProcessed { [weak self] error in
-                            Task { await self?.sentCatalog(error: error) }
-                        })
+                        try sendCatalogResponse(.displays(displays))
                         return
                     }
                     if case let .listApplications(offset) = message, mediaState == .idle {
@@ -513,7 +511,7 @@ actor SignalingSession {
                     Task { await self?.sent(response: response, error: error) }
                 })
             } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
-            catch is ShareableContentQuery.Failure {
+            catch is ShareableContentQuery.Failure, is DisplayCatalog.CatalogError {
                 do { try sendCatalogResponse(.catalogUnavailable) }
                 catch { await close() }
             }

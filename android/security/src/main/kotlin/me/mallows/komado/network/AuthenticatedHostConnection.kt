@@ -359,9 +359,13 @@ class AuthenticatedHostConnection private constructor(
         if (closed || mediaState != MediaState.IDLE) throw IOException("Unexpected signaling state")
         try {
             send(socket, SignalMessage.ListDisplays)
-            (receive(socket) as? SignalMessage.Displays)?.values ?: throw IOException("Expected display list")
+            when (val response = receive(socket)) {
+                is SignalMessage.Displays -> response.values
+                SignalMessage.CatalogUnavailable -> throw HostCatalogUnavailableException()
+                else -> throw IOException("Expected display list")
+            }
         } catch (error: Exception) {
-            runCatching { close() }
+            if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
         }
     }
@@ -422,7 +426,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun awaitClosure(onCaptureChanged: () -> Unit, onCaptureUnavailable: (SignalMessage) -> Unit,
-                     onDisplays: (List<DisplayInfo>) -> Unit): Boolean {
+                     onDisplays: (List<DisplayInfo>?) -> Unit): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
             val timeout = socket.soTimeout
@@ -433,13 +437,13 @@ class AuthenticatedHostConnection private constructor(
             val first = socket.inputStream.read()
             if (first == -1) return false
             when (val message = receiveFrame(socket, first)) {
-                is SignalMessage.Displays -> {
+                is SignalMessage.Displays, SignalMessage.CatalogUnavailable -> {
                     synchronized(mediaLock) {
                         if (!awaitingDisplays) throw IOException("Unexpected display list")
                         awaitingDisplays = false
                         if (mediaState == MediaState.STOP_REQUESTED) send(socket, SignalMessage.StopMedia)
                     }
-                    onDisplays(message.values)
+                    onDisplays((message as? SignalMessage.Displays)?.values)
                 }
                 SignalMessage.CaptureChanged -> onCaptureChanged()
                 SignalMessage.TargetUnavailable, SignalMessage.CaptureFailed -> onCaptureUnavailable(message)

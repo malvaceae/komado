@@ -71,7 +71,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
-internal class DisplayPicker(val displays: List<DisplayInfo>? = null)
+internal sealed interface DisplayPicker {
+    data object Loading : DisplayPicker
+    data object Unavailable : DisplayPicker
+    data class Ready(val displays: List<DisplayInfo>) : DisplayPicker
+}
 
 internal class RemoteScreenState {
     var hostName by mutableStateOf("")
@@ -112,6 +116,7 @@ internal class RemoteScreenActions(
     val chooseTarget: (TargetOption) -> Unit,
     val dismissTarget: () -> Unit,
     val chooseDisplay: (DisplayInfo) -> Unit,
+    val reloadDisplays: () -> Unit,
     val dismissDisplays: () -> Unit,
     val sendClipboard: () -> Unit,
     val receiveClipboard: () -> Unit,
@@ -296,21 +301,28 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             }
         }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } })
     state.displayPicker?.let { picker ->
-        val displays = picker.displays
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    if (displays.isNullOrEmpty()) item {
-                        Text(stringResource(if (displays == null) R.string.screen_list_waiting else R.string.no_available_screens))
-                    }
-                    itemsIndexed(displays.orEmpty()) { index, display ->
-                        TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height),
-                                modifier = Modifier.fillMaxWidth())
+                when (picker) {
+                    DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting))
+                    DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable))
+                    is DisplayPicker.Ready -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                        if (picker.displays.isEmpty()) item { Text(stringResource(R.string.no_available_screens)) }
+                        itemsIndexed(picker.displays) { index, display ->
+                            TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height),
+                                    modifier = Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }
-            }, confirmButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } })
+            },
+            confirmButton = {
+                if (picker == DisplayPicker.Unavailable) TextButton(onClick = actions.reloadDisplays) {
+                    Text(stringResource(R.string.retry_capture_catalog))
+                }
+            },
+            dismissButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } })
     }
     state.statisticsMessage?.let { message ->
         AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },

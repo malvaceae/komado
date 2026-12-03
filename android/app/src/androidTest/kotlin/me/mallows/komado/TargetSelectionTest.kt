@@ -76,6 +76,58 @@ class TargetSelectionTest {
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
+    @Test fun displayListFailureCanBeRetriedWithoutStoppingSharing() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.CatalogUnavailable)
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
+                            val input = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            assertEquals(1L, input.captureRevision)
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    waitForControls()
+                    fun clickLabel(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
+                    clickLabel(R.string.more)
+                    clickLabel(R.string.change_target)
+                    clickLabel(R.string.select_screen)
+                    val unavailable = hasText(context.getString(R.string.screen_list_unavailable))
+                    compose.waitUntil(10_000) { compose.onAllNodes(unavailable).fetchSemanticsNodes().isNotEmpty() }
+                    clickLabel(R.string.retry_capture_catalog)
+                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
+                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+                    clickLabel(R.string.cancel)
+                    waitForControls()
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    task.get(12, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun reconnectOpensSelectedDisplayWhenOldSharingStops() = reconnectDuringDisplaySwitch(afterStop = false)
     @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
