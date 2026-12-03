@@ -12,9 +12,6 @@ import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.security.DeviceSigningKey
 import java.io.IOException
 import java.net.Socket
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -59,8 +56,7 @@ internal class RegisteredHostConnector(context: Context) {
         throw checkNotNull(failure)
     }
 
-    private fun IOException.canTryAnotherAddress() = this is SocketException || this is SocketTimeoutException ||
-        this is UnknownHostException || this is SSLException
+    private fun IOException.canTryAnotherAddress() = isConnectionFailure() || this is SSLException
 
     private fun discover(name: String): List<Endpoint> = try {
         when {
