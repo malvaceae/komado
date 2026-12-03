@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -142,20 +143,23 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HostHome() {
+        val compact = LocalConfiguration.current.screenHeightDp < 480
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 24.dp),
+                Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 8.dp else 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.hosts), style = MaterialTheme.typography.headlineMedium)
                     IconButton(onClick = { dialog = HomeDialog.Manage }, enabled = readable && !busy) {
                         Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.host_settings))
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.registered_hosts), style = MaterialTheme.typography.titleSmall)
-                    if (readable) Text(stringResource(R.string.host_count, hosts.size),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (!compact) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.registered_hosts), style = MaterialTheme.typography.titleSmall)
+                        if (readable) Text(stringResource(R.string.host_count, hosts.size),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (busy) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,7 +178,8 @@ class MainActivity : ComponentActivity() {
                     }
                     items(hosts, key = { it.id }) { host ->
                         Card(onClick = { openHost(host) }, enabled = !busy && host.pairing != null, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
                                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -192,7 +197,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Button(onClick = { openScanner() }, enabled = readable && !busy,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    modifier = Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 0.dp, bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
             }
