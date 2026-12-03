@@ -86,11 +86,15 @@ enum FocusedWindow {
         return AXUIElementSetAttributeValue(field, selectedText, text as CFString) == .success
     }
 
-    static func hasFocusedSheet(of window: AXUIElement) -> Bool {
+    static func hasFocusedSheet(of window: AXUIElement, displayBounds: CGRect?) -> Bool {
         guard let pid = processID(of: window), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let sheet = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
               role(of: sheet) == kAXSheetRole as String,
               let owner = windowOwningSheet(sheet), CFEqual(owner, window) else { return false }
+        if let displayBounds {
+            guard let sheetBounds = bounds(of: sheet),
+                  displayBounds.contains(CGPoint(x: sheetBounds.midX, y: sheetBounds.midY)) else { return false }
+        }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
@@ -117,7 +121,7 @@ enum FocusedWindow {
         return (bounds, window)
     }
 
-    private static func windowOwningSheet(_ current: AXUIElement) -> AXUIElement? {
+    static func windowOwningSheet(_ current: AXUIElement) -> AXUIElement? {
         guard #available(macOS 14.2, *), role(of: current) == kAXSheetRole as String else { return current }
         guard let owner = windowAncestor(of: current), let pid = processID(of: current),
               processID(of: owner) == pid else { return nil }

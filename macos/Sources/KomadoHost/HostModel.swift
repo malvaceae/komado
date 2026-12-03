@@ -1073,7 +1073,13 @@ final class HostModel: ObservableObject {
                 case .text, .key:
                     if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil) {
                         allowed = safety.permitsKeyboard(focusedProcessID: focused.processID, focusedBounds: focused.bounds, displayBounds: bounds)
-                        if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
+                        if allowed {
+                            if confirmedText != nil {
+                                textWindow = (focused.element, focused.resolvedSheet)
+                            } else if let owner = FocusedWindow.windowOwningSheet(focused.element), !CFEqual(owner, focused.element) {
+                                sheetWindow = owner
+                            }
+                        }
                     } else { allowed = false }
                 case .click, .scroll, .drag, .move:
                     if let coordinate, let mapping,
@@ -1124,7 +1130,8 @@ final class HostModel: ObservableObject {
             case let (.key(key), _):
                 let post: ((CGEvent) -> Void)?
                 if let sheetWindow {
-                    guard FocusedWindow.hasFocusedSheet(of: sheetWindow) else {
+                    let displayBounds = controlApplication == nil ? nil : geometry.bounds
+                    guard FocusedWindow.hasFocusedSheet(of: sheetWindow, displayBounds: displayBounds) else {
                         mediaSession?.notifyInputBlocked(.keyboardKey)
                         break
                     }
