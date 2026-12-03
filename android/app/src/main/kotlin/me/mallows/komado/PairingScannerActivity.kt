@@ -2,9 +2,6 @@ package me.mallows.komado
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -91,8 +88,7 @@ class PairingScannerActivity : ComponentActivity() {
                                     if (canRequestCamera) {
                                         cameraPermission.launch(Manifest.permission.CAMERA)
                                     } else {
-                                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.fromParts("package", packageName, null)))
+                                        startActivity(appSettingsIntent())
                                     }
                                 }, modifier = Modifier.fillMaxWidth()) {
                                     Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))

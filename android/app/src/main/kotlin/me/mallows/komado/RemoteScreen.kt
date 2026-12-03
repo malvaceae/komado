@@ -103,6 +103,7 @@ internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
     val retry: (control: Boolean) -> Unit,
+    val openNetworkSettings: () -> Unit,
     val applications: () -> Unit,
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
@@ -222,6 +223,13 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                             }
                             TextButton(onClick = { actions.retry(true) }) {
                                 Text(stringResource(R.string.retry_control))
+                            }
+                        } else if (state.status == R.string.local_network_connection_failed) {
+                            Button(onClick = actions.openNetworkSettings, modifier = Modifier.padding(top = 16.dp)) {
+                                Text(stringResource(R.string.open_app_settings))
+                            }
+                            TextButton(onClick = { actions.retry(state.controlMode) }) {
+                                Text(stringResource(label))
                             }
                         } else {
                             Button(onClick = { actions.retry(state.controlMode) }, modifier = Modifier.padding(top = 16.dp)) {

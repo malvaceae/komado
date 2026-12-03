@@ -33,11 +33,15 @@ class VideoActivityConnectionFailureTest {
         assertTrue(store.add(host))
         try {
             ActivityScenario.launch<VideoActivity>(intent(host)).use {
-                val status = hasText(context.getString(R.string.mac_connection_failed))
+                val needsPermission = context.needsLocalNetworkPermission()
+                val message = if (needsPermission) R.string.local_network_connection_failed else R.string.mac_connection_failed
+                val status = hasText(context.getString(message))
                 compose.waitUntil(15_000) { compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(status).assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.retry_connection)).assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.retry_application_selection)).assertDoesNotExist()
+                val settings = compose.onNodeWithText(context.getString(R.string.open_app_settings))
+                if (needsPermission) settings.assertIsDisplayed() else settings.assertDoesNotExist()
             }
         } finally {
             store.remove(host)

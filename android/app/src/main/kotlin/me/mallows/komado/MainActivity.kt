@@ -3,8 +3,6 @@ package me.mallows.komado
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.text.format.DateUtils
 import android.widget.Toast
@@ -56,6 +54,7 @@ import java.util.concurrent.Executors
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
         data object Manage : HomeDialog
+        data object PairingNetworkFailure : HomeDialog
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
@@ -65,15 +64,21 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private var pendingHostId: String? = null
-    private val connectPermission = networkPermission {
+    private val connectPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val hostId = pendingHostId
         pendingHostId = null
         if (hostId != null) connect(hostId)
     }
-    private val pairingPermission = networkPermission { pairScannedMac() }
+    private val pairingPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { pairScannedMac() }
+    private val pairingSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (dialog == HomeDialog.PairingNetworkFailure && !needsLocalNetworkPermission()) {
+            dialog = null
+            openScanner()
+        }
+    }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            if (needsNetworkPermission()) pairingPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            if (needsLocalNetworkPermission()) pairingPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
             else pairScannedMac()
         } else ScannedPairing.clear()
     }
@@ -81,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
+        if (savedInstanceState?.getBoolean(PAIRING_NETWORK_FAILURE) == true) dialog = HomeDialog.PairingNetworkFailure
         enableEdgeToEdge()
         refresh()
         setContent {
@@ -96,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_HOST_ID, pendingHostId)
+        outState.putBoolean(PAIRING_NETWORK_FAILURE, dialog == HomeDialog.PairingNetworkFailure)
     }
 
     override fun onDestroy() {
@@ -164,10 +171,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Button(onClick = {
-                    ScannedPairing.clear()
-                    scanner.launch(Intent(this@MainActivity, PairingScannerActivity::class.java))
-                }, enabled = readable && !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                Button(onClick = ::openScanner, enabled = readable && !busy,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
             }
@@ -215,12 +220,26 @@ class MainActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { removeHost(current.host) }) { Text(stringResource(R.string.delete)) } },
                 dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
             )
+            HomeDialog.PairingNetworkFailure -> AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text(stringResource(R.string.pairing_network_failed_title)) },
+                text = { Text(stringResource(R.string.pairing_network_failed_message)) },
+                confirmButton = { TextButton(onClick = { pairingSettings.launch(appSettingsIntent()) }) {
+                    Text(stringResource(R.string.open_app_settings))
+                } },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
+            )
             null -> Unit
         }
     }
 
+    private fun openScanner() {
+        ScannedPairing.clear()
+        scanner.launch(Intent(this, PairingScannerActivity::class.java))
+    }
+
     private fun openHost(host: Host) {
-        if (needsNetworkPermission()) {
+        if (needsLocalNetworkPermission()) {
             pendingHostId = host.id
             connectPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else connect(host.id)
@@ -230,15 +249,6 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
             .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
     }
-
-    private fun needsNetworkPermission() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
-        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-
-    private fun networkPermission(onResult: () -> Unit) =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) toast(R.string.local_network_denied)
-            onResult()
-        }
 
     private fun pairScannedMac() {
         val invitation = ScannedPairing.take()
@@ -271,6 +281,7 @@ class MainActivity : ComponentActivity() {
             val key = DeviceSigningKey(alias)
             val token = hexBytes(tokenText)
             var saved = false
+            var mayNeedPermission = false
             try {
                 val model = android.os.Build.MODEL
                 val deviceName = if (HostStore.validName(model)) model else "Android"
@@ -281,21 +292,19 @@ class MainActivity : ComponentActivity() {
                 val pairing = Pairing(deviceID, pinText, alias)
                 saved = repository.add(host.copy(pairing = pairing))
                 if (saved) runCatching { repository.recordConnection(host.copy(pairing = pairing), System.currentTimeMillis()) }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                mayNeedPermission = error.isConnectionFailure() && needsLocalNetworkPermission()
             } finally {
                 token.fill(0)
                 if (!saved) runCatching { key.delete() }
             }
-            finishOperation(if (saved) R.string.pair_success else R.string.pair_failed)
-        }
-    }
-
-    private fun finishOperation(message: Int) {
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                busy = false
-                refresh()
-                toast(message)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    busy = false
+                    refresh()
+                    if (mayNeedPermission) dialog = HomeDialog.PairingNetworkFailure
+                    else toast(if (saved) R.string.pair_success else R.string.pair_failed)
+                }
             }
         }
     }
@@ -305,5 +314,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val PENDING_HOST_ID = "pendingHostId"
+        const val PAIRING_NETWORK_FAILURE = "pairingNetworkFailure"
     }
 }

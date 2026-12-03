@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -51,7 +52,6 @@ import org.webrtc.VideoTrack
 import java.io.EOFException
 import java.net.SocketException
 import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
@@ -135,6 +135,11 @@ class VideoActivity : ComponentActivity() {
     private var sessionHost: Host? = null
     private val hostConnector by lazy { RegisteredHostConnector(applicationContext) }
     private val retryConnection = Runnable { reconnect() }
+    private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!active && remote.status == R.string.local_network_connection_failed && !needsLocalNetworkPermission()) {
+            reopenPicker(controlMode)
+        }
+    }
     private enum class TargetPhase { STOPPING, OPENING, PICKING, RECONNECTING, SHARING }
     private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase)
     @Volatile private var targetState: TargetState? = null
@@ -249,8 +254,9 @@ class VideoActivity : ComponentActivity() {
                         return@runOnUiThread
                     }
                     stopAfterAuthenticationFailure(registrationError(error))
-                    if (error is SocketException || error is SocketTimeoutException || error is UnknownHostException) {
-                        remote.status = R.string.mac_connection_failed
+                    if (error.isConnectionFailure()) {
+                        remote.status = if (needsLocalNetworkPermission()) R.string.local_network_connection_failed
+                            else R.string.mac_connection_failed
                         remote.retryLabel = R.string.retry_connection
                     }
                 }
@@ -605,13 +611,8 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = { if (remote.videoReady) beginTargetSwitch(Picker.Windows) else finish() },
             close = { finish() },
-            retry = { control ->
-                sessionHost?.let { host ->
-                    startActivity(Intent(this, VideoActivity::class.java).putExtra(HOST_ID, host.id)
-                        .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control))
-                    finish()
-                }
-            },
+            retry = ::reopenPicker,
+            openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
             applications = { beginTargetSwitch(Picker.Windows) },
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
@@ -670,6 +671,14 @@ class VideoActivity : ComponentActivity() {
             key = ::sendRemoteKey,
         )
         setContent { SelectionTheme { RemoteScreen(remote, renderer, viewport, keyboard, actions) } }
+    }
+
+    private fun reopenPicker(control: Boolean) {
+        val host = sessionHost ?: return
+        if (isFinishing) return
+        startActivity(Intent(this, VideoActivity::class.java).putExtra(HOST_ID, host.id)
+            .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control))
+        finish()
     }
 
     @Composable
