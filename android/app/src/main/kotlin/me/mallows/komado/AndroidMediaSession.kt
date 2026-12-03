@@ -91,7 +91,7 @@ internal class AndroidMediaSession(
     private var pendingTextBytes = 0
     private var textBatchPosted = false
     private var textBatchRejected = false
-    private val textTimeout = Runnable { fail() }
+    private val textTimeout = Runnable { fail(transport = isTransportClosing()) }
 
     init {
         checkMainThread()
@@ -211,7 +211,7 @@ internal class AndroidMediaSession(
             val sequence = batch[index].sequence
             val accepted = try { sendFrame(current, sequence, frame) } catch (_: RuntimeException) { false }
             if (!accepted) {
-                if (pendingText.isNotEmpty()) fail()
+                if (pendingText.isNotEmpty()) fail(transport = isTransportClosing())
                 return TextSubmission.UNAVAILABLE
             }
             pendingText.addLast(PendingText(sequence, frame.size, index == batch.lastIndex))
@@ -224,6 +224,16 @@ internal class AndroidMediaSession(
     fun hasUnconfirmedText(): Boolean {
         checkMainThread()
         return pendingText.isNotEmpty()
+    }
+
+    fun isTransportClosing(): Boolean {
+        checkMainThread()
+        return state == State.CLOSED || channel?.isClosingOrClosed() == true
+    }
+
+    private fun DataChannel.isClosingOrClosed(): Boolean = when (state()) {
+        DataChannel.State.CLOSING, DataChannel.State.CLOSED -> true
+        else -> false
     }
 
     fun endCapture(): Boolean {
@@ -425,15 +435,14 @@ internal class AndroidMediaSession(
                 fun checkChannelState() {
                     postIfOpen {
                         if (channel !== dataChannel) return@postIfOpen
-                        val currentState = dataChannel.state()
-                        if (currentState == DataChannel.State.CLOSING || currentState == DataChannel.State.CLOSED) fail(transport = true)
+                        if (dataChannel.isClosingOrClosed()) fail(transport = true)
                     }
                 }
                 dataChannel.registerObserver(object : DataChannel.Observer {
                     override fun onBufferedAmountChange(previousAmount: Long) {
                         if (pendingMove != null) postIfOpen {
                             if (channel === dataChannel && dataChannel.state() == DataChannel.State.OPEN && !flushMove(dataChannel)) {
-                                fail()
+                                fail(transport = isTransportClosing())
                             }
                         }
                     }

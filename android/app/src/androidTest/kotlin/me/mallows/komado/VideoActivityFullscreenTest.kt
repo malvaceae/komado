@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +37,7 @@ import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,6 +46,7 @@ import org.junit.runner.RunWith
 import org.webrtc.DataChannel
 import org.webrtc.JavaI420Buffer
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -207,6 +211,34 @@ class VideoActivityFullscreenTest {
             R.string.mac_sharing_stopped, canRetry = false)
     }
 
+    @Test fun keyDuringControlChannelClosureKeepsTheMacsStopNotice() {
+        val senderChannel = CompletableFuture<DataChannel>()
+        withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED),
+            onChannel = { senderChannel.complete(it) }) { scenario, disconnect ->
+            val channel = senderChannel.get(5, TimeUnit.SECONDS)
+            scenario.onActivity { activity ->
+                val keyboard = activity.window.decorView.allViews.filterIsInstance<RemoteKeyboardView>().single()
+                // UIスレッドがチャネルの終了通知を処理する前に、キー入力を届ける。
+                channel.close()
+                val deadline = SystemClock.uptimeMillis() + 2_000
+                while (channel.state() != DataChannel.State.CLOSED && SystemClock.uptimeMillis() < deadline) {
+                    SystemClock.sleep(10)
+                }
+                assertEquals(DataChannel.State.CLOSED, channel.state())
+                assertFalse(keyboard.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+            }
+            disconnect.countDown()
+            val stopped = textNode(R.string.mac_sharing_stopped)
+            compose.waitUntil(10_000) {
+                val ending = hasText(context.getString(R.string.mac_sharing_stopped)) or
+                    hasText(context.getString(R.string.screen_disconnected))
+                compose.onAllNodes(ending).fetchSemanticsNodes().isNotEmpty()
+            }
+            stopped.assertIsDisplayed()
+            textNode(R.string.return_to_macs).assertIsDisplayed()
+        }
+    }
+
     @Test fun hostStoppingSharingDismissesTheMenuAndOffersReturnToMacs() {
         withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED)) { scenario, disconnect ->
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
@@ -216,12 +248,13 @@ class VideoActivityFullscreenTest {
                 landscape
             }
             textNode(R.string.more).performClick()
-            textNode(R.string.change_target).assertIsDisplayed()
+            val menu = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+            menu.assertIsDisplayed()
             disconnect.countDown()
             val stopped = hasText(context.getString(R.string.mac_sharing_stopped))
             compose.waitUntil(15_000) { compose.onAllNodes(stopped).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(stopped).assertIsDisplayed()
-            textNode(R.string.change_target).assertDoesNotExist()
+            menu.assertDoesNotExist()
             textNode(R.string.retry_application_selection).assertDoesNotExist()
             textNode(R.string.return_to_macs).assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }

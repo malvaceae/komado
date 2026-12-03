@@ -254,7 +254,7 @@ class VideoActivity : ComponentActivity() {
                         val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                         if (location != null) {
                             val scroll = PointerScroll(location.sequence, location.captureRevision, location.x, location.y, horizontal, vertical)
-                            if (media?.sendScroll(scroll) != true) stopSession(failed = true)
+                            if (media?.sendScroll(scroll) != true) controlSendFailed()
                         }
                     }
                 }
@@ -1360,7 +1360,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val sequence = controlSequence.next()
         val sent = sequence != null && media?.sendKey(KeyboardKey(sequence, revision, key, modifiers)) == true
-        if (!sent && active) stopSession(failed = true)
+        if (!sent) controlSendFailed()
         return sent
     }
 
@@ -1654,7 +1654,7 @@ class VideoActivity : ComponentActivity() {
                 val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                 if (location != null) {
                     val move = PointerMove(location.sequence, location.captureRevision, location.x, location.y)
-                    if (media?.sendMove(move) != true) stopSession(failed = true)
+                    if (media?.sendMove(move) != true) controlSendFailed()
                 }
             }
         }
@@ -1664,7 +1664,7 @@ class VideoActivity : ComponentActivity() {
                 if (location == null) false else {
                     val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
                     val sent = media?.sendDrag(drag) == true
-                    if (!sent) stopSession(failed = true)
+                    if (!sent) controlSendFailed()
                     sent
                 }
             }
@@ -1675,8 +1675,13 @@ class VideoActivity : ComponentActivity() {
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
         val sent = media?.sendClick(click) == true
-        if (!sent) stopSession(failed = true)
+        if (!sent) controlSendFailed()
         return sent
+    }
+
+    private fun controlSendFailed() {
+        // チャネルが閉じる途中なら、切断処理に任せてMacからの終了理由を受け取る。
+        if (active && media?.isTransportClosing() != true) stopSession(failed = true)
     }
 
     private fun stopSession(failed: Boolean, retryAction: Int? = if (failed) R.string.retry_application_selection else null) {
