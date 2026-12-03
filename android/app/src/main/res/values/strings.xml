@@ -133,6 +133,7 @@
     <string name="view_only_status">表示のみ</string>
     <string name="screen_disconnected">画面への接続が終了しました。</string>
     <string name="screen_reconnecting">接続が切れました。再接続しています…</string>
+    <string name="reconnect_waiting">Macに再接続できませんでした。ネットワーク接続を確認してください。自動で再試行します。</string>
     <string name="target_unavailable">選んだ対象を表示できません。別の項目を選んでください。</string>
     <string name="capture_failed_return_to_apps">Macで画面を収録できませんでした。もう一度選ぶか、別の項目を開いてください。</string>
     <string name="capture_failed_text_unconfirmed">Macで画面の収録が停止しました。送信した文字が反映されたか確認できません。</string>

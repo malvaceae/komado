@@ -841,12 +841,20 @@ class VideoActivity : ComponentActivity() {
             back = ::backFromRemote,
             close = { finish() },
             retry = {
-                if (remote.retryLabel == R.string.reregister_mac) {
-                    sessionHost?.let { host ->
-                        setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
-                        finish()
+                when {
+                    remote.retryLabel == null -> Unit
+                    reconnecting -> {
+                        mainHandler.removeCallbacks(retryConnection)
+                        reconnect()
                     }
-                } else reopenConnection(controlMode)
+                    remote.retryLabel == R.string.reregister_mac -> {
+                        sessionHost?.let { host ->
+                            setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
+                            finish()
+                        }
+                    }
+                    else -> reopenConnection(controlMode)
+                }
             },
             retryViewing = { reopenConnection(control = false) },
             openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
@@ -1171,7 +1179,7 @@ class VideoActivity : ComponentActivity() {
                 stopAfterMediaFailure()
                 return@runOnUiThread
             }
-            val retryDelay = if (current?.phase == TargetPhase.RECONNECTING) 8_000L else 1_000L
+            val retryFailed = current?.phase == TargetPhase.RECONNECTING
             val size = if (target is Selection && pendingCaptureTarget == null) current?.size else null
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
             pauseVideoStatistics()
@@ -1203,16 +1211,23 @@ class VideoActivity : ComponentActivity() {
             try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return@runOnUiThread }
             firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
             updateControlAvailability()
-            remote.status = R.string.screen_reconnecting
-            mainHandler.removeCallbacks(retryConnection)
-            mainHandler.postDelayed(retryConnection, retryDelay)
+            scheduleReconnect(afterFailure = retryFailed)
         }
+    }
+
+    private fun scheduleReconnect(afterFailure: Boolean) {
+        remote.status = if (afterFailure) R.string.reconnect_waiting else R.string.screen_reconnecting
+        remote.retryLabel = R.string.retry_connection.takeIf { afterFailure }
+        mainHandler.removeCallbacks(retryConnection)
+        mainHandler.postDelayed(retryConnection, if (afterFailure) 8_000L else 1_000L)
     }
 
     private fun reconnect() {
         if (!active || !reconnecting) return
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
+        remote.status = R.string.screen_reconnecting
+        remote.retryLabel = null
         executor.execute {
             try {
                 val (established, endpoint) = hostConnector.connect(host, pairing)
@@ -1247,8 +1262,7 @@ class VideoActivity : ComponentActivity() {
                         } else if (message != null || error is SSLHandshakeException || error is SecurityException) {
                             stopAfterAuthenticationFailure(message)
                         } else {
-                            remote.status = R.string.screen_reconnecting
-                            mainHandler.postDelayed(retryConnection, 8_000)
+                            scheduleReconnect(afterFailure = true)
                         }
                     }
                 }
