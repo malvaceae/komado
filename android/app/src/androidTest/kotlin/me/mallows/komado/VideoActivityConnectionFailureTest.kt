@@ -25,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.UUID
@@ -41,6 +42,57 @@ class VideoActivityConnectionFailureTest {
     @Test fun backingOutClosesInitialAuthentication() = cancelAuthentication(reconnecting = false)
 
     @Test fun backingOutClosesAutomaticReauthentication() = cancelAuthentication(reconnecting = true)
+
+    @Test fun changedCertificateDuringReconnectShowsRegistrationInstructionsDespiteUnreachableFallback() {
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val activePort = server.listener.localPort
+            val closedPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            val host = host(closedPort, server.fingerprint.joinToString("") { "%02X".format(it) }).copy(
+                lastConnectedAt = System.currentTimeMillis(), lastConnectedEndpoint = HostEndpoint("127.0.0.1", activePort))
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val result = executor.submit {
+                    server.acceptAuthenticated(UUID.fromString(pairing.deviceID)).use { socket ->
+                        server.listener.close()
+                        TestTlsServer(port = activePort).use { newServer ->
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertTrue(disconnect.await(18, TimeUnit.SECONDS))
+                            socket.close()
+                            (newServer.listener.accept() as SSLSocket).use { reconnect ->
+                                reconnect.soTimeout = 8_000
+                                assertTrue(runCatching { reconnect.startHandshake() }.exceptionOrNull() is IOException)
+                            }
+                        }
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use {
+                    val picker = hasText(context.getString(R.string.application_search))
+                    compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+                    disconnect.countDown()
+                    val rejected = hasText(context.getString(R.string.host_certificate_untrusted))
+                    val failure = rejected or hasText(context.getString(R.string.reconnect_waiting)) or
+                        hasText(context.getString(R.string.local_network_connection_failed))
+                    compose.waitUntil(15_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(rejected).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.reregister_mac)).assertIsDisplayed()
+                    result.get(8, TimeUnit.SECONDS)
+                }
+            } finally {
+                disconnect.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
 
     @Test fun secondBackClosesTheConnectionWhileWaitingForAnApplicationLaunch() {
         val executor = Executors.newSingleThreadExecutor()

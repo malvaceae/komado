@@ -62,7 +62,6 @@ import java.net.SocketTimeoutException
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
-import java.security.cert.CertificateException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
@@ -1342,8 +1341,7 @@ class VideoActivity : ComponentActivity() {
         error is DeviceAuthenticationRejected -> R.string.device_authentication_rejected
         error is KeyStoreException || error is UnrecoverableKeyException || error is InvalidKeyException ->
             R.string.device_signing_key_unavailable
-        error is SSLHandshakeException && generateSequence<Throwable>(error) { it.cause }.any { it is CertificateException } ->
-            R.string.host_certificate_untrusted
+        error.isHostCertificateRejected() -> R.string.host_certificate_untrusted
         else -> null
     }
 

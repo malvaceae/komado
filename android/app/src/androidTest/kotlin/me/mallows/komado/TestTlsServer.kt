@@ -8,6 +8,7 @@ import me.mallows.komado.protocol.SignalMessageCodec
 import java.io.Closeable
 import java.io.DataInputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -23,7 +24,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509KeyManager
 import javax.security.auth.x500.X500Principal
 
-internal class TestTlsServer(bindAddress: InetAddress = InetAddress.getByName("127.0.0.1")) : Closeable {
+internal class TestTlsServer(bindAddress: InetAddress = InetAddress.getByName("127.0.0.1"), port: Int = 0) : Closeable {
     private val alias = "me.mallows.komado.test.server.${UUID.randomUUID()}"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val listener: SSLServerSocket
@@ -46,8 +47,11 @@ internal class TestTlsServer(bindAddress: InetAddress = InetAddress.getByName("1
             override fun getPrivateKey(candidate: String?) = if (candidate == alias) privateKey else null
         }
         val context = SSLContext.getInstance("TLS").apply { init(arrayOf<KeyManager>(manager), null, null) }
-        listener = context.serverSocketFactory.createServerSocket(0, 2, bindAddress) as SSLServerSocket
-        listener.soTimeout = 10_000
+        listener = (context.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
+            reuseAddress = true
+            bind(InetSocketAddress(bindAddress, port), 2)
+            soTimeout = 10_000
+        }
         fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
     }
 

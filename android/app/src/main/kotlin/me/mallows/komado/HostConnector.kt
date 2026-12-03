@@ -15,6 +15,7 @@ import me.mallows.komado.security.DeviceSigningKey
 import java.io.Closeable
 import java.io.IOException
 import java.net.Socket
+import java.security.cert.CertificateException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 
 internal class HostConnector(private val context: Context) : Closeable {
     data class Connection(val session: AuthenticatedHostConnection, val endpoint: HostEndpoint)
@@ -72,7 +74,7 @@ internal class HostConnector(private val context: Context) : Closeable {
                 return connect(endpoint)
             } catch (error: IOException) {
                 if (!error.canTryAnotherAddress()) throw error
-                failure = error
+                if (failure?.isHostCertificateRejected() != true) failure = error
             }
         }
         for (endpoint in discover(pairing.fingerprint).filterNot(initial::contains)) {
@@ -201,3 +203,6 @@ internal class HostConnector(private val context: Context) : Closeable {
 
     private companion object { const val SERVICE_TYPE = "_komado._tcp" }
 }
+
+internal fun Throwable.isHostCertificateRejected() = this is SSLHandshakeException &&
+    generateSequence<Throwable>(this) { it.cause }.any { it is CertificateException }
