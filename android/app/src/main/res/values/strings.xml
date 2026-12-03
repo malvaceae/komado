@@ -115,7 +115,7 @@
     <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
     <string name="mac_accessibility_required">操作するには、Macのシステム設定でKomadoにアクセシビリティを許可してください。</string>
     <string name="mac_sharing_stopped">Macで共有が停止されました。</string>
-    <string name="mac_capture_failed">Macで画面を収録できませんでした。MacのKomadoを確認してから接続し直してください。</string>
+    <string name="mac_capture_failed">Macで画面共有に失敗しました。MacのKomadoを確認してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。このMacのKomadoで発行したQRコードで登録し直してください。</string>
     <string name="device_signing_key_unavailable">端末の登録に使う鍵を利用できません。このMacのKomadoで発行したQRコードで登録し直してください。</string>
     <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、このMacのKomadoで発行した新しいQRコードを読み取ってください。</string>

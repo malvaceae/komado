@@ -613,9 +613,11 @@ final class HostModel: ObservableObject {
                     let offer = try await session.makeOffer()
                     guard let self, self.mediaID == id, !Task.isCancelled else { return }
                     try await server.sendOffer(offer, sessionID: connection)
+                } catch HostMediaSession.SessionError.creationFailed {
+                    self?.mediaSetupFailed(id: id)
                 } catch { self?.mediaFailed(id: id) }
             }
-        } catch { mediaFailed(id: id) }
+        } catch { mediaSetupFailed(id: id) }
     }
 
     private func applyAnswer(_ sdp: String) {
@@ -964,6 +966,16 @@ final class HostModel: ObservableObject {
             // AndroidがWebRTCの切断を検知する前に、TLSで終了理由を通知する。
             if let connection { await server?.disconnect(sessionID: connection, notifying: .sessionInactive) }
             peer?.close()
+        }
+    }
+
+    private func mediaSetupFailed(id: UUID) {
+        // 終了処理がmediaTaskの完了を待つため、別のタスクから切断する。
+        Task { [weak self] in
+            guard let self, self.mediaID == id, let connection = self.mediaConnection,
+                  self.connectedSession == connection else { return }
+            self.error = .capture
+            await self.disconnectDevice(notifying: .sessionEnded(.captureFailed))
         }
     }
 

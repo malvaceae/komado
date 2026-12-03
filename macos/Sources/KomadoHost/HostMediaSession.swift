@@ -125,15 +125,15 @@ final class HostMediaSession {
         do {
             let offer = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<LKRTCSessionDescription, Error>) in
                 peer.offer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { description, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else if let description { continuation.resume(returning: description) }
+                    if let description, error == nil { continuation.resume(returning: description) }
                     else { continuation.resume(throwing: SessionError.creationFailed) }
                 }
             }
             guard state == .makingOffer else { throw SessionError.unexpectedState }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 peer.setLocalDescription(offer) { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                    if error == nil { continuation.resume() }
+                    else { continuation.resume(throwing: SessionError.creationFailed) }
                 }
             }
             try await delegate.waitForGathering()

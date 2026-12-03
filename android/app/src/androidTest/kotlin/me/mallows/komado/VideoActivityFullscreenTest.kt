@@ -227,8 +227,17 @@ class VideoActivityFullscreenTest {
     }
 
     @Test fun hostStoppingSharingExitsFullscreenWithoutReconnecting() {
-        checkSharingEndsWithNotice(SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED),
-            R.string.mac_sharing_stopped, canRetry = false)
+        withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED)) { _, disconnect ->
+            enterFullscreen()
+            textNode(R.string.exit_fullscreen).assertIsDisplayed()
+            disconnect.countDown()
+            val prompt = hasText(context.getString(R.string.mac_sharing_stopped))
+            compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(prompt).assertIsDisplayed()
+            textNode(R.string.exit_fullscreen).assertDoesNotExist()
+            textNode(R.string.retry_application_selection).assertDoesNotExist()
+            textNode(R.string.resume_sharing).assertDoesNotExist()
+        }
     }
 
     @Test fun keyDuringControlChannelClosureKeepsTheMacsStopNotice() {
@@ -281,9 +290,8 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    @Test fun captureFailureExitsFullscreenAndShowsCaptureInstructions() {
-        checkSharingEndsWithNotice(SignalMessage.SessionEnded(HostSessionEndReason.CAPTURE_FAILED), R.string.mac_capture_failed)
-    }
+    @Test fun captureFailureExitsFullscreenAndAllowsResumingTheSameShare() =
+        checkSharingCanResumeAfter(SignalMessage.SessionEnded(HostSessionEndReason.CAPTURE_FAILED), R.string.mac_capture_failed)
 
     @Test fun accessibilityPermissionLossShowsInstructionsWithUnconfirmedText() {
         val text = "確認用"
@@ -327,20 +335,6 @@ class VideoActivityFullscreenTest {
             compose.onNode(permission).assertIsDisplayed()
             textNode(R.string.retry_view_only).assertIsDisplayed()
             textNode(R.string.retry_control).assertIsDisplayed()
-        }
-    }
-
-    private fun checkSharingEndsWithNotice(notice: SignalMessage, message: Int, canRetry: Boolean = true) {
-        withVideoSession(endNotice = notice) { _, disconnect ->
-            enterFullscreen()
-            textNode(R.string.exit_fullscreen).assertIsDisplayed()
-            disconnect.countDown()
-            val prompt = hasText(context.getString(message))
-            compose.waitUntil(15_000) { compose.onAllNodes(prompt).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(prompt).assertIsDisplayed()
-            textNode(R.string.exit_fullscreen).assertDoesNotExist()
-            if (canRetry) textNode(R.string.retry_application_selection).assertIsDisplayed()
-            else textNode(R.string.retry_application_selection).assertDoesNotExist()
         }
     }
 
