@@ -6,14 +6,19 @@ import android.content.res.Configuration
 import android.os.Build
 import android.text.format.DateUtils
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,6 +36,7 @@ import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
@@ -105,11 +111,15 @@ class MainActivityComposeTest {
         assertTrue(HostStore(activity).load().any { it.id == other.id })
     }
 
-    @Test fun addsOnlyAfterAuthenticatedQrPairing() {
+    @Test fun completesAuthenticatedQrPairingAfterRotation() {
         val activity = compose.activity
+        val scenario = compose.activityRule.scenario
+        val name = "Test Mac ${UUID.randomUUID().toString().take(8)}"
         val token = ByteArray(32) { (it + 1).toByte() }
         val challenge = ByteArray(32) { (it + 3).toByte() }
         val deviceID = UUID.randomUUID()
+        val authenticated = CountDownLatch(1)
+        val accept = CountDownLatch(1)
         val executor = Executors.newSingleThreadExecutor()
         TestTlsServer().use { server ->
             val task = executor.submit {
@@ -127,22 +137,40 @@ class MainActivityComposeTest {
                         update(challenge)
                     }.verify(proof.signatureDER)
                     assertTrue("The paired device must sign the challenge", valid)
+                    authenticated.countDown()
+                    assertTrue(accept.await(10, TimeUnit.SECONDS))
                     sendSignal(socket, SignalMessage.Accepted(deviceID))
                 }
             }
             try {
-                val invitation = PairingInvitation("Test Mac", "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), token.hex())
-                compose.runOnUiThread {
-                    activity.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
-                        .apply { isAccessible = true }.invoke(activity, invitation)
+                val invitation = PairingInvitation(name, "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), token.hex())
+                compose.withRestoredOrientation(scenario) {
+                    scenario.onActivity {
+                        it.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
+                            .apply { isAccessible = true }.invoke(it, invitation)
+                    }
+                    assertTrue(authenticated.await(8, TimeUnit.SECONDS))
+                    val add = compose.onNodeWithText(activity.getString(R.string.add_host))
+                    add.assertIsNotEnabled()
+                    scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                    compose.waitUntil(7_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    assertTrue(HostStore(activity).load().none { it.pairing?.deviceID == deviceID.toString() })
+                    add.assertIsNotEnabled()
+                    val progress = compose.onNodeWithText(activity.getString(R.string.pairing_in_progress))
+                    progress.assertIsDisplayed()
+                    accept.countDown()
+                    task.get(15, TimeUnit.SECONDS)
+                    compose.waitUntil(10_000) {
+                        val saved = HostStore(activity).load().singleOrNull { it.pairing?.deviceID == deviceID.toString() }
+                        if (saved != null && saved.id !in createdHosts) createdHosts.add(saved.id)
+                        saved != null && compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled())
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    progress.assertDoesNotExist()
+                    compose.onNode(hasScrollAction()).performScrollToNode(hasText(name))
+                    compose.onNodeWithText(name).assertIsDisplayed()
+                    add.assertIsEnabled()
                 }
-                task.get(20, TimeUnit.SECONDS)
-                compose.waitUntil(20_000) {
-                    HostStore(activity).load().any { it.pairing?.deviceID == deviceID.toString() }
-                }
-                val saved = HostStore(activity).load().single { it.pairing?.deviceID == deviceID.toString() }
-                createdHosts.add(saved.id)
-                assertEquals("Test Mac", saved.name)
             } finally {
                 executor.shutdownNow()
                 executor.awaitTermination(10, TimeUnit.SECONDS)
@@ -159,8 +187,8 @@ class MainActivityComposeTest {
                 .apply { isAccessible = true }.invoke(activity, invitation)
         }
         compose.waitUntil(20_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText(activity.getString(R.string.connecting)))
-                .fetchSemanticsNodes().isEmpty()
+            compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(HostStore(activity).load().all { it.id in before })
     }

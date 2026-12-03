@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -31,10 +32,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -45,11 +48,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
-import java.util.UUID
-import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
@@ -58,10 +58,10 @@ class MainActivity : ComponentActivity() {
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
-    private val executor = Executors.newSingleThreadExecutor()
+    private val registration by viewModels<MacRegistration>()
     private var hosts by mutableStateOf(emptyList<Host>())
     private var readable by mutableStateOf(true)
-    private var busy by mutableStateOf(false)
+    private val busy get() = registration.state == MacRegistration.State.REGISTERING
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private var pendingHostId: String? = null
     private val connectPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -90,7 +90,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         refresh()
         setContent {
-            KomadoTheme { HostHome(); HomeDialogs() }
+            KomadoTheme {
+                HostHome()
+                HomeDialogs()
+                val result = registration.state
+                LaunchedEffect(result) {
+                    when (result) {
+                        MacRegistration.State.REGISTERED -> {
+                            refresh()
+                            toast(R.string.pair_success)
+                        }
+                        MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> dialog = HomeDialog.PairingNetworkFailure
+                        MacRegistration.State.FAILED -> toast(R.string.pair_failed)
+                        null, MacRegistration.State.REGISTERING -> return@LaunchedEffect
+                    }
+                    registration.acknowledgeResult()
+                }
+            }
         }
     }
 
@@ -103,11 +119,6 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_HOST_ID, pendingHostId)
         outState.putBoolean(PAIRING_NETWORK_FAILURE, dialog == HomeDialog.PairingNetworkFailure)
-    }
-
-    override fun onDestroy() {
-        executor.shutdown()
-        super.onDestroy()
     }
 
     private fun refresh() {
@@ -137,8 +148,15 @@ class MainActivity : ComponentActivity() {
                     if (readable) Text(stringResource(R.string.host_count, hosts.size),
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
+                if (busy) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.pairing_in_progress),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!readable || hosts.isEmpty()) {
+                    if (!readable || (hosts.isEmpty() && !busy)) {
                         item {
                             Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,9 +181,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (readable && hosts.isNotEmpty()) {
+                    if (readable && hosts.isNotEmpty() && !busy) {
                         item {
-                            Text(stringResource(if (busy) R.string.connecting else R.string.select_mac_hint),
+                            Text(stringResource(R.string.select_mac_hint),
                                 modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -256,8 +274,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun confirmScannedPairing(invitation: PairingInvitation) {
-        val host = Host(UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port)
-        startPairing(host, invitation.fingerprint, invitation.token)
+        registration.start(invitation)
     }
 
     private fun removeHost(host: Host) {
@@ -271,45 +288,6 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
-    private fun startPairing(host: Host, pinText: String, tokenText: String) {
-        if (busy) return
-        busy = true
-        refresh()
-        val repository = HostStore(applicationContext)
-        executor.execute {
-            val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-            val key = DeviceSigningKey(alias)
-            val token = hexBytes(tokenText)
-            var saved = false
-            var mayNeedPermission = false
-            try {
-                val model = android.os.Build.MODEL
-                val deviceName = if (HostStore.validName(model)) model else "Android"
-                val connection = AuthenticatedHostConnection.pair(host.address, host.port, hexBytes(pinText),
-                    deviceName, token, key)
-                val deviceID = connection.deviceID.toString()
-                connection.close()
-                val pairing = Pairing(deviceID, pinText, alias)
-                saved = repository.add(host.copy(pairing = pairing))
-                if (saved) runCatching { repository.recordConnection(host.copy(pairing = pairing), System.currentTimeMillis()) }
-            } catch (error: Exception) {
-                mayNeedPermission = error.isConnectionFailure() && needsLocalNetworkPermission()
-            } finally {
-                token.fill(0)
-                if (!saved) runCatching { key.delete() }
-            }
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    busy = false
-                    refresh()
-                    if (mayNeedPermission) dialog = HomeDialog.PairingNetworkFailure
-                    else toast(if (saved) R.string.pair_success else R.string.pair_failed)
-                }
-            }
-        }
-    }
-
-    private fun hexBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
