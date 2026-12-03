@@ -68,7 +68,7 @@ class TargetSelectionTest {
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
-    private enum class UnavailableWindow { OFFSCREEN, OFFSCREEN_AFTER_RELOAD, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, CLOSED, VISIBLE_AGAIN }
+    private enum class UnavailableWindow { OFFSCREEN, OFFSCREEN_AFTER_RELOAD, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, MOVED_OFFSCREEN, CLOSED, VISIBLE_AGAIN }
     private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
@@ -1166,6 +1166,9 @@ class TargetSelectionTest {
     @Test fun viewOnlyWindowStaysViewOnlyWhenResumed() =
         recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND)
 
+    @Test fun sharedWindowMovedOffscreenCanBeViewedOnSameConnection() =
+        recoverUnavailableWindow(UnavailableWindow.MOVED_OFFSCREEN)
+
     @Test fun closedOffscreenWindowDoesNotSuggestOpeningTheDesktop() =
         recoverUnavailableWindow(UnavailableWindow.CLOSED)
 
@@ -1175,7 +1178,8 @@ class TargetSelectionTest {
     private fun recoverUnavailableWindow(afterFailure: UnavailableWindow) {
         val reloadCatalog = afterFailure == UnavailableWindow.OFFSCREEN_AFTER_RELOAD
         val retryAfterBackground = afterFailure == UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND
-        val openViewOnly = afterFailure == UnavailableWindow.VIEW_ONLY || retryAfterBackground
+        val movedOffscreen = afterFailure == UnavailableWindow.MOVED_OFFSCREEN
+        val openViewOnly = afterFailure == UnavailableWindow.VIEW_ONLY || retryAfterBackground || movedOffscreen
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1183,7 +1187,7 @@ class TargetSelectionTest {
         val store = HostStore(context)
         val window = WindowInfo(7, 320, 240, app.name, "Document", false, app.id)
         val visible = window.copy(title = "Updated Document", onScreen = true)
-        val showWindow = CountDownLatch(1)
+        val changeVisibility = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1213,12 +1217,20 @@ class TargetSelectionTest {
                             sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         }
 
-                        listWindow()
+                        val initialWindows = listOf(window.copy(onScreen = movedOffscreen))
+                        listWindow(initialWindows)
                         watch()
                         stopWatching()
-                        listWindow()
+                        listWindow(initialWindows)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.TargetUnavailable)
+                        if (movedOffscreen) {
+                            streamTestVideo(socket, codec = "VP8") {
+                                assertTrue(changeVisibility.await(18, TimeUnit.SECONDS))
+                                sendSignal(socket, SignalMessage.TargetUnavailable)
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
+                        } else sendSignal(socket, SignalMessage.TargetUnavailable)
                         if (reloadCatalog) {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.CatalogUnavailable)
@@ -1244,7 +1256,7 @@ class TargetSelectionTest {
                             watch()
                         }
                         if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
-                            assertTrue(showWindow.await(18, TimeUnit.SECONDS))
+                            assertTrue(changeVisibility.await(18, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.WindowsChanged)
                             listWindow(listOf(visible))
                             stopWatching()
@@ -1285,6 +1297,10 @@ class TargetSelectionTest {
                     compose.onNodeWithText("画面に表示なし").assertDoesNotExist()
                     compose.onNodeWithText(notice).assertDoesNotExist()
                     compose.onNode(title).performClick()
+                    if (movedOffscreen) {
+                        waitForControls()
+                        changeVisibility.countDown()
+                    }
                     if (reloadCatalog) {
                         val catalogError = hasText(context.getString(R.string.capture_catalog_unavailable))
                         compose.waitUntil(15_000) { compose.onAllNodes(catalogError).fetchSemanticsNodes().isNotEmpty() }
@@ -1297,7 +1313,7 @@ class TargetSelectionTest {
                     val viewWindow = compose.onNodeWithText(context.getString(R.string.view_window_only))
                     if (afterFailure == UnavailableWindow.CLOSED) viewWindow.assertDoesNotExist()
                     if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
-                        showWindow.countDown()
+                        changeVisibility.countDown()
                         compose.waitUntil(15_000) {
                             compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty()
                         }
@@ -1344,7 +1360,7 @@ class TargetSelectionTest {
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
-                showWindow.countDown()
+                changeVisibility.countDown()
                 executor.shutdownNow()
                 store.load().firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()

@@ -850,6 +850,11 @@ final class HostModel: ObservableObject {
                 stopInactiveSession(id: id)
                 return
             }
+            if let window = controlWindow, let windows = ControlWindowSnapshot.onScreen(),
+               window.currentTarget(in: windows) == nil {
+                await invalidateCapture(id: id, notifying: .targetUnavailable)
+                return
+            }
             // ウインドウを閉じたときに収録の失敗として通知されることがある。
             switch mediaTarget {
             case let .window(info, processID), let .windowControl(info, processID, _):

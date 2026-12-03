@@ -367,7 +367,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun pickerAfterUnavailable(textUnconfirmed: Boolean = false): Picker.Windows {
         if (textUnconfirmed) return Picker.Windows(R.string.target_unavailable_text_unconfirmed)
-        val window = (selected as? Selection.Window)?.takeIf { canControl(it) && !firstFrameShown }?.info
+        val window = (selected as? Selection.Window)?.takeIf(::canControl)?.info
         return Picker.Windows(R.string.target_unavailable, failedWindow = window)
     }
 
