@@ -511,7 +511,7 @@ actor SignalingSession {
                     Task { await self?.sent(response: response, error: error) }
                 })
             } catch let permission as HostPermission { await end(with: .permissionRequired(permission)) }
-            catch is ShareableContentQuery.Failure, is DisplayCatalog.CatalogError {
+            catch is ShareableContentQuery.Failure, is DisplayCatalog.CatalogError, is WindowCatalog.CatalogError {
                 do { try sendCatalogResponse(.catalogUnavailable) }
                 catch { await close() }
             }

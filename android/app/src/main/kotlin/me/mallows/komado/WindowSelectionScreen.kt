@@ -89,17 +89,18 @@ internal fun WindowSelectionScreen(
         LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(padding).wrapContentWidth().widthIn(max = 720.dp),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (compact) 4.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (notice != null) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (notice != null || onRetry != null) item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(stringResource(notice), style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        notice?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
                         if (onViewWindow != null) {
                             TextButton(onClick = onViewWindow, enabled = !loading) {
                                 Text(stringResource(R.string.view_window_only))
                             }
                         }
                         if (onRetry != null) {
+                            Text(stringResource(R.string.capture_catalog_unavailable), style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = onRetry, enabled = !loading) { Text(stringResource(R.string.retry_capture_catalog)) }
                             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                         }

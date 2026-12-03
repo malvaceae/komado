@@ -348,10 +348,11 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo> = established.listWindows()) {
+    private fun targetUnavailable(established: AuthenticatedHostConnection, windows: List<WindowInfo>? = null) {
+        val refreshed = windows ?: try { established.listWindows() } catch (_: HostCatalogUnavailableException) { null }
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
-            chooseWindows(established, windows, if (returningToApps) Picker.Windows() else pickerAfterUnavailable())
+            chooseWindows(established, refreshed, if (returningToApps) Picker.Windows() else pickerAfterUnavailable())
         }
     }
 
@@ -601,7 +602,9 @@ class VideoActivity : ComponentActivity() {
                 BackHandler { finish() }
                 val failedWindow = target.failedWindow?.let { failed -> picker.windows.firstOrNull { it.isSameWindow(failed) } }
                 val notice = when {
-                    retry != null -> R.string.capture_catalog_unavailable
+                    retry != null -> target.notice.takeIf {
+                        it == R.string.target_unavailable_text_unconfirmed || it == R.string.capture_failed_text_unconfirmed
+                    }
                     failedWindow?.onScreen == true -> R.string.retry_window_selection
                     failedWindow != null -> R.string.offscreen_target_unavailable
                     else -> target.notice
@@ -1113,8 +1116,9 @@ class VideoActivity : ComponentActivity() {
         if (error is HostCatalogUnavailableException) {
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
-                if (selected is Selection.Display) loadPicker(established, Picker.Windows(R.string.screen_list_unavailable))
-                else chooseWindows(established, null, Picker.Windows())
+                val target = targetState?.target
+                if (target is Selection.Display) loadPicker(established, Picker.Windows(R.string.screen_list_unavailable))
+                else chooseWindows(established, null, target as? Picker.Windows ?: Picker.Windows())
             }
         } else if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
             (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)

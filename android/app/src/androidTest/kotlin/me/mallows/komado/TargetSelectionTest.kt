@@ -68,7 +68,7 @@ class TargetSelectionTest {
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
-    private enum class UnavailableWindow { OFFSCREEN, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, CLOSED, VISIBLE_AGAIN }
+    private enum class UnavailableWindow { OFFSCREEN, OFFSCREEN_AFTER_RELOAD, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, CLOSED, VISIBLE_AGAIN }
     private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
@@ -993,6 +993,9 @@ class TargetSelectionTest {
     @Test fun unavailableOffscreenWindowShowsDesktopFallbackOnSameConnection() =
         recoverUnavailableWindow(UnavailableWindow.OFFSCREEN)
 
+    @Test fun reloadingTheWindowListRestoresTheOffscreenWindowFallback() =
+        recoverUnavailableWindow(UnavailableWindow.OFFSCREEN_AFTER_RELOAD)
+
     @Test fun unavailableOffscreenWindowCanBeViewedOnSameConnection() =
         recoverUnavailableWindow(UnavailableWindow.VIEW_ONLY)
 
@@ -1006,6 +1009,7 @@ class TargetSelectionTest {
         recoverUnavailableWindow(UnavailableWindow.VISIBLE_AGAIN)
 
     private fun recoverUnavailableWindow(afterFailure: UnavailableWindow) {
+        val reloadCatalog = afterFailure == UnavailableWindow.OFFSCREEN_AFTER_RELOAD
         val retryAfterBackground = afterFailure == UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND
         val openViewOnly = afterFailure == UnavailableWindow.VIEW_ONLY || retryAfterBackground
         val device = UUID.randomUUID()
@@ -1051,6 +1055,10 @@ class TargetSelectionTest {
                         listWindow()
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.TargetUnavailable)
+                        if (reloadCatalog) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.CatalogUnavailable)
+                        }
                         listWindow(if (afterFailure == UnavailableWindow.CLOSED) emptyList() else listOf(window))
                         watch()
                         if (openViewOnly) {
@@ -1113,6 +1121,11 @@ class TargetSelectionTest {
                     compose.onNodeWithText("画面に表示なし").assertDoesNotExist()
                     compose.onNodeWithText(notice).assertDoesNotExist()
                     compose.onNode(title).performClick()
+                    if (reloadCatalog) {
+                        val catalogError = hasText(context.getString(R.string.capture_catalog_unavailable))
+                        compose.waitUntil(15_000) { compose.onAllNodes(catalogError).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNodeWithText(context.getString(R.string.retry_capture_catalog)).performClick()
+                    }
                     val expected = if (afterFailure == UnavailableWindow.CLOSED) context.getString(R.string.target_unavailable) else notice
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty()
@@ -1853,10 +1866,13 @@ class TargetSelectionTest {
     @Test fun captureFailureWithUnconfirmedTextAllowsAnotherSelectionOnSameConnection() =
         recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed)
 
+    @Test fun reloadingTheWindowListKeepsTheUnconfirmedTextWarning() =
+        recoverAfterUnconfirmedText(SignalMessage.TargetUnavailable, R.string.target_unavailable_text_unconfirmed, reloadCatalog = true)
+
     @Test fun canReopenOriginalWindowToCheckUnconfirmedText() =
         recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed)
 
-    private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int) {
+    private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int, reloadCatalog: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1901,6 +1917,10 @@ class TargetSelectionTest {
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
                         if (failure != null) {
+                            if (reloadCatalog) {
+                                assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.CatalogUnavailable)
+                            }
                             socket.openFromPicker(replacement)
                             streamTestVideo(socket, codec = "VP8") { channel ->
                                 val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
@@ -1944,8 +1964,10 @@ class TargetSelectionTest {
                     }
                     open(original)
                     type("元の入力")
+                    val warning = context.getString(notice)
+                    val status = if (reloadCatalog) context.getString(R.string.capture_catalog_unavailable) else warning
                     compose.waitUntil(15_000) {
-                        compose.onAllNodes(hasText(context.getString(notice))).fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodes(hasText(status)).fetchSemanticsNodes().isNotEmpty()
                     }
                     if (failure == null) {
                         scenario.recreate()
@@ -1956,6 +1978,14 @@ class TargetSelectionTest {
                         compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                             .performTouchInput { click(center) }
                     } else {
+                        if (reloadCatalog) {
+                            compose.onNodeWithText(warning).assertIsDisplayed()
+                            compose.onNodeWithText(context.getString(R.string.retry_capture_catalog)).performClick()
+                            compose.waitUntil(15_000) {
+                                compose.onAllNodes(hasText(replacement.title)).fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNodeWithText(warning).assertIsDisplayed()
+                        }
                         open(replacement)
                         type("新しい入力")
                     }
