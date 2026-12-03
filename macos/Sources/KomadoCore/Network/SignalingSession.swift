@@ -435,16 +435,20 @@ actor SignalingSession {
                     if case let .windowAction(id, action) = message, mediaState == .idle {
                         guard !watchingWindows else { await close(); return }
                         guard let snapshot = windowSnapshot,
-                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }),
-                              try await WindowCatalog.matches(selected), !closed, mediaState == .idle else { await close(); return }
+                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
+                        let exists = try await WindowCatalog.matches(selected)
+                        guard !closed, mediaState == .idle else { await close(); return }
                         mediaState = .windowAction
                         windowActionID = id
+                        guard exists else {
+                            try sendWindowActionResult(id: id, success: false)
+                            return
+                        }
                         timeout = Task { [weak self] in
                             do { try await Task.sleep(for: .seconds(20)) } catch { return }
                             await self?.close()
                         }
                         await onWindowAction(device, selected.info, selected.processID, action)
-                        if !closed { receive() }
                         return
                     }
                     guard !watchingWindows else { await close(); return }

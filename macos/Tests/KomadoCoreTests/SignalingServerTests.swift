@@ -551,6 +551,9 @@ final class SignalingServerTests: XCTestCase {
         try await first.send(.startWindow(closingID))
         let missing = try await first.receive()
         XCTAssertEqual(missing, .targetUnavailable)
+        try await first.send(.windowAction(closingID, .close))
+        let failedAction = try await first.receive()
+        XCTAssertEqual(failedAction, .windowActionResult(closingID, false))
         try await first.send(.listWindows(0))
         guard case .windows = try await first.receive() else { return XCTFail("Expected a refreshed window list") }
         let localCandidate = "a=candidate:1 1 udp 1 \(address) 54321 typ host\r\n"
