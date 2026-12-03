@@ -49,6 +49,46 @@ final class WindowCatalogTests: XCTestCase {
         }
         XCTAssertEqual(catalog.first { $0.info.id == standardID }?.info.title, "タイトルなし")
         XCTAssertFalse(catalog.contains { $0.info.id == overlayID })
+
+        let application = NSApplication.shared
+        let originalPolicy = application.activationPolicy()
+        application.setActivationPolicy(.accessory)
+        defer { application.setActivationPolicy(originalPolicy) }
+        let healthy = NSWindow(contentRect: CGRect(x: 460, y: 120, width: 300, height: 220),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        healthy.isReleasedWhenClosed = false
+        healthy.title = "Komado responsive catalog window"
+        healthy.animationBehavior = .none
+        healthy.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        healthy.orderBack(nil)
+        defer { healthy.close() }
+        let healthyID = CGWindowID(healthy.windowNumber)
+        var healthyIsListed = false
+        for _ in 0..<30 {
+            healthyIsListed = try await WindowCatalog.all().contains { $0.info.id == healthyID }
+            if healthyIsListed { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(healthyIsListed)
+
+        let pid = helper.processIdentifier
+        XCTAssertEqual(kill(pid, SIGSTOP), 0)
+        let unfreeze = DispatchWorkItem { if helper.isRunning { _ = kill(pid, SIGCONT) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: unfreeze)
+        defer {
+            unfreeze.cancel()
+            _ = kill(pid, SIGCONT)
+        }
+        let started = ContinuousClock.now
+        let whileUnresponsive = try await WindowCatalog.all()
+        XCTAssertLessThan(started.duration(to: .now), .seconds(3))
+        XCTAssertTrue(whileUnresponsive.contains { $0.info.id == healthyID })
+        XCTAssertFalse(whileUnresponsive.contains { $0.info.id == standardID })
+
+        XCTAssertEqual(kill(pid, SIGCONT), 0)
+        let afterRecovery = try await WindowCatalog.all()
+        XCTAssertTrue(afterRecovery.contains { $0.info.id == standardID })
+        XCTAssertFalse(afterRecovery.contains { $0.info.id == overlayID })
     }
 
     @MainActor

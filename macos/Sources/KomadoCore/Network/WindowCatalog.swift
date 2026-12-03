@@ -14,6 +14,8 @@ struct WindowSelection: Equatable, Sendable {
 public enum WindowCatalog {
     enum CatalogError: Error { case unavailable }
 
+    private static let accessibilityTimeout: Float = 1
+
     static func all() async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
@@ -73,7 +75,9 @@ public enum WindowCatalog {
 
     private static func windowGeometry(for processID: Int32) -> [(bounds: CGRect, element: AXUIElement)] {
         let element = AXUIElementCreateApplication(processID)
+        AXUIElementSetMessagingTimeout(element, accessibilityTimeout)
         return (accessibleWindows(of: element) ?? []).compactMap { window in
+            AXUIElementSetMessagingTimeout(window, accessibilityTimeout)
             guard let bounds = accessibleWindowBounds(of: window) else { return nil }
             return (bounds, window)
         }

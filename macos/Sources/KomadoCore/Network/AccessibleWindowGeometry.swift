@@ -21,11 +21,14 @@ public func accessibleWindowBounds(of window: AXUIElement) -> CGRect? {
 public func accessibleWindows(of application: AXUIElement) -> [AXUIElement]? {
     var list: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &list)
+    guard status != .cannotComplete else { return nil }
     let reported = status == .success ? list as? [AXUIElement] : nil
     var windows = reported ?? []
     for attribute in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(application, attribute as CFString, &value) == .success,
+        let status = AXUIElementCopyAttributeValue(application, attribute as CFString, &value)
+        if status == .cannotComplete { break }
+        guard status == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
               !windows.contains(where: { CFEqual($0, value) }) else { continue }
         let window = value as! AXUIElement
