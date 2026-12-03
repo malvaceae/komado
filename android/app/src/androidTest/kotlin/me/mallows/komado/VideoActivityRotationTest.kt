@@ -134,12 +134,23 @@ class VideoActivityRotationTest {
     }
 
     private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         compose.waitUntil(10_000) {
-            var landscape = false
-            scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-            landscape && video.fetchSemanticsNode().boundsInWindow.run { width > height }
+            var minimumHeight = 0
+            scenario.onActivity { activity ->
+                if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    minimumHeight = (activity.resources.displayMetrics.heightPixels * 0.65).toInt()
+                }
+            }
+            minimumHeight > 0 && video.fetchSemanticsNode().boundsInWindow.run { width > height && height >= minimumHeight }
         }
+        compose.onNodeWithText(context.getString(R.string.more)).assertIsDisplayed().performClick()
+        val changeTarget = context.getString(R.string.change_target)
+        compose.onNodeWithText(changeTarget).assertIsDisplayed()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         tap(findVisibleMark(video))
@@ -262,29 +273,6 @@ class VideoActivityRotationTest {
             }
             return if (count > 0) PointF(left + sumX.toFloat() / count, top + sumY.toFloat() / count) else null
         } finally { image.recycle() }
-    }
-
-    @Test fun controlScreenKeepsVideoAreaInLandscape() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.CONTROL_MODE, true)
-        ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-            compose.withRestoredOrientation(scenario) {
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                val video = compose.onNode(hasContentDescription(context.getString(R.string.video_control_initial_description), substring = true))
-                compose.waitUntil(10_000) {
-                    var minimumHeight = 0
-                    scenario.onActivity { activity ->
-                        if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            minimumHeight = (activity.resources.displayMetrics.heightPixels * 0.65).toInt()
-                        }
-                    }
-                    minimumHeight > 0 && video.fetchSemanticsNode().boundsInWindow.height >= minimumHeight
-                }
-                compose.onNodeWithText("キーボード").assertIsDisplayed()
-                compose.onNodeWithText("その他").assertIsDisplayed().performClick()
-                compose.onNodeWithText("表示対象を変更").assertIsDisplayed()
-            }
-        }
     }
 
     @Test fun rotationKeepsActivityAndDoesNotStopIt() {
