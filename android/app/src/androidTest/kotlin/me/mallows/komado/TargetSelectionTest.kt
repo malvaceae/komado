@@ -339,12 +339,17 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun displayListFailureCanBeRetriedWithoutStoppingSharing() {
+    @Test fun reopenedDisplayListCanBeRetriedWithoutStoppingSharing() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
+        val firstListRequested = CountDownLatch(1)
+        val releaseFirstList = CountDownLatch(1)
+        val newListRequested = CountDownLatch(1)
+        val releaseNewList = CountDownLatch(1)
+        val stale = display.copy(name = "Previous Display")
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -356,6 +361,12 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            firstListRequested.countDown()
+                            assertTrue(releaseFirstList.await(15, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.Displays(listOf(stale)))
+                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            newListRequested.countDown()
+                            assertTrue(releaseNewList.await(15, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.CatalogUnavailable)
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Displays(listOf(display)))
@@ -369,9 +380,24 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     waitForControls()
                     fun clickLabel(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                    clickLabel(R.string.more)
-                    clickLabel(R.string.change_target)
-                    clickLabel(R.string.select_screen)
+                    fun openDisplays() {
+                        clickLabel(R.string.more)
+                        clickLabel(R.string.change_target)
+                        clickLabel(R.string.select_screen)
+                    }
+                    openDisplays()
+                    assertTrue(firstListRequested.await(10, TimeUnit.SECONDS))
+                    clickLabel(R.string.cancel)
+                    waitForControls()
+                    openDisplays()
+                    releaseFirstList.countDown()
+                    val oldName = context.getString(R.string.screen_option, 1, stale.name, stale.width, stale.height)
+                    compose.waitUntil(10_000) {
+                        newListRequested.count == 0L || compose.onAllNodes(hasText(oldName)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText(oldName).assertDoesNotExist()
+                    assertEquals(0L, newListRequested.count)
+                    releaseNewList.countDown()
                     val unavailable = hasText(context.getString(R.string.screen_list_unavailable))
                     compose.waitUntil(10_000) { compose.onAllNodes(unavailable).fetchSemanticsNodes().isNotEmpty() }
                     clickLabel(R.string.retry_capture_catalog)
@@ -384,6 +410,8 @@ class TargetSelectionTest {
                     task.get(12, TimeUnit.SECONDS)
                 }
             } finally {
+                releaseFirstList.countDown()
+                releaseNewList.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

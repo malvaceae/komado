@@ -72,7 +72,7 @@ import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
 internal sealed interface DisplayPicker {
-    data object Loading : DisplayPicker
+    class Loading : DisplayPicker
     data object Unavailable : DisplayPicker
     data class Ready(val displays: List<DisplayInfo>) : DisplayPicker
 }
@@ -316,7 +316,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
                 when (picker) {
-                    DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting))
+                    is DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting))
                     DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable))
                     is DisplayPicker.Ready -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
                         if (picker.displays.isEmpty()) item { Text(stringResource(R.string.no_available_screens)) }

@@ -450,11 +450,27 @@ class VideoActivity : ComponentActivity() {
 
     private fun showDisplays() {
         val established = synchronized(lock) { connection } ?: return
-        remote.displayPicker = DisplayPicker.Loading
+        val picker = DisplayPicker.Loading()
+        remote.displayPicker = picker
         switchExecutor.execute {
-            try { established.requestStreamingDisplays() }
-            catch (error: Exception) { signalingFailed(established, error) }
+            if (!isCurrent(established)) return@execute
+            try {
+                established.discardQueuedStreamingDisplayRequests()
+                established.requestStreamingDisplays { displays ->
+                    runOnUiThread {
+                        if (isCurrent(established) && !switching && remote.displayPicker === picker) {
+                            remote.displayPicker = if (displays == null) DisplayPicker.Unavailable else DisplayPicker.Ready(displays)
+                        }
+                    }
+                }
+            } catch (error: Exception) { signalingFailed(established, error) }
         }
+    }
+
+    private fun dismissDisplays() {
+        remote.displayPicker = null
+        val established = synchronized(lock) { connection } ?: return
+        switchExecutor.execute { established.discardQueuedStreamingDisplayRequests() }
     }
 
     private fun showStreamingApplications() {
@@ -840,7 +856,7 @@ class VideoActivity : ComponentActivity() {
                 beginTargetSwitch(Selection.Display(display))
             },
             reloadDisplays = ::showDisplays,
-            dismissDisplays = { remote.displayPicker = null },
+            dismissDisplays = ::dismissDisplays,
             sendClipboard = { requestClipboard(ClipboardAction.PREPARE_SEND) },
             receiveClipboard = { requestClipboard(ClipboardAction.GET) },
             automaticClipboard = { enabled ->
@@ -1008,13 +1024,7 @@ class VideoActivity : ComponentActivity() {
                                                 picker.icons[id] = bitmap
                                             }
                                         }
-                                    }) { displays ->
-                                        runOnUiThread {
-                                            if (isCurrent(established) && media === owner && remote.displayPicker == DisplayPicker.Loading && !switching) {
-                                                remote.displayPicker = if (displays == null) DisplayPicker.Unavailable else DisplayPicker.Ready(displays)
-                                            }
-                                        }
-                                    }
+                                    })
                                     if (stopped) runOnUiThread { if (media === owner) finishTargetSwitch(established) }
                                     else connectionLost(established)
                                 } catch (error: Exception) { signalingFailed(established, error) }

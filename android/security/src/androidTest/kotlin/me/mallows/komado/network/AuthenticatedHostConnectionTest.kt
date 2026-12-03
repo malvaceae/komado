@@ -388,21 +388,21 @@ class AuthenticatedHostConnectionTest {
                     "a=candidate:1 1 udp 1 127.0.0.1 54321 typ host\r\n" +
                     "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n")
                 assertThrows(IOException::class.java) { paired.sendAnswer("v=0\r\ns=answer\r\n") }
-                paired.requestStreamingDisplays()
-                paired.requestStreamingDisplays()
-                paired.requestMediaStop()
-                assertThrows(IOException::class.java) { paired.requestMedia() }
                 var displayLists = 0
-                assertTrue(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }) { displays ->
+                paired.requestStreamingDisplays { displays ->
                     assertEquals(listOf(DisplayInfo(1, 1920, 1080, "Display")), displays)
                     displayLists++
-                })
+                }
+                paired.requestStreamingDisplays { error("Queued display request was not discarded") }
+                paired.requestMediaStop()
+                assertThrows(IOException::class.java) { paired.requestMedia() }
+                assertTrue(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }))
                 assertEquals(1, displayLists)
                 assertEquals(listOf(ApplicationInfo(123, "Test application")), paired.listApplications())
                 paired.requestMedia(applicationId = 123)
                 assertEquals("v=0\r\ns=second offer\r\n", paired.receiveOffer())
                 paired.sendAnswer("v=0\r\ns=second answer\r\n")
-                assertFalse(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }) { error("Unexpected display list") })
+                assertFalse(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }))
                 paired.close()
                 val reconnected = AuthenticatedHostConnection.reconnect(host, server.localPort, fingerprint, id, key)
                 assertEquals(id, reconnected.deviceID)
@@ -452,7 +452,7 @@ class AuthenticatedHostConnectionTest {
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
                 connection.requestMediaStop()
-                assertTrue(connection.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }) { error("Unexpected display list") })
+                assertTrue(connection.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }))
                 assertThrows(SocketTimeoutException::class.java) { connection.listDisplays() }
                 task.get(10, TimeUnit.SECONDS)
             } finally {
@@ -523,7 +523,10 @@ class AuthenticatedHostConnectionTest {
                     assertEquals(refreshed, streamed)
                     connection.requestStreamingApplicationIcon(34)
                     connection.requestStreamingApplicationIcon(33)
-                    connection.requestStreamingDisplays()
+                    connection.requestStreamingDisplays { displays ->
+                        assertEquals(emptyList<DisplayInfo>(), displays)
+                        displaysReceived = true
+                    }
                     connection.discardQueuedStreamingApplicationRequests()
                 }
                 assertTrue(connection.awaitClosure(
@@ -533,10 +536,6 @@ class AuthenticatedHostConnectionTest {
                         assertEquals(34L, appID)
                         assertTrue(icon.contentEquals(bytes))
                         connection.requestMediaStop()
-                    },
-                    onDisplays = { displays ->
-                        assertEquals(emptyList<DisplayInfo>(), displays)
-                        displaysReceived = true
                     },
                 ))
                 assertTrue(displaysReceived)
