@@ -57,6 +57,7 @@ private struct HostView: View {
     @State private var confirmRemoval = false
     @State private var confirmPairingReset = false
     @State private var showingPairing = false
+    @State private var deviceIDsBeforePairing: Set<UUID>?
     @State private var selectedEndpoint = ""
     @StateObject private var loginItem = LoginItemController()
 
@@ -89,10 +90,19 @@ private struct HostView: View {
             loginItem.refresh()
             model.refreshPermissions()
         }
+        .onChange(of: model.devices) { devices in
+            guard let deviceIDsBeforePairing,
+                  devices.contains(where: { !deviceIDsBeforePairing.contains($0.id) }) else { return }
+            page = .devices
+            showingPairing = false
+        }
         .onChange(of: model.connectedDevice) { device in
             if device != nil { showingPairing = false }
         }
-        .sheet(isPresented: $showingPairing, onDismiss: { Task { await model.cancelInvitation() } }) { pairingSheet }
+        .sheet(isPresented: $showingPairing, onDismiss: {
+            deviceIDsBeforePairing = nil
+            Task { await model.cancelInvitation() }
+        }) { pairingSheet }
         .confirmationDialog("端末の登録を解除しますか？", isPresented: $confirmRemoval, presenting: deviceToRemove) { device in
             Button("登録を解除", role: .destructive) { Task { await model.remove(device) } }
             Button("キャンセル", role: .cancel) { }
@@ -329,10 +339,9 @@ private struct HostView: View {
 
     private var addDeviceButton: some View {
         Button("端末を追加") {
-            Task {
-                showingPairing = true
-                await model.issueInvitation()
-            }
+            deviceIDsBeforePairing = Set(model.devices.map(\.id))
+            showingPairing = true
+            Task { await model.issueInvitation() }
         }
         .buttonStyle(.borderedProminent)
         .disabled(!model.ready || model.busy || model.connectedDevice != nil)
