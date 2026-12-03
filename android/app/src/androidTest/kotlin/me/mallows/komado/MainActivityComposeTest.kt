@@ -113,7 +113,7 @@ class MainActivityComposeTest {
             fun remove() = compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
                 .performScrollTo().performClick()
             val settings = compose.onNode(hasText(activity.getString(R.string.host_settings)) and hasAnyAncestor(isDialog()))
-            val confirmation = compose.onNodeWithText(activity.getString(R.string.delete_paired_message, name))
+            val confirmation = compose.onNodeWithText(activity.getString(R.string.remove_registration_message, name))
 
             rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
             compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
@@ -126,6 +126,7 @@ class MainActivityComposeTest {
             compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
             remove()
             rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            compose.onNodeWithText(activity.getString(R.string.remove_registration_title)).assertIsDisplayed()
             confirmation.assertIsDisplayed()
             compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
             settings.assertIsDisplayed()
@@ -140,9 +141,11 @@ class MainActivityComposeTest {
 
             remove()
             assertTrue(store.recordConnection(host, at + 60_000))
-            compose.onNodeWithText(activity.getString(R.string.delete)).performClick()
+            compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
             settings.assertIsDisplayed()
             compose.onNodeWithText(name).assertDoesNotExist()
+            compose.onNodeWithText(activity.getString(R.string.close_dialog)).performClick()
+            settings.assertDoesNotExist()
         }
         assertEquals(listOf(other), store.load().filter { it.id in createdHosts })
         assertThrows(KeyStoreException::class.java) { key.signChallenge(ByteArray(32)) }

@@ -4,11 +4,12 @@
     <string name="empty_hosts">Macが登録されていません。</string>
     <string name="registered_hosts">登録済み</string>
     <string name="host_count">%1$d台</string>
-    <string name="select_mac_hint">Macをタップして接続します。</string>
     <string name="host_settings">接続先の設定</string>
     <string name="last_connected">最終接続：%1$s</string>
     <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
+    <string name="remove_registration_title">登録を解除しますか？</string>
+    <string name="remove_registration_error">登録を解除できませんでした。</string>
     <string name="add_host">Macを追加</string>
     <string name="scan_title">QRコードを読み取る</string>
     <string name="open_app_settings">設定を開く</string>
@@ -23,8 +24,7 @@
     <string name="retry_camera">再試行</string>
     <string name="save">保存</string>
     <string name="cancel">キャンセル</string>
-    <string name="delete">削除</string>
-    <string name="delete_host_title">接続先を削除しますか？</string>
+    <string name="close_dialog">閉じる</string>
     <string name="storage_error">接続先を読み込めません。保存データを確認してください。</string>
     <string name="save_error">接続先を保存できませんでした。</string>
     <string name="not_paired">未ペアリング</string>
@@ -167,6 +167,6 @@
     <string name="pairing_failed_title">Macを登録できません</string>
     <string name="pairing_connection_unavailable">Macで「接続を受け付ける」がオンになっているか、Macに接続できるネットワークにいるか確認してください。</string>
     <string name="pairing_network_failed_message">設定の「権限」で「付近のデバイス」を許可してKomadoに戻ると、登録を続けます。</string>
-    <string name="delete_paired_message">%1$sの情報をこの端末から削除します。接続を無効にするには、Mac側でもこの端末の登録を削除してください。</string>
+    <string name="remove_registration_message">この端末から%1$sの登録情報を削除します。Macの端末一覧からも外すには、Macでこの端末の登録を解除してください。</string>
     <string name="key_delete_error">端末の鍵を削除できませんでした。</string>
 </resources>

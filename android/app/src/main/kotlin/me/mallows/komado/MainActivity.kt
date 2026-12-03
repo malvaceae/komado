@@ -190,13 +190,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (readable && hosts.isNotEmpty() && !busy) {
-                        item {
-                            Text(stringResource(R.string.select_mac_hint),
-                                modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
                 }
                 Button(onClick = { openScanner() }, enabled = readable && !busy,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -267,14 +260,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
+                confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close_dialog)) } },
             )
             is HomeDialog.Delete -> AlertDialog(
                 onDismissRequest = { dialog = HomeDialog.Manage },
-                title = { Text(stringResource(R.string.delete_host_title)) },
-                text = { Text(if (current.host.pairing == null) current.host.name else getString(R.string.delete_paired_message, current.host.name)) },
-                confirmButton = { TextButton(onClick = { removeHost(current.host) }) { Text(stringResource(R.string.delete)) } },
+                title = { Text(stringResource(R.string.remove_registration_title)) },
+                text = { Text(if (current.host.pairing == null) current.host.name else
+                    stringResource(R.string.remove_registration_message, current.host.name)) },
+                confirmButton = {
+                    TextButton(onClick = { removeHost(current.host) }) {
+                        Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error)
+                    }
+                },
                 dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
             )
         }
@@ -316,7 +313,7 @@ class MainActivity : ComponentActivity() {
             host.pairing?.let {
                 if (runCatching { DeviceSigningKey(it.keyAlias).delete() }.isFailure) toast(R.string.key_delete_error)
             }
-        } else toast(R.string.save_error)
+        } else toast(R.string.remove_registration_error)
         refresh()
         dialog = if (readable) HomeDialog.Manage else null
     }
