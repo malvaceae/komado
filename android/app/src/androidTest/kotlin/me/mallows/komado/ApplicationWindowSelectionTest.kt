@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -23,6 +24,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
@@ -299,6 +301,74 @@ class ApplicationWindowSelectionTest {
             executor.awaitTermination(10, TimeUnit.SECONDS)
             HostStore(context).load().firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
             key.delete()
+        }
+    }
+
+    @Test fun launchingAnAppSkipsQueuedIconRequests() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val store = HostStore(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val watching = CountDownLatch(1)
+        val iconRequested = CountDownLatch(1)
+        val releaseIcon = CountDownLatch(1)
+        val applications = (1L..4L).map { ApplicationInfo(it, "Test App $it") }
+        val selected = applications.first()
+        val window = WindowInfo(1, 320, 240, selected.name, "New document", true, 123)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val task = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        watching.countDown()
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.LaunchableApplications(0, applications))
+                        val icon = receiveSignal(socket) as SignalMessage.LaunchableApplicationIcon
+                        iconRequested.countDown()
+                        assertTrue(releaseIcon.await(10, TimeUnit.SECONDS))
+                        sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(icon.id, ByteArray(0)))
+                        assertEquals(SignalMessage.LaunchApplication(selected.id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.LaunchApplicationResult(selected.id, true))
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    val menu = context.getString(R.string.connection_menu)
+                    compose.waitUntil(15_000) {
+                        task.isDone || watching.count == 0L && compose.onAllNodesWithContentDescription(menu).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    if (task.isDone) task.get()
+                    compose.onNodeWithContentDescription(menu).performClick()
+                    compose.onNodeWithText(context.getString(R.string.launch_application)).performClick()
+                    compose.waitUntil(15_000) { task.isDone || iconRequested.count == 0L }
+                    if (task.isDone) task.get()
+                    compose.onNodeWithText(applications[1].name).assertIsDisplayed()
+                    compose.onNodeWithText(selected.name).performClick()
+                    releaseIcon.countDown()
+                    task.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                releaseIcon.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
         }
     }
 

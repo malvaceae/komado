@@ -616,7 +616,7 @@ class VideoActivity : ComponentActivity() {
     private fun requestApplicationIcon(established: AuthenticatedHostConnection, picker: ApplicationPickerState, application: ApplicationInfo) {
         if (!picker.requestedIcons.add(application.id)) return
         executor.execute {
-            if (!active || picker.cancelled.get()) return@execute
+            if (!active || picker.cancelled.get() || picker.loading) return@execute
             val bytes = try {
                 if (picker.launchable) established.launchableApplicationIcon(application.id) else established.applicationIcon(application.id)
             } catch (error: Exception) {
