@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
+import me.mallows.komado.input.NormalizedPoint
 import me.mallows.komado.input.VideoViewport
 import me.mallows.komado.input.VideoZoom
 import me.mallows.komado.protocol.PointerClick
@@ -47,6 +48,7 @@ internal class VideoViewportState(context: Context) {
     var contentDescription by mutableStateOf(context.getString(R.string.video_description))
     var cursor by mutableStateOf<Offset?>(null)
         private set
+    private var cursorInVideo: NormalizedPoint? = null
     private var trackpadMode = false
     private var cursorFactor = 1f
     private var scrollFactor = 1f
@@ -119,8 +121,9 @@ internal class VideoViewportState(context: Context) {
         primary = null
         previousTapTime = 0
         trackpadMode = enabled
+        cursorInVideo = null
         cursor = null
-        if (enabled && clampCursor(Offset(width / 2f, height / 2f))) cursor?.let(::scheduleHover)
+        if (enabled && moveCursor(Offset(width / 2f, height / 2f))) cursor?.let(::scheduleHover)
     }
 
     fun zoomBy(factor: Double) {
@@ -149,14 +152,19 @@ internal class VideoViewportState(context: Context) {
         videoScale = zoom.scale.toFloat()
         videoPanX = zoom.panX.toFloat()
         videoPanY = zoom.panY.toFloat()
-        if (trackpadMode && clampCursor(cursor ?: Offset(width / 2f, height / 2f)) && !dragging) cursor?.let(::scheduleHover)
+        if (!trackpadMode) return
+        val saved = cursorInVideo
+        if (saved == null) moveCursor(Offset(width / 2f, height / 2f))
+        else cursor = cursorViewport()?.projectCursor(saved)?.let { Offset(it.first.toFloat(), it.second.toFloat()) }
     }
 
-    private fun clampCursor(position: Offset): Boolean {
-        if (frameRotation != 0) { cursor = null; return false }
-        val viewport = VideoViewport.create(width.toDouble(), height.toDouble(), frameWidth.toDouble(), frameHeight.toDouble(),
-            zoom.scale, zoom.panX, zoom.panY, 1) ?: run { cursor = null; return false }
-        val point = viewport.clampCursor(position.x.toDouble(), position.y.toDouble()) ?: run { cursor = null; return false }
+    private fun cursorViewport() = (if (frameRotation == 0) VideoViewport.create(width.toDouble(), height.toDouble(),
+        frameWidth.toDouble(), frameHeight.toDouble(), zoom.scale, zoom.panX, zoom.panY, 1) else null)
+
+    private fun moveCursor(position: Offset): Boolean {
+        val viewport = cursorViewport() ?: return false
+        val point = viewport.clampCursor(position.x.toDouble(), position.y.toDouble()) ?: return false
+        cursorInVideo = viewport.normalize(point.first, point.second) ?: return false
         cursor = Offset(point.first.toFloat(), point.second.toFloat())
         return true
     }
@@ -271,7 +279,7 @@ internal class VideoViewportState(context: Context) {
                     moved = true
                     previousTapTime = 0
                     val current = cursor
-                    if (current != null && clampCursor(current + delta * cursorFactor)) {
+                    if (current != null && moveCursor(current + delta * cursorFactor)) {
                         val next = cursor!!
                         if (dragging) moveDrag(next) else if (!dragAttempted) scheduleHover(next)
                     } else finishDrag(dragPosition)
@@ -376,7 +384,7 @@ internal class VideoViewportState(context: Context) {
             val button = mouseButton
             if (button == null) {
                 if (!change.pressed) {
-                    if (trackpadMode) clampCursor(point)
+                    if (trackpadMode) moveCursor(point)
                     scheduleHover(point)
                 }
             } else {

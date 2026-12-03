@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -40,7 +41,9 @@ import org.junit.runner.RunWith
 import org.webrtc.JavaI420Buffer
 import org.webrtc.RendererCommon
 import org.webrtc.VideoFrame
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
@@ -337,6 +340,53 @@ class VideoSurfaceInputTest {
             assertEquals(-25f, scrolls.single().y, 2f)
             assertEquals(1, clicks.size)
         }
+    }
+
+    @Test fun trackpadKeepsThePointOnTheVideoWhenTheViewChanges() = withSurface { viewport ->
+        val mapper = TapClickMapper()
+        val moves = AtomicInteger()
+        var click: PointerClick? = null
+        compose.runOnIdle {
+            viewport.onVideoHover = { _, _ -> moves.incrementAndGet() }
+            viewport.onVideoTap = { x, y -> click = viewport.mapTap(x, y, 1, mapper) }
+            viewport.setTrackpadMode(true)
+        }
+        compose.waitUntil(5_000) { moves.get() == 1 }
+        val surface = compose.onNodeWithContentDescription(label)
+        surface.performTouchInput {
+            down(center)
+            moveTo(center + Offset(60f, -35f))
+            up()
+        }
+        compose.waitUntil(5_000) { moves.get() == 2 }
+        fun position(): PointerClick {
+            val cursor = requireNotNull(viewport.cursor)
+            return requireNotNull(viewport.mapTap(cursor.x, cursor.y, 1, mapper))
+        }
+        fun assertPosition(expected: PointerClick, actual: PointerClick) {
+            assertEquals(expected.x.toDouble(), actual.x.toDouble(), 1.0)
+            assertEquals(expected.y.toDouble(), actual.y.toDouble(), 1.0)
+        }
+        val drawn = CountDownLatch(1)
+        val expected = compose.runOnIdle {
+            val before = position()
+            val width = viewport.width
+            val height = viewport.height
+            viewport.setSize(width * 2, height / 2)
+            assertPosition(before, position())
+            viewport.zoomBy(2.0)
+            assertPosition(before, position())
+            viewport.setSize(0, 0)
+            assertNull(viewport.cursor)
+            viewport.setSize(width, height)
+            assertPosition(before, position())
+            Choreographer.getInstance().postFrameCallback { drawn.countDown() }
+            before
+        }
+        assertTrue(drawn.await(5, TimeUnit.SECONDS))
+        assertEquals(2, moves.get())
+        surface.performTouchInput { down(center); up() }
+        compose.runOnIdle { assertPosition(expected, requireNotNull(click)) }
     }
 
     @Test fun smallScrollMovementsArePreserved() = withSurface { viewport ->

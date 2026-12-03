@@ -24,6 +24,11 @@ class VideoViewport private constructor(
         return NormalizedPoint(normalizedX, normalizedY, captureRevision)
     }
 
+    fun projectCursor(point: NormalizedPoint): Pair<Double, Double>? {
+        if (point.captureRevision != captureRevision) return null
+        return clampCursor(left + point.x * imageWidth, top + point.y * imageHeight)
+    }
+
     fun clampCursor(x: Double, y: Double): Pair<Double, Double>? {
         if (!x.isFinite() || !y.isFinite()) return null
         // 右端と下端は範囲に含まれないため、丸めた後も内側にある座標を選ぶ。
