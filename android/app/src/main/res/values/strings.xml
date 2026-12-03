@@ -153,7 +153,7 @@
     <string name="pair_success">ペアリングしました。</string>
     <string name="pair_failed">Macを登録できませんでした。MacでQRコードを再発行してから読み取ってください。</string>
     <string name="pairing_network_failed_title">Macを登録できませんでした</string>
-    <string name="pairing_network_failed_message">設定を開き、「権限」から「付近のデバイス」を許可してから、QRコードを読み取ってください。</string>
+    <string name="pairing_network_failed_message">設定の「権限」で「付近のデバイス」を許可してKomadoに戻ると、登録を続けます。</string>
     <string name="delete_paired_message">%1$sの情報をこの端末から削除します。接続を無効にするには、Mac側でもこの端末の登録を削除してください。</string>
     <string name="key_delete_error">端末の鍵を削除できませんでした。</string>
 </resources>

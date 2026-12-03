@@ -18,6 +18,7 @@ import java.util.UUID
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
     enum class State { REGISTERING, REGISTERED, NETWORK_PERMISSION_REQUIRED, FAILED }
 
+    private var pendingInvitation: PairingInvitation? = null
     var state by mutableStateOf<State?>(null)
         private set
 
@@ -25,12 +26,23 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         if (state != null) return
         state = State.REGISTERING
         viewModelScope.launch {
-            state = withContext(Dispatchers.IO) { register(invitation) }
+            val result = withContext(Dispatchers.IO) { register(invitation) }
+            pendingInvitation = invitation.takeIf { result == State.NETWORK_PERMISSION_REQUIRED }
+            state = result
         }
     }
 
+    fun continueAfterPermissionGranted() {
+        val invitation = pendingInvitation ?: return
+        if (app.needsLocalNetworkPermission()) return
+        acknowledgeResult()
+        start(invitation)
+    }
+
     fun acknowledgeResult() {
-        if (state != State.REGISTERING) state = null
+        if (state == State.REGISTERING) return
+        pendingInvitation = null
+        state = null
     }
 
     private fun register(invitation: PairingInvitation): State {

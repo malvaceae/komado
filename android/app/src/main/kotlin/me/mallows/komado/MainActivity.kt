@@ -54,7 +54,6 @@ import me.mallows.komado.security.DeviceSigningKey
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
         data object Manage : HomeDialog
-        data object PairingNetworkFailure : HomeDialog
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
@@ -71,10 +70,7 @@ class MainActivity : ComponentActivity() {
     }
     private val pairingPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { pairScannedMac() }
     private val pairingSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (dialog == HomeDialog.PairingNetworkFailure && !needsLocalNetworkPermission()) {
-            dialog = null
-            openScanner()
-        }
+        registration.continueAfterPermissionGranted()
     }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -86,7 +82,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
-        if (savedInstanceState?.getBoolean(PAIRING_NETWORK_FAILURE) == true) dialog = HomeDialog.PairingNetworkFailure
         enableEdgeToEdge()
         refresh()
         setContent {
@@ -100,9 +95,8 @@ class MainActivity : ComponentActivity() {
                             refresh()
                             toast(R.string.pair_success)
                         }
-                        MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> dialog = HomeDialog.PairingNetworkFailure
                         MacRegistration.State.FAILED -> toast(R.string.pair_failed)
-                        null, MacRegistration.State.REGISTERING -> return@LaunchedEffect
+                        null, MacRegistration.State.REGISTERING, MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> return@LaunchedEffect
                     }
                     registration.acknowledgeResult()
                 }
@@ -118,7 +112,6 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_HOST_ID, pendingHostId)
-        outState.putBoolean(PAIRING_NETWORK_FAILURE, dialog == HomeDialog.PairingNetworkFailure)
     }
 
     private fun refresh() {
@@ -199,6 +192,18 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeDialogs() {
+        if (registration.state == MacRegistration.State.NETWORK_PERMISSION_REQUIRED) {
+            AlertDialog(
+                onDismissRequest = registration::acknowledgeResult,
+                title = { Text(stringResource(R.string.pairing_network_failed_title)) },
+                text = { Text(stringResource(R.string.pairing_network_failed_message)) },
+                confirmButton = { TextButton(onClick = { pairingSettings.launch(appSettingsIntent()) }) {
+                    Text(stringResource(R.string.open_app_settings))
+                } },
+                dismissButton = { TextButton(onClick = registration::acknowledgeResult) { Text(stringResource(R.string.cancel)) } },
+            )
+            return
+        }
         when (val current = dialog) {
             HomeDialog.Manage -> AlertDialog(
                 onDismissRequest = { dialog = null },
@@ -236,15 +241,6 @@ class MainActivity : ComponentActivity() {
                 title = { Text(stringResource(R.string.delete_host_title)) },
                 text = { Text(if (current.host.pairing == null) current.host.name else getString(R.string.delete_paired_message, current.host.name)) },
                 confirmButton = { TextButton(onClick = { removeHost(current.host) }) { Text(stringResource(R.string.delete)) } },
-                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
-            )
-            HomeDialog.PairingNetworkFailure -> AlertDialog(
-                onDismissRequest = { dialog = null },
-                title = { Text(stringResource(R.string.pairing_network_failed_title)) },
-                text = { Text(stringResource(R.string.pairing_network_failed_message)) },
-                confirmButton = { TextButton(onClick = { pairingSettings.launch(appSettingsIntent()) }) {
-                    Text(stringResource(R.string.open_app_settings))
-                } },
                 dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
             )
             null -> Unit
@@ -292,6 +288,5 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val PENDING_HOST_ID = "pendingHostId"
-        const val PAIRING_NETWORK_FAILURE = "pairingNetworkFailure"
     }
 }
