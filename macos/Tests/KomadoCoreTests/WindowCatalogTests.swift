@@ -21,26 +21,47 @@ final class WindowCatalogTests: XCTestCase {
                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
             let overlay = NSWindow(contentRect: NSRect(x: 140, y: 140, width: 100, height: 100),
                                    styleMask: .borderless, backing: .buffered, defer: false)
-            for window in [standard, overlay] {
+            let overlappingOverlay = NSWindow(contentRect: standard.frame, styleMask: .borderless,
+                                               backing: .buffered, defer: false)
+            overlappingOverlay.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+            let secondBounds = NSRect(x: 102, y: 106, width: 280, height: 208)
+            let second = NSWindow(contentRect: secondBounds, styleMask: [.titled, .closable],
+                                  backing: .buffered, defer: false)
+            let third = NSWindow(contentRect: secondBounds, styleMask: [.titled, .closable],
+                                 backing: .buffered, defer: false)
+            third.level = overlappingOverlay.level
+            for window in [standard, overlay, overlappingOverlay, second, third] {
                 window.title = ""
                 window.animationBehavior = .none
                 window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
                 window.orderBack(nil)
                 window.display()
             }
+            overlappingOverlay.setFrame(standard.frame, display: true)
+            third.setFrame(second.frame, display: true)
             app.run()
             """]
         try helper.run()
         defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
         var windows: [SCWindow] = []
+        let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
         for _ in 0..<100 {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
             windows = content.windows.filter { $0.owningApplication?.processID == helper.processIdentifier }
-            if windows.contains(where: { $0.frame.width == 320 }) && windows.contains(where: { $0.frame.width == 100 }) { break }
+            if let standard = windows.first(where: { $0.frame.width == 320 && $0.windowLayer == normalLayer }),
+               windows.contains(where: { $0.frame == standard.frame && $0.windowLayer != normalLayer }),
+               windows.contains(where: { $0.frame.width == 100 }),
+               windows.filter({ $0.frame.width == 280 }).count == 2 { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        let standardID = try XCTUnwrap(windows.first { $0.frame.width == 320 }).windowID
+        let standard = try XCTUnwrap(windows.first { $0.frame.width == 320 && $0.windowLayer == normalLayer })
+        let standardID = standard.windowID
         let overlayID = try XCTUnwrap(windows.first { $0.frame.width == 100 }).windowID
+        let overlappingOverlayID = try XCTUnwrap(windows.first { $0.frame == standard.frame && $0.windowLayer != normalLayer }).windowID
+        let coincidentWindows = windows.filter { $0.frame.width == 280 }
+        XCTAssertEqual(coincidentWindows.count, 2)
+        XCTAssertEqual(coincidentWindows.first?.frame, coincidentWindows.last?.frame)
+        XCTAssertNotEqual(coincidentWindows.first?.windowLayer, coincidentWindows.last?.windowLayer)
         var catalog: [WindowSelection] = []
         for _ in 0..<30 {
             catalog = try await WindowCatalog.all()
@@ -49,6 +70,8 @@ final class WindowCatalogTests: XCTestCase {
         }
         XCTAssertEqual(catalog.first { $0.info.id == standardID }?.info.title, "タイトルなし")
         XCTAssertFalse(catalog.contains { $0.info.id == overlayID })
+        XCTAssertFalse(catalog.contains { $0.info.id == overlappingOverlayID })
+        XCTAssertTrue(Set(coincidentWindows.map(\.windowID)).isSubset(of: Set(catalog.map(\.info.id))))
 
         let application = NSApplication.shared
         let originalPolicy = application.activationPolicy()
@@ -89,6 +112,7 @@ final class WindowCatalogTests: XCTestCase {
         let afterRecovery = try await WindowCatalog.all()
         XCTAssertTrue(afterRecovery.contains { $0.info.id == standardID })
         XCTAssertFalse(afterRecovery.contains { $0.info.id == overlayID })
+        XCTAssertFalse(afterRecovery.contains { $0.info.id == overlappingOverlayID })
     }
 
     @MainActor

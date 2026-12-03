@@ -37,6 +37,9 @@ public enum WindowCatalog {
     private static func selections(in windows: [SCWindow]) throws -> [WindowSelection] {
         let canInspectWindows = AXIsProcessTrusted()
         let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
+        let standardSubrole = kAXStandardWindowSubrole as String
+        let normalWindows = Dictionary(grouping: windows.filter { $0.windowLayer == normalLayer },
+                                       by: { $0.owningApplication?.processID })
         var policies: [Int32: NSApplication.ActivationPolicy] = [:]
         var geometry: [Int32: [(bounds: CGRect, element: AXUIElement)]] = [:]
         var result: [WindowSelection] = []
@@ -53,12 +56,17 @@ public enum WindowCatalog {
             if title.isEmpty || needsStandardWindow || (!window.isOnScreen && (!hasNormalLayer || policy == .accessory)) {
                 guard canInspectWindows else { continue }
                 if geometry[processID] == nil { geometry[processID] = windowGeometry(for: processID) }
-                guard geometry[processID]?.contains(where: { entry in
-                    guard entry.bounds == window.frame else { return false }
-                    let subrole = windowSubrole(entry.element)
-                    return subrole == kAXStandardWindowSubrole as String || (!needsStandardWindow &&
-                        (subrole == kAXDialogSubrole as String || subrole == kAXFloatingWindowSubrole as String))
-                }) == true else { continue }
+                var matches = (geometry[processID] ?? []).lazy.compactMap { entry -> String? in
+                    guard entry.bounds == window.frame, let subrole = windowSubrole(entry.element),
+                          subrole == standardSubrole || (!needsStandardWindow &&
+                            (subrole == kAXDialogSubrole as String || subrole == kAXFloatingWindowSubrole as String)) else { return nil }
+                    return subrole
+                }.makeIterator()
+                guard let subrole = matches.next() else { continue }
+                // AXで対応先が1件しか見つからないときは、同じ位置に重なる通常のレイヤーを優先する。
+                if subrole == standardSubrole, !hasNormalLayer, normalWindows[processID]?.contains(where: {
+                    $0.frame == window.frame && $0.isOnScreen == window.isOnScreen && ($0.title ?? "") == (window.title ?? "")
+                }) == true, matches.next() == nil { continue }
             }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)
