@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.allViews
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -144,6 +145,27 @@ class VideoActivityFullscreenTest {
     @Test fun hostStoppingSharingExitsFullscreenWithoutReconnecting() {
         checkSharingEndsWithNotice(SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED),
             R.string.mac_sharing_stopped, canRetry = false)
+    }
+
+    @Test fun hostStoppingSharingDismissesTheMenuAndOffersReturnToMacs() {
+        withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED)) { scenario, disconnect ->
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) {
+                var landscape = false
+                scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                landscape
+            }
+            textNode(R.string.more).performClick()
+            textNode(R.string.change_target).assertIsDisplayed()
+            disconnect.countDown()
+            val stopped = hasText(context.getString(R.string.mac_sharing_stopped))
+            compose.waitUntil(15_000) { compose.onAllNodes(stopped).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(stopped).assertIsDisplayed()
+            textNode(R.string.change_target).assertDoesNotExist()
+            textNode(R.string.retry_application_selection).assertDoesNotExist()
+            textNode(R.string.return_to_macs).assertIsDisplayed().performClick()
+            compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
     }
 
     @Test fun captureFailureExitsFullscreenAndShowsCaptureInstructions() {

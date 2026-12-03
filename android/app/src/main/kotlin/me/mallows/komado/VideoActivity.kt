@@ -181,6 +181,7 @@ class VideoActivity : ComponentActivity() {
         remote.controlMode = controlMode
         if (savedInstanceState != null) {
             active = false
+            remote.ended = true
             sessionHost = host?.takeIf { it.pairing != null }
             remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
             if (sessionHost != null) {
@@ -1533,6 +1534,7 @@ class VideoActivity : ComponentActivity() {
         keyboard = null
         remote.zoomAvailable = false
         remote.retryLabel = if (offerRetry && sessionHost != null) R.string.retry_application_selection else null
+        remote.ended = true
         runCatching { renderer?.close() }
         renderer = null
         remote.status = if (remote.textDeliveryUnconfirmed) R.string.text_delivery_unconfirmed else if (!failed) R.string.screen_closed

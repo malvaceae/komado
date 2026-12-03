@@ -86,6 +86,7 @@ internal class RemoteScreenState {
     var controlMode by mutableStateOf(false)
     var available by mutableStateOf(false)
     var videoReady by mutableStateOf(false)
+    var ended by mutableStateOf(false)
     var retryLabel by mutableStateOf<Int?>(null)
     var zoomAvailable by mutableStateOf(false)
     var trackpadAvailable by mutableStateOf(false)
@@ -140,7 +141,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     var restoreKeyboard by remember { mutableStateOf(false) }
     val canUseShortcut = state.controlMode && state.available && !state.fullscreen
     val shortcutOpen = canUseShortcut && modifiers != 0
-    val showRecovery = !state.videoReady && state.retryLabel != null
+    val showRecovery = state.ended
+    val showReturnToMacs = showRecovery && state.retryLabel == null
     fun finishShortcut(restore: Boolean) {
         modifiers = 0
         if (restore && restoreKeyboard) keyboard?.showKeyboard()
@@ -148,6 +150,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     }
     LaunchedEffect(canUseShortcut) {
         if (!canUseShortcut) finishShortcut(restore = false)
+    }
+    LaunchedEffect(state.videoReady) {
+        if (!state.videoReady) more = false
     }
     val sendKey: (SpecialKey) -> Unit = { key ->
         if (actions.key(key, modifiers) && modifiers != 0) finishShortcut(restore = true)
@@ -207,7 +212,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
                         RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
                     }
-                    RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.weight(1f))
+                    RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                 }
             }
         }) { padding ->
@@ -243,13 +248,16 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                             }
                         }
                     }
+                    if (showReturnToMacs) Button(onClick = actions.close, modifier = Modifier.padding(top = 16.dp)) {
+                        Text(stringResource(R.string.return_to_macs))
+                    }
                 }
                 if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
                     .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
                     Text(stringResource(R.string.exit_fullscreen))
                 }
               }
-              if (landscape && !state.fullscreen && !shortcutOpen) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+              if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                   horizontalAlignment = Alignment.CenterHorizontally) {
                   if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
                       modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
@@ -261,13 +269,13 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                           RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
                           RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
                       }
-                      RemoteToolbarButton(R.drawable.ic_more, R.string.more, true, { more = true }, Modifier.fillMaxWidth())
+                      RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
                   }
               }
             }
         }
     }
-    if (more && !showRecovery) ModalBottomSheet(onDismissRequest = { more = false }) {
+    if (more && state.videoReady) ModalBottomSheet(onDismissRequest = { more = false }) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
             item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
             item { MoreAction(R.string.change_target, state.videoReady) { more = false; actions.target() } }
