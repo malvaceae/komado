@@ -1395,6 +1395,7 @@ class TargetSelectionTest {
         val key = DeviceSigningKey(alias)
         val executor = Executors.newSingleThreadExecutor()
         val drop = CountDownLatch(1)
+        val zoomedTapReceived = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -1427,7 +1428,10 @@ class TargetSelectionTest {
                             }
                             assertEquals(SignalMessage.StartApplicationControl(app.id), message)
                         }
-                        streamTestVideo(socket) {
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val point = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
+                            zoomedTapReceived.countDown()
                             assertTrue(drop.await(30, TimeUnit.SECONDS))
                             socket.close()
                         }
@@ -1458,7 +1462,9 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket) {
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val point = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            assertTrue("Expected the unzoomed position, got $point", point.x in 745_000..755_000)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -1497,11 +1503,28 @@ class TargetSelectionTest {
                         compose.onNodeWithText(app.name).performClick()
                     }
                     waitForControls()
+                    val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                    fun tapVideo() = video.performTouchInput {
+                        val fit = minOf(width / 320f, height / 240f)
+                        click(center + Offset(80f * fit, 0f))
+                    }
+                    video.performTouchInput {
+                        down(0, center + Offset(-80f, 0f))
+                        down(1, center + Offset(80f, 0f))
+                        updatePointerBy(0, Offset(-50f, 0f))
+                        updatePointerBy(1, Offset(50f, 0f))
+                        move()
+                        up(1)
+                        up(0)
+                    }
+                    tapVideo()
+                    assertTrue(zoomedTapReceived.await(10, TimeUnit.SECONDS))
                     drop.countDown()
                     val desktop = context.getString(R.string.open_desktop)
                     compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.application_search))).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(desktop).assertIsDisplayed().performClick()
                     waitForControls()
+                    tapVideo()
                     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                     task.get(30, TimeUnit.SECONDS)
                 }

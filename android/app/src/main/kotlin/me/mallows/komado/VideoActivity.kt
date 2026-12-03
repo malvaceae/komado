@@ -994,6 +994,7 @@ class VideoActivity : ComponentActivity() {
     private fun clearSelection(picker: Picker? = null) {
         targetState = picker?.let { TargetState(it, null, TargetPhase.PICKING) }
         trackpadEnabled = false
+        viewport?.resetZoom()
         remote.windowSelected = false
         mainHandler.removeCallbacks(retryConnection)
         dismissVideoStatistics()
