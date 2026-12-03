@@ -236,6 +236,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     private var active = true
     private var mapping: CaptureFrameMapping?
     private var lastFrame: (buffer: LKRTCCVPixelBuffer, time: CMTime)?
+    private var firstFrameTime: CMTime?
     private let source: LKRTCVideoSource
     private let audio: AudioCapture?
     private let capturer: LKRTCVideoCapturer
@@ -286,14 +287,17 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         case .reset:
             lock.withLock {
                 lastFrame = nil
+                firstFrameTime = nil
                 mapping = nil
             }
             return
         case .repeatIfIdle:
-            // 静止中もキーフレームの要求に応えられるよう、直近のフレームを再送する。
+            // 静止中もキーフレームの要求に応え、共有直後は受信側の初回描画を早める。
             lock.withLock {
-                guard active, timestamp.isNumeric, let lastFrame,
-                      timestamp - lastFrame.time >= CMTime(value: 1, timescale: 1) else { return }
+                guard active, timestamp.isNumeric, let lastFrame, let firstFrameTime else { return }
+                let starting = timestamp - firstFrameTime < CMTime(value: 2, timescale: 1)
+                let interval = CMTime(value: 1, timescale: starting ? 5 : 1)
+                guard timestamp - lastFrame.time >= interval else { return }
                 deliver(lastFrame.buffer, at: timestamp)
             }
             return
@@ -320,6 +324,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     // 新しいフレームと再送するフレームには同じロックを使い、送信順を保つ。
     private func deliver(_ buffer: LKRTCCVPixelBuffer, at time: CMTime) {
         route.whileConnected {
+            if firstFrameTime == nil { firstFrameTime = time }
             lastFrame = (buffer, time)
             let frame = LKRTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: time.value)
             source.capturer(capturer, didCapture: frame)
