@@ -131,6 +131,34 @@ class VideoSurfaceInputTest {
         compose.runOnIdle { assertEquals(listOf("single"), calls) }
     }
 
+    @Test fun draggingAcrossVideoPaddingKeepsTheButtonPressed() = withSurface { viewport ->
+        val mapper = TapClickMapper()
+        val events = mutableListOf<Pair<PointerDrag.Phase, PointerClick>>()
+        compose.runOnIdle {
+            viewport.onVideoDrag = { phase, x, y ->
+                val click = viewport.mapTap(x, y, 1, mapper)
+                if (click != null) events.add(phase to click)
+                click != null
+            }
+        }
+        val video = compose.onNodeWithContentDescription(label)
+        video.performTouchInput {
+            val padding = Offset(center.x, center.y * 1.9f)
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(60f, 0f))
+            moveTo(padding)
+            moveTo(center)
+            moveTo(padding)
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.MOVE, PointerDrag.Phase.MOVE,
+                PointerDrag.Phase.MOVE, PointerDrag.Phase.MOVE, PointerDrag.Phase.END), events.map { it.first })
+            assertEquals(listOf(500_000, 500_000, 999_999, 500_000, 999_999, 999_999), events.map { it.second.y })
+        }
+    }
+
     @Test fun quickTapsOnDifferentVideoTargetsAreSeparateClicks() = withSurface { viewport ->
         val clicks = mutableListOf<Int>()
         compose.runOnIdle {

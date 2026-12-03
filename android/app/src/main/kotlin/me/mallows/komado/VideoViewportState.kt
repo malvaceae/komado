@@ -155,14 +155,14 @@ internal class VideoViewportState(context: Context) {
         if (!trackpadMode) return
         val saved = cursorInVideo
         if (saved == null) moveCursor(Offset(width / 2f, height / 2f))
-        else cursor = cursorViewport()?.projectCursor(saved)?.let { Offset(it.first.toFloat(), it.second.toFloat()) }
+        else cursor = videoViewport()?.projectCursor(saved)?.let { Offset(it.first.toFloat(), it.second.toFloat()) }
     }
 
-    private fun cursorViewport() = (if (frameRotation == 0) VideoViewport.create(width.toDouble(), height.toDouble(),
+    private fun videoViewport() = (if (frameRotation == 0) VideoViewport.create(width.toDouble(), height.toDouble(),
         frameWidth.toDouble(), frameHeight.toDouble(), zoom.scale, zoom.panX, zoom.panY, 1) else null)
 
     private fun moveCursor(position: Offset): Boolean {
-        val viewport = cursorViewport() ?: return false
+        val viewport = videoViewport() ?: return false
         val point = viewport.clampCursor(position.x.toDouble(), position.y.toDouble()) ?: return false
         cursorInVideo = viewport.normalize(point.first, point.second) ?: return false
         cursor = Offset(point.first.toFloat(), point.second.toFloat())
@@ -328,17 +328,22 @@ internal class VideoViewportState(context: Context) {
     }
 
     private fun moveDrag(point: Offset) {
-        if (onVideoDrag?.invoke(PointerDrag.Phase.MOVE, point.x, point.y) == true) dragPosition = point
+        val target = clampToVideo(point)
+        if (target != null && onVideoDrag?.invoke(PointerDrag.Phase.MOVE, target.x, target.y) == true) dragPosition = target
         else finishDrag(dragPosition)
     }
 
     private fun finishDrag(point: Offset) {
         if (!dragging) return
-        if (onVideoDrag?.invoke(PointerDrag.Phase.END, point.x, point.y) != true && point != dragPosition) {
+        val target = clampToVideo(point) ?: dragPosition
+        if (onVideoDrag?.invoke(PointerDrag.Phase.END, target.x, target.y) != true && target != dragPosition) {
             onVideoDrag?.invoke(PointerDrag.Phase.END, dragPosition.x, dragPosition.y)
         }
         dragging = false
     }
+
+    private fun clampToVideo(point: Offset): Offset? =
+        videoViewport()?.clampCursor(point.x.toDouble(), point.y.toDouble())?.let { Offset(it.first.toFloat(), it.second.toFloat()) }
 
     private fun handleMouse(event: PointerEvent) {
         val change = event.changes.first()
