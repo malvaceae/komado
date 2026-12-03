@@ -35,6 +35,8 @@ import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.DisplayInfo
+import me.mallows.komado.protocol.HostPermission
+import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
 import me.mallows.komado.protocol.KeyboardTextResultCodec
@@ -494,6 +496,67 @@ class TargetSelectionTest {
                 }
             } finally {
                 pickerVerified.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun accessibilityDeniedAllowsViewingWithTheSameRegistration() {
+        val device = UUID.randomUUID()
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        val key = DeviceSigningKey(alias)
+        val executor = Executors.newSingleThreadExecutor()
+        val viewing = CountDownLatch(1)
+        val store = HostStore(context)
+        TestTlsServer().use { server ->
+            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
+                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.StartMedia, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(viewing.await(25, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED))
+                            assertEquals(-1, socket.inputStream.read())
+                        }
+                    }
+                }
+                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
+                    .putExtra(VideoActivity.CONTROL_MODE, true)
+                ActivityScenario.launch<VideoActivity>(intent).use {
+                    fun waitForText(resource: Int) {
+                        compose.waitUntil(20_000) {
+                            compose.onAllNodes(hasText(context.getString(resource))).fetchSemanticsNodes().isNotEmpty()
+                        }
+                    }
+                    waitForText(R.string.mac_accessibility_required)
+                    compose.onNodeWithText(context.getString(R.string.retry_view_only)).performClick()
+                    waitForText(R.string.application_search)
+                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    waitForText(R.string.view_only_status)
+                    compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
+                    viewing.countDown()
+                    waitForText(R.string.mac_sharing_stopped)
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    request.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
+                viewing.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

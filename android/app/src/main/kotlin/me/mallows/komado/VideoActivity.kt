@@ -605,10 +605,10 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = { if (remote.videoReady) beginTargetSwitch(Picker.Windows) else finish() },
             close = { finish() },
-            retry = {
+            retry = { control ->
                 sessionHost?.let { host ->
                     startActivity(Intent(this, VideoActivity::class.java).putExtra(HOST_ID, host.id)
-                        .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, controlMode))
+                        .putExtra(CHOOSE_APPLICATION, true).putExtra(CONTROL_MODE, control))
                     finish()
                 }
             },

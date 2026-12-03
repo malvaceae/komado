@@ -173,7 +173,8 @@ class VideoActivityFullscreenTest {
             }
             compose.onNode(warning).assertIsDisplayed()
             compose.onNode(permission).assertIsDisplayed()
-            textNode(R.string.retry_application_selection).assertIsDisplayed()
+            textNode(R.string.retry_view_only).assertIsDisplayed()
+            textNode(R.string.retry_control).assertIsDisplayed()
             compose.withRestoredOrientation(scenario) {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 compose.waitUntil(10_000) {
@@ -183,7 +184,8 @@ class VideoActivityFullscreenTest {
                 }
                 compose.onNode(warning).assertIsDisplayed()
                 compose.onNode(permission).assertIsDisplayed()
-                textNode(R.string.retry_application_selection).assertIsDisplayed()
+                textNode(R.string.retry_view_only).assertIsDisplayed()
+                textNode(R.string.retry_control).assertIsDisplayed()
             }
         }
     }
