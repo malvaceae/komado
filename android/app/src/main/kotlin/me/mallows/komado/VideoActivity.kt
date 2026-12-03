@@ -1186,7 +1186,7 @@ class VideoActivity : ComponentActivity() {
             remote.windowSelected = target is Selection.Window
             if (remote.displayPicker != null) remote.displayPicker = DisplayPicker.Loading()
             remote.choosingTarget = false
-            setFullscreen(false)
+            if (target !is Selection || target != current?.target) setFullscreen(false)
             lastVideoTapSent = false
             captureRevision = null
             firstFrameDeadline.finish()
@@ -1270,6 +1270,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun clearSelection(picker: Picker? = null, keepView: Boolean = false) {
+        setFullscreen(false)
         targetState = picker?.let { TargetState(it, null, TargetPhase.PICKING) }
         remote.displayPicker = null
         if (!keepView) {
@@ -1744,7 +1745,6 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopSession(failed: Boolean, retryAction: Int? = if (failed) R.string.retry_application_selection else null) {
         val wasSharing = firstFrameShown
-        setFullscreen(false)
         showRemoteView()
         clearSelection()
         remote.textDeliveryUnconfirmed = hasUnconfirmedText

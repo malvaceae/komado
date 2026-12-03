@@ -167,6 +167,23 @@ class VideoActivityFullscreenTest {
         }
     }
 
+    @Test fun reconnectingToTheSameShareKeepsFullscreen() {
+        withVideoSession(resumeSharing = true) { scenario, disconnect ->
+            enterFullscreen()
+            compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
+            disconnect.countDown()
+            val reconnecting = hasText(context.getString(R.string.screen_reconnecting))
+            compose.waitUntil(15_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
+            textNode(R.string.exit_fullscreen).assertIsDisplayed()
+            compose.waitUntil(20_000) { keepsScreenOn(scenario) }
+            textNode(R.string.exit_fullscreen).assertIsDisplayed()
+            assertTrue(systemBarsMatch(scenario, visible = false))
+            video.performTouchInput { click(center) }
+            val stopped = hasText(context.getString(R.string.mac_sharing_stopped))
+            compose.waitUntil(15_000) { compose.onAllNodes(stopped).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
     @Test fun lostTargetExitsFullscreenBeforeChoosingAnotherWindow() {
         val replacement = WindowInfo(7, 320, 240, "Editor", "Replacement document", true, 42)
         withVideoSession(windowAfterRemoval = replacement) { scenario, removeTarget ->
@@ -377,7 +394,7 @@ class VideoActivityFullscreenTest {
                                 Thread.sleep(200)
                                 sendSignal(socket, endNotice)
                             }
-                            if (denyResume) socket.close()
+                            if (denyResume || (resumeSharing && endNotice == null)) socket.close()
                             if (windowAfterRemoval != null) {
                                 sendSignal(socket, SignalMessage.TargetUnavailable)
                                 assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
@@ -402,6 +419,10 @@ class VideoActivityFullscreenTest {
                         sendSignal(socket, SignalMessage.ResumeDenied)
                     }
                     if (resumeSharing) server.acceptAuthenticated(device).use { socket ->
+                        if (endNotice == null) {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.ResumeAllowed)
+                        }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))

@@ -227,7 +227,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
                 if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
-                if (!state.videoReady && !state.fullscreen) Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
+                if (!state.videoReady) Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val statusColor = if (showRecovery) MaterialTheme.colorScheme.onSurface else Color.White
                     Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = statusColor)
