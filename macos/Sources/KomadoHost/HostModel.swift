@@ -113,7 +113,7 @@ final class HostModel: ObservableObject {
     private var mediaGate: MediaSessionGate?
     private var screenMonitor: ScreenEnvironmentMonitor?
     private var mediaTask: Task<Void, Never>?
-    private var mediaCleanup: Task<Bool, Never>?
+    private var mediaCleanup: Task<Void, Never>?
     private var audioUpdate: Task<Void, Never>?
     private var capture: DisplayCapture?
     private var captureDisplay: CaptureDisplay?
@@ -313,7 +313,7 @@ final class HostModel: ObservableObject {
         invalidateInvitation()
         if let current { await current.stop(notifying: .sessionEnded(.hostStopped)) }
         peer?.close()
-        _ = await cleanup?.value
+        await cleanup?.value
         if let invitationCleanup { await invitationCleanup.value }
         refresh()
     }
@@ -330,7 +330,7 @@ final class HostModel: ObservableObject {
         await current.setResumeDeviceID(nil)
         await current.disconnect(sessionID: connection, notifying: notice)
         peer?.close()
-        _ = await cleanup?.value
+        await cleanup?.value
     }
 
     func issueInvitation() async {
@@ -514,13 +514,13 @@ final class HostModel: ObservableObject {
     private func startMedia(connection: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) async {
         guard let server, await server.isActive(sessionID: connection), self.server === server, running else { return }
         if let cleanup = mediaCleanup {
-            _ = await cleanup.value
+            await cleanup.value
             guard await server.isActive(sessionID: connection), self.server === server, running else { return }
             mediaCleanup = nil
         }
         if mediaConnection != nil && mediaConnection != connection {
             let cleanup = stopMedia(rememberManualResize: resuming)
-            _ = await cleanup?.value
+            await cleanup?.value
             guard await server.isActive(sessionID: connection), self.server === server, running else { return }
             mediaCleanup = nil
         }
@@ -1173,18 +1173,14 @@ final class HostModel: ObservableObject {
             await server?.disconnect(sessionID: connection)
             return
         }
-        let stopped = stopMedia(preserveControl: true)
-        if let stopped, !(await stopped.value) {
-            await server.disconnect(sessionID: connection)
-            return
-        }
+        await stopMedia(preserveControl: true)?.value
         guard self.server === server, connectedSession == connection, await server.isActive(sessionID: connection) else { return }
         do { try await server.sendMediaStopped(sessionID: connection) }
         catch { await server.disconnect(sessionID: connection) }
     }
 
     @discardableResult
-    private func stopMedia(preserveControl: Bool = false, rememberManualResize: Bool = false) -> Task<Bool, Never>? {
+    private func stopMedia(preserveControl: Bool = false, rememberManualResize: Bool = false) -> Task<Void, Never>? {
         let wasControl = mediaTarget?.isControl == true
         let stoppedID = UUID()
         mediaID = stoppedID
@@ -1245,16 +1241,15 @@ final class HostModel: ObservableObject {
         let priorCleanup = mediaCleanup
         if previousTask != nil || current != nil || resize != nil {
             let cleanup = Task {
-                _ = await priorCleanup?.value
+                await priorCleanup?.value
                 await previousTask?.value
                 await previousAudioUpdate?.value
-                var stopped = true
-                if let current { do { try await current.stop() } catch { stopped = false } }
+                // 映像と入力は停止済みなので、収録の終了エラーが出ても接続を続けられる。
+                try? await current?.stop()
                 if let resize {
                     let changed = resize.restore()
                     if rememberManualResize && mediaID == stoppedID { manuallyResizedWindow = changed }
                 }
-                return stopped
             }
             mediaCleanup = cleanup
             return cleanup
