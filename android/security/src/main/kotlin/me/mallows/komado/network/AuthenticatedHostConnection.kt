@@ -60,7 +60,7 @@ class AuthenticatedHostConnection private constructor(
 
     private sealed class StreamingRequest(val message: SignalMessage) {
         data object Displays : StreamingRequest(SignalMessage.ListDisplays)
-        class Applications : StreamingRequest(SignalMessage.ListApplications(0)) {
+        class Applications(val onResult: (List<ApplicationInfo>?) -> Unit) : StreamingRequest(SignalMessage.ListApplications(0)) {
             val pages = ApplicationPages()
         }
         class Icon(val id: Long) : StreamingRequest(SignalMessage.ApplicationIcon(id))
@@ -423,20 +423,21 @@ class AuthenticatedHostConnection private constructor(
 
     fun requestStreamingDisplays() = requestStreamingCatalog(StreamingRequest.Displays)
 
-    fun requestStreamingApplications() = requestStreamingCatalog(StreamingRequest.Applications())
+    fun requestStreamingApplications(onResult: (List<ApplicationInfo>?) -> Unit) =
+        requestStreamingCatalog(StreamingRequest.Applications(onResult))
 
     fun requestStreamingApplicationIcon(id: Long) = requestStreamingCatalog(StreamingRequest.Icon(id))
 
     private fun requestStreamingCatalog(request: StreamingRequest) = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Media is not streaming")
-        if (streamingRequests.any { it.message == request.message }) return@synchronized
+        if (request !is StreamingRequest.Applications && streamingRequests.any { it.message == request.message }) return@synchronized
         streamingRequests.addLast(request)
         if (streamingRequests.size == 1) send(socket, request.message)
     }
 
-    fun discardQueuedStreamingIcons() = synchronized(mediaLock) {
+    fun discardQueuedStreamingApplicationRequests() = synchronized(mediaLock) {
         val requested = streamingRequests.removeFirstOrNull() ?: return@synchronized
-        streamingRequests.removeAll { it is StreamingRequest.Icon }
+        streamingRequests.removeAll { it is StreamingRequest.Applications || it is StreamingRequest.Icon }
         streamingRequests.addFirst(requested)
     }
 
@@ -454,7 +455,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun awaitClosure(onCaptureChanged: () -> Unit, onCaptureUnavailable: (SignalMessage) -> Unit,
-                     onApplications: (List<ApplicationInfo>?) -> Unit = {}, onApplicationIcon: (Long, ByteArray) -> Unit = { _, _ -> },
+                     onApplicationIcon: (Long, ByteArray) -> Unit = { _, _ -> },
                      onDisplays: (List<DisplayInfo>?) -> Unit): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
@@ -471,7 +472,7 @@ class AuthenticatedHostConnection private constructor(
                     val request = synchronized(mediaLock) { receiveStreamingCatalog(message) } ?: continue
                     when (request) {
                         StreamingRequest.Displays -> onDisplays((message as? SignalMessage.Displays)?.values)
-                        is StreamingRequest.Applications -> onApplications(request.pages.values.takeIf { message is SignalMessage.Applications })
+                        is StreamingRequest.Applications -> request.onResult(request.pages.values.takeIf { message is SignalMessage.Applications })
                         is StreamingRequest.Icon -> onApplicationIcon(request.id, (message as SignalMessage.ApplicationIconResult).data)
                     }
                 }

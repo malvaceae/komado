@@ -516,20 +516,19 @@ class AuthenticatedHostConnectionTest {
                 connection.requestMedia(control = true, applicationId = 34)
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
-                connection.requestStreamingApplications()
                 var captureChanged = false
                 var displaysReceived = false
+                connection.requestStreamingApplications { streamed ->
+                    assertTrue(captureChanged)
+                    assertEquals(refreshed, streamed)
+                    connection.requestStreamingApplicationIcon(34)
+                    connection.requestStreamingApplicationIcon(33)
+                    connection.requestStreamingDisplays()
+                    connection.discardQueuedStreamingApplicationRequests()
+                }
                 assertTrue(connection.awaitClosure(
                     onCaptureChanged = { captureChanged = true },
                     onCaptureUnavailable = { error("Unexpected capture error") },
-                    onApplications = { streamed ->
-                        assertTrue(captureChanged)
-                        assertEquals(refreshed, streamed)
-                        connection.requestStreamingApplicationIcon(34)
-                        connection.requestStreamingApplicationIcon(33)
-                        connection.requestStreamingDisplays()
-                        connection.discardQueuedStreamingIcons()
-                    },
                     onApplicationIcon = { appID, bytes ->
                         assertEquals(34L, appID)
                         assertTrue(icon.contentEquals(bytes))

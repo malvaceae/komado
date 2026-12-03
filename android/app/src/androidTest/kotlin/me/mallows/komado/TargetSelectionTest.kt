@@ -76,7 +76,7 @@ class TargetSelectionTest {
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
-    @Test fun backingOutOfTheApplicationListRestoresThePreviousView() {
+    @Test fun backingOutRestoresTheViewAndReopeningLoadsANewApplicationList() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -84,6 +84,10 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val secondListRequested = CountDownLatch(1)
         val releaseSecondList = CountDownLatch(1)
+        val newListRequested = CountDownLatch(1)
+        val releaseNewList = CountDownLatch(1)
+        val stale = ApplicationInfo(132, "Previous application")
+        val fresh = ApplicationInfo(133, "Current application")
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -108,7 +112,11 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
                             secondListRequested.countDown()
                             assertTrue(releaseSecondList.await(15, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(stale)))
+                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
+                            newListRequested.countDown()
+                            assertTrue(releaseNewList.await(15, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(fresh)))
                             receiveTap()
                         }
                     }
@@ -151,13 +159,26 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) { task.isDone || secondListRequested.count == 0L }
                     if (task.isDone) task.get()
                     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    waitFor(keyboard)
+                    openApplicationList()
                     releaseSecondList.countDown()
+                    val staleEntry = compose.onNodeWithText(stale.name)
+                    compose.waitUntil(15_000) {
+                        task.isDone || newListRequested.count == 0L ||
+                            compose.onAllNodes(hasText(stale.name)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    staleEntry.assertDoesNotExist()
+                    assertEquals(0L, newListRequested.count)
+                    releaseNewList.countDown()
+                    waitFor(hasText(fresh.name))
+                    compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
                     waitFor(keyboard)
                     tapVideo()
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
                 releaseSecondList.countDown()
+                releaseNewList.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

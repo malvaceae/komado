@@ -475,8 +475,15 @@ class VideoActivity : ComponentActivity() {
         switchExecutor.execute {
             if (!isCurrent(established) || picker.cancelled.get()) return@execute
             try {
-                established.discardQueuedStreamingIcons()
-                established.requestStreamingApplications()
+                established.discardQueuedStreamingApplicationRequests()
+                established.requestStreamingApplications { applications ->
+                    runOnUiThread {
+                        if (isCurrent(established) && !switching && streamingApplicationPicker === picker) {
+                            picker.applications = applications
+                            picker.loading = false
+                        }
+                    }
+                }
             } catch (error: Exception) { signalingFailed(established, error) }
         }
     }
@@ -487,7 +494,7 @@ class VideoActivity : ComponentActivity() {
         streamingApplicationPicker = null
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
         val established = synchronized(lock) { connection } ?: return
-        switchExecutor.execute { established.discardQueuedStreamingIcons() }
+        switchExecutor.execute { established.discardQueuedStreamingApplicationRequests() }
     }
 
     @Composable
@@ -990,15 +997,6 @@ class VideoActivity : ComponentActivity() {
                                                     else -> Picker.Windows(R.string.capture_failed_return_to_apps)
                                                 }
                                                 requestCaptureRefresh(picker)
-                                            }
-                                        }
-                                    }, onApplications = { applications ->
-                                        runOnUiThread {
-                                            if (isCurrent(established) && media === owner && !switching) {
-                                                streamingApplicationPicker?.let { picker ->
-                                                    picker.applications = applications
-                                                    picker.loading = false
-                                                }
                                             }
                                         }
                                     }, onApplicationIcon = { id, bytes ->
