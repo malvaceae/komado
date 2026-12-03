@@ -1,16 +1,19 @@
 package me.mallows.komado
 
 import android.content.Intent
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -120,6 +123,50 @@ class VideoActivityConnectionFailureTest {
             }
         } finally {
             store.remove(host)
+        }
+    }
+
+    @Test fun rejectedMediaOfferAllowsResumingTheSelectedScreen() {
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            val device = UUID.fromString(pairing.deviceID)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Offer("v=0\r\n"))
+                        assertEquals(-1, socket.inputStream.read())
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            assertEquals(1L, click.captureRevision)
+                        }
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host)).use { scenario ->
+                    val failure = hasText(context.getString(R.string.screen_failed))
+                    compose.waitUntil(15_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    scenario.recreate()
+                    compose.onNode(failure).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertIsDisplayed().performClick()
+                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                    compose.waitUntil(25_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    request.get(12, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
         }
     }
 

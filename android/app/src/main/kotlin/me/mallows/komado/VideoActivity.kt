@@ -1085,7 +1085,7 @@ class VideoActivity : ComponentActivity() {
                     owner = session
                     media = session
                     session.acceptOffer(offer)
-                } catch (_: Exception) { stopSession(failed = true) }
+                } catch (_: Exception) { stopAfterMediaFailure() }
             }
         } catch (error: Exception) {
             if (error is HostCatalogUnavailableException) mediaRequested = previousMediaRequest
@@ -1695,7 +1695,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun stopAfterMediaFailure() {
-        recoveryTarget = selected.takeIf { firstFrameShown && hasUnconfirmedText }
+        recoveryTarget = selected.takeUnless { returningToApps }
         stopSession(failed = true, retryAction = retryActionFor(recoveryTarget))
     }
 
