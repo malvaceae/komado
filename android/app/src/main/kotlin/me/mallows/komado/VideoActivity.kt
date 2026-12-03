@@ -806,6 +806,10 @@ class VideoActivity : ComponentActivity() {
                     val established = synchronized(lock) { connection } ?: return
                     openSelection(established, previous, restoreFrom = appPicker)
                 }
+                TargetPhase.RECONNECTING -> {
+                    targetState = request.copy(target = previous, size = appPicker.returnSize)
+                    remote.windowSelected = previous is Selection.Window
+                }
                 else -> finish()
             }
             return
@@ -1203,14 +1207,14 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun reconnect() {
-        val attempt = targetState?.takeIf { it.phase == TargetPhase.RECONNECTING && active } ?: return
+        if (!active || !reconnecting) return
         val host = sessionHost ?: return stopSession(failed = true)
         val pairing = host.pairing ?: return stopSession(failed = true)
         executor.execute {
             try {
                 val (established, endpoint) = hostConnector.connect(host, pairing)
                 val keep = synchronized(lock) {
-                    if (!active || targetState !== attempt || connection != null) false else { connection = established; true }
+                    if (!active || !reconnecting || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, endpoint, System.currentTimeMillis()) }
@@ -1219,12 +1223,19 @@ class VideoActivity : ComponentActivity() {
                     runOnUiThread { if (isCurrent(established)) { stopSession(failed = false); remote.status = R.string.reconnect_stopped } }
                     return@execute
                 }
-                prepareTarget(established, attempt.target, attempt.size)
+                runOnUiThread {
+                    if (!isCurrent(established)) return@runOnUiThread
+                    val request = targetState?.takeIf { it.phase == TargetPhase.RECONNECTING } ?: return@runOnUiThread
+                    if (request.target is Picker.Applications) loadPicker(established, request.target)
+                    else executor.execute {
+                        if (targetState === request) prepareTarget(established, request.target, request.size)
+                    }
+                }
             } catch (error: Exception) {
                 val current = synchronized(lock) { connection }
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
-                    if (active && targetState === attempt) {
+                    if (active && reconnecting) {
                         val message = registrationError(error)
                         if (error is HostSessionEndedException) {
                             stopAfterFailure(error)

@@ -186,7 +186,17 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun reconnectRestoresTheStreamingApplicationListAndSearch() {
+    @Test fun reconnectRestoresTheStreamingApplicationListAndSearch() = reconnectStreamingApplicationList()
+
+    @Test fun backFromApplicationPickerDuringResumeCheckRestoresSharing() =
+        reconnectStreamingApplicationList(cancelAt = ApplicationPickerCancelPoint.RESUME_CHECK)
+
+    @Test fun backFromApplicationPickerDuringReloadRestoresSharing() =
+        reconnectStreamingApplicationList(cancelAt = ApplicationPickerCancelPoint.LIST_REQUEST)
+
+    private enum class ApplicationPickerCancelPoint { RESUME_CHECK, LIST_REQUEST }
+
+    private fun reconnectStreamingApplicationList(cancelAt: ApplicationPickerCancelPoint? = null) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -194,6 +204,13 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val replacement = ApplicationInfo(43, "Editor Second")
         val other = ApplicationInfo(44, "Terminal")
+        val waitingForBack = CountDownLatch(1)
+        val backSent = CountDownLatch(1)
+        fun pauseAt(point: ApplicationPickerCancelPoint) {
+            if (cancelAt != point) return
+            waitingForBack.countDown()
+            assertTrue(backSent.await(15, TimeUnit.SECONDS))
+        }
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -212,10 +229,16 @@ class TargetSelectionTest {
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        pauseAt(ApplicationPickerCancelPoint.RESUME_CHECK)
                         sendSignal(socket, SignalMessage.ResumeAllowed)
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, listOf(replacement, other)))
-                        assertEquals(SignalMessage.StartApplicationControl(replacement.id), receiveWithoutApplicationIcons(socket))
+                        if (cancelAt != ApplicationPickerCancelPoint.RESUME_CHECK) {
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            pauseAt(ApplicationPickerCancelPoint.LIST_REQUEST)
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(replacement, other)))
+                        }
+                        val start = if (cancelAt == null) SignalMessage.StartApplicationControl(replacement.id)
+                            else SignalMessage.StartControl
+                        assertEquals(start, receiveWithoutApplicationIcons(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
@@ -241,17 +264,24 @@ class TargetSelectionTest {
                     search.performTextReplacement("Edit")
                     compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
                     click(R.string.refresh)
-                    waitFor(replacement.name)
-                    search.assertTextContains("Edit")
-                    compose.onNodeWithText(app.name).assertDoesNotExist()
-                    compose.onNodeWithText(other.name).assertDoesNotExist()
-                    compose.onNodeWithText(replacement.name).performClick()
+                    if (cancelAt == null) {
+                        waitFor(replacement.name)
+                        search.assertTextContains("Edit")
+                        compose.onNodeWithText(app.name).assertDoesNotExist()
+                        compose.onNodeWithText(other.name).assertDoesNotExist()
+                        compose.onNodeWithText(replacement.name).performClick()
+                    } else {
+                        assertTrue(waitingForBack.await(15, TimeUnit.SECONDS))
+                        compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                        backSent.countDown()
+                    }
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
+                backSent.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()
