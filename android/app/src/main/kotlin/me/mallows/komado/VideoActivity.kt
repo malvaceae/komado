@@ -123,7 +123,7 @@ class VideoActivity : ComponentActivity() {
     private val automaticTick = Runnable { automaticStep() }
     private sealed interface Target
     private sealed interface Picker : Target {
-        data class Windows(val notice: Int? = null) : Picker
+        data class Windows(val notice: Int? = null, val failedWindow: WindowInfo? = null) : Picker
         data object Applications : Picker
         data class Launchable(val returnTo: Picker) : Picker
     }
@@ -279,10 +279,7 @@ class VideoActivity : ComponentActivity() {
                 is Selection.Window -> {
                     if (!reconnecting) showProgress(R.string.window_list_waiting)
                     val windows = established.listWindows()
-                    val window = windows.firstOrNull {
-                        it.id == target.info.id && it.applicationId == target.info.applicationId &&
-                            it.application == target.info.application
-                    } ?: return targetUnavailable(established, windows)
+                    val window = windows.firstOrNull { it.isSameWindow(target.info) } ?: return targetUnavailable(established, windows)
                     startMedia(established, Selection.Window(window), size)
                 }
                 Picker.Applications -> {
@@ -322,12 +319,14 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun pickerAfterUnavailable(textUnconfirmed: Boolean = false): Picker.Windows = Picker.Windows(when {
-        textUnconfirmed -> R.string.target_unavailable_text_unconfirmed
-        controlMode && !firstFrameShown && (selected as? Selection.Window)?.info?.onScreen == false ->
-            R.string.offscreen_target_unavailable
-        else -> R.string.target_unavailable
-    })
+    private fun WindowInfo.isSameWindow(other: WindowInfo) =
+        id == other.id && applicationId == other.applicationId && application == other.application
+
+    private fun pickerAfterUnavailable(textUnconfirmed: Boolean = false): Picker.Windows {
+        if (textUnconfirmed) return Picker.Windows(R.string.target_unavailable_text_unconfirmed)
+        val window = (selected as? Selection.Window)?.info?.takeIf { controlMode && !firstFrameShown }
+        return Picker.Windows(R.string.target_unavailable, failedWindow = window)
+    }
 
     private fun showTargetChoices() {
         if (active && !switching) remote.choosingTarget = true
@@ -455,8 +454,14 @@ class VideoActivity : ComponentActivity() {
         setContent {
             SelectionTheme {
                 BackHandler { finish() }
+                val failedWindow = target.failedWindow?.let { failed -> picker.windows.firstOrNull { it.isSameWindow(failed) } }
+                val notice = when (failedWindow?.onScreen) {
+                    true -> R.string.retry_window_selection
+                    false -> R.string.offscreen_target_unavailable
+                    null -> target.notice
+                }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
-                    loading = picker.loading, canControl = controlMode, notice = target.notice, onBack = { finish() },
+                    loading = picker.loading, canControl = controlMode, notice = notice, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
                             picker.loading = true

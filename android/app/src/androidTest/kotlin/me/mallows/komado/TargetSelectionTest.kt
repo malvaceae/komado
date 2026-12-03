@@ -65,6 +65,7 @@ class TargetSelectionTest {
 
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
+    private enum class UnavailableWindow { OFFSCREEN, CLOSED, VISIBLE_AGAIN }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -475,13 +476,24 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun unavailableOffscreenWindowShowsDesktopFallbackOnSameConnection() {
+    @Test fun unavailableOffscreenWindowShowsDesktopFallbackOnSameConnection() =
+        recoverUnavailableWindow(UnavailableWindow.OFFSCREEN)
+
+    @Test fun closedOffscreenWindowDoesNotSuggestOpeningTheDesktop() =
+        recoverUnavailableWindow(UnavailableWindow.CLOSED)
+
+    @Test fun windowThatBecomesVisibleAgainCanBeSelectedOnTheSameConnection() =
+        recoverUnavailableWindow(UnavailableWindow.VISIBLE_AGAIN)
+
+    private fun recoverUnavailableWindow(afterFailure: UnavailableWindow) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val executor = Executors.newSingleThreadExecutor()
         val store = HostStore(context)
         val window = WindowInfo(7, 320, 240, app.name, "Document", false, app.id)
+        val visible = window.copy(title = "Updated Document", onScreen = true)
+        val showWindow = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -490,25 +502,40 @@ class TargetSelectionTest {
             try {
                 val task = executor.submit {
                     server.acceptAuthenticated(device).use { socket ->
-                        fun listWindow() {
+                        fun listWindow(windows: List<WindowInfo> = listOf(window)) {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                            sendSignal(socket, SignalMessage.Windows(0, windows))
                         }
 
-                        fun handlePicker() {
-                            listWindow()
+                        fun watch() {
                             assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.WindowsWatching)
+                        }
+
+                        fun stopWatching() {
                             assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         }
 
-                        handlePicker()
+                        listWindow()
+                        watch()
+                        stopWatching()
                         listWindow()
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.TargetUnavailable)
-                        handlePicker()
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        listWindow(if (afterFailure == UnavailableWindow.CLOSED) emptyList() else listOf(window))
+                        watch()
+                        if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
+                            assertTrue(showWindow.await(18, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.WindowsChanged)
+                            listWindow(listOf(visible))
+                            stopWatching()
+                            listWindow(listOf(visible))
+                            assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        } else {
+                            stopWatching()
+                            assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        }
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
@@ -524,17 +551,29 @@ class TargetSelectionTest {
                     compose.onNodeWithText("画面に表示なし").assertDoesNotExist()
                     compose.onNodeWithText(notice).assertDoesNotExist()
                     compose.onNode(title).performClick()
+                    val expected = if (afterFailure == UnavailableWindow.CLOSED) context.getString(R.string.target_unavailable) else notice
                     compose.waitUntil(15_000) {
-                        compose.onAllNodes(hasText(notice)).fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty()
                     }
-                    compose.onNodeWithText(notice).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
+                        showWindow.countDown()
+                        compose.waitUntil(15_000) {
+                            compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        compose.onNodeWithText(notice).assertDoesNotExist()
+                        compose.onNodeWithText(context.getString(R.string.retry_window_selection)).assertIsDisplayed()
+                        compose.onNodeWithText(visible.title).performClick()
+                    } else {
+                        compose.onNodeWithText(expected).assertIsDisplayed()
+                        compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    }
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
+                showWindow.countDown()
                 executor.shutdownNow()
                 store.load().firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()
