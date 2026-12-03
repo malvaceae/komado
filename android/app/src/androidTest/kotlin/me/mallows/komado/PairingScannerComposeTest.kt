@@ -24,7 +24,6 @@ class PairingScannerComposeTest {
         val permission = instrumentation.uiAutomation.executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
         ParcelFileDescriptor.AutoCloseInputStream(permission).use { it.readBytes() }
         ActivityScenario.launch(PairingScannerActivity::class.java).use { scenario ->
-            compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
             compose.waitUntil(20_000) {
                 var streaming = false
                 scenario.onActivity { activity ->
@@ -33,6 +32,7 @@ class PairingScannerComposeTest {
                 }
                 streaming
             }
+            compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.cancel)).assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
         }

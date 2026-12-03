@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -17,7 +18,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +35,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Lifecycle
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,12 +50,13 @@ class PairingScannerActivity : ComponentActivity() {
     private val delivered = AtomicBoolean(false)
     private val main = Handler(Looper.getMainLooper())
     private lateinit var preview: PreviewView
-    private var status by mutableIntStateOf(R.string.scan_pairing_instruction)
+    private var status by mutableIntStateOf(R.string.camera_opening)
     private var canRequestCamera by mutableStateOf(false)
     private var provider: ProcessCameraProvider? = null
     private var cameraStarting = false
     private var cameraPreview: Preview? = null
     private var analysis: ImageAnalysis? = null
+    private var cameraState: LiveData<CameraState>? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showCameraPermissionRequired()
     }
@@ -74,24 +78,31 @@ class PairingScannerActivity : ComponentActivity() {
                         Text(stringResource(message), style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                        if (status == R.string.scan_pairing_instruction) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                        when (status) {
+                            R.string.camera_permission_denied -> Button(onClick = {
+                                if (canRequestCamera) {
+                                    cameraPermission.launch(Manifest.permission.CAMERA)
+                                } else {
+                                    startActivity(appSettingsIntent())
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
+                            }
+                            R.string.camera_unavailable -> Button(onClick = {
+                                releaseCamera()
+                                startCamera()
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.retry_camera))
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            if (status != R.string.camera_permission_denied) {
+                                AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize()
+                                    .alpha(if (status == R.string.camera_unavailable) 0f else 1f))
+                            }
+                            if (status == R.string.scan_pairing_instruction) {
                                 Box(Modifier.size(220.dp).border(2.dp, Color.White, RoundedCornerShape(16.dp)))
                             }
-                        } else {
-                            if (status == R.string.camera_permission_denied) {
-                                Button(onClick = {
-                                    if (canRequestCamera) {
-                                        cameraPermission.launch(Manifest.permission.CAMERA)
-                                    } else {
-                                        startActivity(appSettingsIntent())
-                                    }
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
-                                }
-                            }
-                            Spacer(Modifier.weight(1f))
                         }
                         OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
                             Text(stringResource(R.string.cancel))
@@ -120,7 +131,7 @@ class PairingScannerActivity : ComponentActivity() {
     private fun startCamera() {
         if (cameraStarting || provider != null || delivered.get()) return
         cameraStarting = true
-        status = R.string.scan_pairing_instruction
+        status = R.string.camera_opening
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             cameraStarting = false
@@ -153,18 +164,46 @@ class PairingScannerActivity : ComponentActivity() {
                         // カメラの停止中は、受け取ったフレームを読み出せないことがある。
                     } finally { image.close() }
                 }
-                current.bindToLifecycle(this, selector, camera, frames)
                 provider = current
                 cameraPreview = camera
                 analysis = frames
-            } catch (_: Exception) { status = R.string.camera_unavailable }
+                val states = current.bindToLifecycle(this, selector, camera, frames).cameraInfo.cameraState
+                cameraState = states
+                var receivedState = false
+                states.observe(this) { state ->
+                    val error = state.error
+                    // CameraXは停止時のエラーが消えて、CLOSEDだけを通知することがある。
+                    val closedDuringUse = receivedState && state.type == CameraState.Type.CLOSED &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    receivedState = true
+                    status = when {
+                        error?.type == CameraState.ErrorType.CRITICAL || closedDuringUse -> R.string.camera_unavailable
+                        state.type == CameraState.Type.OPEN && error == null -> R.string.scan_pairing_instruction
+                        status == R.string.camera_unavailable -> R.string.camera_unavailable
+                        state.type == CameraState.Type.PENDING_OPEN || error != null -> R.string.camera_waiting
+                        else -> R.string.camera_opening
+                    }
+                }
+            } catch (_: Exception) {
+                releaseCamera()
+                status = R.string.camera_unavailable
+            }
         }, { command -> main.post(command) })
     }
 
-    override fun onDestroy() {
+    private fun releaseCamera() {
+        cameraState?.removeObservers(this)
+        cameraState = null
         analysis?.clearAnalyzer()
         val useCases = listOfNotNull(cameraPreview, analysis).toTypedArray()
         if (useCases.isNotEmpty()) provider?.unbind(*useCases)
+        provider = null
+        cameraPreview = null
+        analysis = null
+    }
+
+    override fun onDestroy() {
+        releaseCamera()
         worker.shutdown()
         if (!delivered.get()) ScannedPairing.clear()
         super.onDestroy()

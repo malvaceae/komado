@@ -18,6 +18,9 @@
     <string name="camera_permission_denied">QRコードを読み取るには、カメラの使用許可が必要です。</string>
     <string name="camera_permission_settings">QRコードを読み取るには、アプリの設定で「権限」からカメラを許可してください。</string>
     <string name="camera_unavailable">カメラを使用できません。カメラの状態を確認してください。</string>
+    <string name="camera_opening">カメラを準備しています…</string>
+    <string name="camera_waiting">カメラの使用を待っています。ほかのアプリでカメラを使っている場合は閉じてください。</string>
+    <string name="retry_camera">再試行</string>
     <string name="save">保存</string>
     <string name="cancel">キャンセル</string>
     <string name="delete">削除</string>
