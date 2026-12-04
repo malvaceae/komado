@@ -320,6 +320,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
         }
     }
+    val selectionDialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
+    val selectionDialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
     if (state.choosingTarget) AlertDialog(onDismissRequest = actions.dismissTarget,
         title = { Text(stringResource(R.string.change_target)) },
         text = {
@@ -332,14 +334,14 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 MoreAction(R.string.select_whole_application, true) { actions.chooseTarget(TargetOption.APPLICATIONS) }
             }
         }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } },
-        modifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
-        properties = DialogProperties(usePlatformDefaultWidth = !shortLandscape))
+        modifier = selectionDialogModifier,
+        properties = selectionDialogProperties)
     state.displayPicker?.let { picker ->
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
                 when (picker) {
-                    is DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting))
-                    DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable))
+                    is DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting), Modifier.verticalScroll(rememberScrollState()))
+                    DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable), Modifier.verticalScroll(rememberScrollState()))
                     is DisplayPicker.Ready -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
                         if (picker.displays.isEmpty()) item { Text(stringResource(R.string.no_available_screens)) }
                         itemsIndexed(picker.displays) { index, display ->
@@ -356,7 +358,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     Text(stringResource(R.string.retry_capture_catalog))
                 }
             },
-            dismissButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } },
+            modifier = selectionDialogModifier,
+            properties = selectionDialogProperties)
     }
     state.statisticsMessage?.let { message ->
         AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },
