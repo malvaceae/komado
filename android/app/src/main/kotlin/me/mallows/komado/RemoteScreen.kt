@@ -468,7 +468,7 @@ private fun ShortcutKeyboard(landscape: Boolean, onKey: (SpecialKey) -> Unit, mo
                     for ((label, key) in keys) {
                         FilledTonalButton(onClick = { onKey(key) }, shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 2f else 1f).height(keyHeight)) {
+                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 4f else 1f).height(keyHeight)) {
                             Text(label, maxLines = 1)
                         }
                     }
