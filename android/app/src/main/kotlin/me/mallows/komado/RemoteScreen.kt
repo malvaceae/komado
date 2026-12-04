@@ -232,36 +232,38 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
                 if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
-                if (!state.videoReady) Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
+                if (!state.videoReady) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val statusColor = if (showRecovery) MaterialTheme.colorScheme.onSurface else Color.White
-                    Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = statusColor)
-                    if (state.textDeliveryUnconfirmed && state.status != R.string.text_delivery_unconfirmed) {
-                        Text(stringResource(R.string.text_delivery_unconfirmed), Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = statusColor)
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = statusColor)
+                        if (state.textDeliveryUnconfirmed && state.status != R.string.text_delivery_unconfirmed) {
+                            Text(stringResource(R.string.text_delivery_unconfirmed), style = MaterialTheme.typography.bodyMedium, color = statusColor)
+                        }
                     }
                     state.retryLabel?.let { label ->
                         if (state.controlMode && state.status == R.string.mac_accessibility_required) {
-                            Button(onClick = actions.retryViewing, modifier = Modifier.padding(top = 16.dp)) {
+                            Button(onClick = actions.retryViewing, modifier = Modifier.padding(top = 8.dp)) {
                                 Text(stringResource(R.string.retry_view_only))
                             }
                             TextButton(onClick = actions.retry) {
                                 Text(stringResource(R.string.retry_control))
                             }
                         } else if (state.status == R.string.local_network_connection_failed) {
-                            Button(onClick = actions.openNetworkSettings, modifier = Modifier.padding(top = 16.dp)) {
+                            Button(onClick = actions.openNetworkSettings, modifier = Modifier.padding(top = 8.dp)) {
                                 Text(stringResource(R.string.open_app_settings))
                             }
                             TextButton(onClick = actions.retry) {
                                 Text(stringResource(label))
                             }
                         } else {
-                            Button(onClick = actions.retry, modifier = Modifier.padding(top = 16.dp)) {
+                            Button(onClick = actions.retry, modifier = Modifier.padding(top = 8.dp)) {
                                 Text(stringResource(label))
                             }
                         }
                     }
-                    if (showReturnToMacs) Button(onClick = actions.close, modifier = Modifier.padding(top = 16.dp)) {
+                    if (showReturnToMacs) Button(onClick = actions.close, modifier = Modifier.padding(top = 8.dp)) {
                         Text(stringResource(R.string.return_to_macs))
                     }
                 }
