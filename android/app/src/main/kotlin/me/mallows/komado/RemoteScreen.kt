@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
@@ -67,9 +68,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogProperties
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
@@ -146,6 +149,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val shortcutOpen = canUseShortcut && modifiers != 0
     val showRecovery = state.ended
     val showReturnToMacs = showRecovery && state.retryLabel == null
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val shortLandscape = landscape && configuration.screenHeightDp < 480
     fun finishShortcut(restore: Boolean) {
         modifiers = 0
         if (restore && restoreKeyboard) keyboard?.showKeyboard()
@@ -174,7 +180,6 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
         val screenWidth = maxWidth
-        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
@@ -270,19 +275,25 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                   val width = screenWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
-              } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) Column(Modifier.width(92.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
-                  horizontalAlignment = Alignment.CenterHorizontally) {
-                  if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
-                      modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
-                  if (!showRecovery) {
-                      RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.fillMaxWidth())
-                      if (state.controlMode) {
-                          RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
-                          RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
+              } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
+                  Column(Modifier.width(92.dp).fillMaxHeight()) {
+                      Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                          horizontalAlignment = Alignment.CenterHorizontally) {
+                          if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
+                              modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
+                          if (!showRecovery) {
+                              RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.fillMaxWidth())
+                              if (state.controlMode) {
+                                  RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
+                                  RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
+                              }
+                          }
                       }
-                      RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
+                      if (!showRecovery) {
+                          RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
+                      }
                   }
               }
             }
@@ -312,7 +323,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     if (state.choosingTarget) AlertDialog(onDismissRequest = actions.dismissTarget,
         title = { Text(stringResource(R.string.change_target)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 MoreAction(R.string.open_desktop, true) { actions.chooseTarget(TargetOption.DESKTOP) }
                 MoreAction(R.string.select_screen, true) { actions.chooseTarget(TargetOption.DISPLAY) }
                 if (state.windowSelected) {
@@ -320,7 +331,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
                 MoreAction(R.string.select_whole_application, true) { actions.chooseTarget(TargetOption.APPLICATIONS) }
             }
-        }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } })
+        }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } },
+        modifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
+        properties = DialogProperties(usePlatformDefaultWidth = !shortLandscape))
     state.displayPicker?.let { picker ->
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
@@ -373,7 +386,8 @@ private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(icon), contentDescription = null)
-            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
