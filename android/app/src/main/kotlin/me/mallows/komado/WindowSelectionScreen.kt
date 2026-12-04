@@ -54,19 +54,20 @@ internal fun WindowSelectionScreen(
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
     val compact = shortLandscape || maxHeight < 480.dp
     val limitedHeight = shortLandscape && maxHeight < 160.dp
+    val condensed = limitedHeight || (!shortLandscape && maxHeight < 320.dp)
     val largeText = LocalDensity.current.fontScale >= 1.5f
     val cardHeight = when {
-        limitedHeight -> 72.dp
+        condensed -> 72.dp
         compact -> 92.dp
         else -> 138.dp
     }
     val cardPadding = when {
-        limitedHeight -> 2.dp
+        condensed -> 2.dp
         compact -> 4.dp
         else -> 10.dp
     }
     val iconSize = when {
-        limitedHeight -> 24.dp
+        condensed -> 24.dp
         compact -> 40.dp
         else -> 50.dp
     }
@@ -75,7 +76,7 @@ internal fun WindowSelectionScreen(
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
     }
     Scaffold(topBar = {
-        if (!limitedHeight) TopAppBar(title = {
+        if (!condensed) TopAppBar(title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(hostName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (compact) ConnectedStatus()
@@ -109,7 +110,7 @@ internal fun WindowSelectionScreen(
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (shortLandscape && onRetry == null) {
                 Column(Modifier.fillMaxWidth(if (largeText) 0.30f else 0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    if (!limitedHeight) {
+                    if (!condensed) {
                         Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(bottom = 8.dp))
                     }
@@ -120,7 +121,8 @@ internal fun WindowSelectionScreen(
             LazyVerticalGrid(columns = if (largeText) GridCells.Adaptive(240.dp) else GridCells.Fixed(3),
                 modifier = Modifier.weight(1f).fillMaxHeight().wrapContentWidth().widthIn(max = 720.dp),
                 contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp, vertical = if (compact) 4.dp else 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(if (condensed) 2.dp else 7.dp)) {
                 if (notice != null || onRetry != null) item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -144,8 +146,10 @@ internal fun WindowSelectionScreen(
                         if (!compact) ConnectedStatus()
                         ApplicationSearch(query, onChange = onQueryChange,
                             modifier = Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 16.dp))
-                        Text(stringResource(R.string.applications), modifier = Modifier.padding(top = if (compact) 8.dp else 20.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.titleMedium)
+                        if (!condensed) {
+                            Text(stringResource(R.string.applications), modifier = Modifier.padding(top = if (compact) 8.dp else 20.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.titleMedium)
+                        }
                         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
@@ -172,7 +176,7 @@ internal fun WindowSelectionScreen(
                             Column(select.heightIn(min = cardHeight).padding(horizontal = 4.dp, vertical = cardPadding),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 WindowIcon(icon, Modifier.size(iconSize))
-                                Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = if (limitedHeight) 4.dp else 8.dp),
+                                Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = if (condensed) 0.dp else 8.dp),
                                     textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
