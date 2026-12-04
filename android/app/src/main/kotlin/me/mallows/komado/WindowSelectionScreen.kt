@@ -167,7 +167,7 @@ internal fun WindowSelectionScreen(
                         ListItem(
                             headlineContent = { Text(window.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(window.application, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingContent = { WindowIcon(icon, Modifier.size(24.dp)) },
+                            leadingContent = { ApplicationIcon(icon, Modifier.size(24.dp)) },
                             trailingContent = actions,
                             modifier = select,
                         )
@@ -175,7 +175,7 @@ internal fun WindowSelectionScreen(
                         Box(Modifier.fillMaxWidth()) {
                             Column(select.heightIn(min = cardHeight).padding(horizontal = 4.dp, vertical = cardPadding),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                WindowIcon(icon, Modifier.size(iconSize))
+                                ApplicationIcon(icon, Modifier.size(iconSize))
                                 Text(window.application, modifier = Modifier.fillMaxWidth().padding(top = if (condensed) 0.dp else 8.dp),
                                     textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -193,7 +193,7 @@ internal fun WindowSelectionScreen(
 }
 
 @Composable
-private fun WindowIcon(icon: Bitmap?, modifier: Modifier) {
+internal fun ApplicationIcon(icon: Bitmap?, modifier: Modifier) {
     if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = modifier)
     else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = modifier,
         tint = MaterialTheme.colorScheme.primary)
@@ -228,13 +228,14 @@ private fun ConnectedStatus() {
 }
 
 @Composable
-private fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifier: Modifier, compact: Boolean = false) {
+internal fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifier: Modifier, compact: Boolean = false) {
     val keyboard = LocalSoftwareKeyboardController.current
     val label = stringResource(R.string.application_search)
+    val shortLabel = compact || LocalDensity.current.fontScale >= 1.5f
     TextField(value = query, onValueChange = onChange,
-        modifier = if (compact) modifier.semantics { contentDescription = label } else modifier,
-        singleLine = true, label = if (compact) null else ({ Text(label) }),
-        placeholder = if (compact) ({ Text(stringResource(R.string.search)) }) else null,
+        modifier = if (shortLabel) modifier.semantics { contentDescription = label } else modifier,
+        singleLine = true, label = if (shortLabel) null else ({ Text(label) }),
+        placeholder = if (shortLabel) ({ Text(stringResource(R.string.search)) }) else null,
         leadingIcon = if (compact) null else ({ Icon(painterResource(R.drawable.ic_search), contentDescription = null) }),
         shape = MaterialTheme.shapes.large,
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),

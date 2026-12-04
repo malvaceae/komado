@@ -1,7 +1,7 @@
 package me.mallows.komado
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,8 +20,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -30,8 +28,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,12 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,12 +93,13 @@ internal fun ApplicationSelectionScreen(
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
     val configuration = LocalConfiguration.current
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
-    val limitedHeight = shortLandscape && maxHeight < 160.dp
+    val condensed = if (shortLandscape) maxHeight < 160.dp else maxHeight < 320.dp
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     val keyboard = LocalSoftwareKeyboardController.current
     var menuExpanded by remember { mutableStateOf(false) }
     val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
     Scaffold(topBar = {
-        if (!limitedHeight) TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
+        if (!condensed) TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
@@ -126,20 +124,19 @@ internal fun ApplicationSelectionScreen(
             })
     }) { padding ->
         val search: @Composable () -> Unit = {
-            OutlinedTextField(value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text(stringResource(R.string.application_search)) },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
+            ApplicationSearch(query, onQueryChange, Modifier.fillMaxWidth(), compact = shortLandscape)
         }
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (shortLandscape) {
-                Column(Modifier.fillMaxWidth(0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) { search() }
+                Column(Modifier.fillMaxWidth(if (largeText) 0.30f else 0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) { search() }
             }
-            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 104.dp),
+            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (largeText) 240.dp else 104.dp),
                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp, vertical = if (shortLandscape) 4.dp else 16.dp)) {
-                if (!launchable && !shortLandscape) item(span = { GridItemSpan(maxLineSpan) }) {
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (condensed) 2.dp else 12.dp),
+                contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp,
+                    vertical = if (shortLandscape || condensed) 4.dp else 16.dp)) {
+                if (!launchable && !shortLandscape && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
                         Text(stringResource(R.string.host_connected), style = MaterialTheme.typography.bodySmall,
@@ -147,7 +144,7 @@ internal fun ApplicationSelectionScreen(
                     }
                 }
                 if (!shortLandscape) item(span = { GridItemSpan(maxLineSpan) }) { search() }
-                if (!launchable && !shortLandscape) item(span = { GridItemSpan(maxLineSpan) }) {
+                if (!launchable && !shortLandscape && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium)
                 }
                 if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -163,19 +160,30 @@ internal fun ApplicationSelectionScreen(
                 }
                 items(visible, key = { it.id }) { application ->
                     LaunchedEffect(application.id) { onIcon(application) }
-                    Card(onClick = {
+                    val select = {
                         keyboard?.hide()
                         onApplication(application)
-                    }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().heightIn(min = if (shortLandscape) 80.dp else 112.dp).padding(if (shortLandscape) 8.dp else 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            val icon = icons[application.id]
-                            val iconSize = if (shortLandscape) 36.dp else 48.dp
-                            if (icon != null) Image(icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(iconSize))
-                            else Icon(painterResource(R.drawable.ic_computer), contentDescription = null, modifier = Modifier.size(iconSize),
-                                tint = MaterialTheme.colorScheme.primary)
-                            Text(application.name, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    }
+                    val icon = icons[application.id]
+                    if (largeText) {
+                        ListItem(
+                            headlineContent = { Text(application.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            leadingContent = { ApplicationIcon(icon, Modifier.size(24.dp)) },
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !loading, onClick = select),
+                        )
+                    } else {
+                        val (height, padding, iconSize) = when {
+                            condensed -> Triple(64.dp, 4.dp, 24.dp)
+                            shortLandscape -> Triple(80.dp, 8.dp, 36.dp)
+                            else -> Triple(112.dp, 12.dp, 48.dp)
+                        }
+                        Card(onClick = select, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().heightIn(min = height).padding(padding),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                ApplicationIcon(icon, Modifier.size(iconSize))
+                                Text(application.name, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = if (condensed) 4.dp else 8.dp))
+                            }
                         }
                     }
                 }
