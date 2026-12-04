@@ -320,8 +320,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
         }
     }
-    val selectionDialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
-    val selectionDialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
+    val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
+    val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
     if (state.choosingTarget) AlertDialog(onDismissRequest = actions.dismissTarget,
         title = { Text(stringResource(R.string.change_target)) },
         text = {
@@ -334,8 +334,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 MoreAction(R.string.select_whole_application, true) { actions.chooseTarget(TargetOption.APPLICATIONS) }
             }
         }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } },
-        modifier = selectionDialogModifier,
-        properties = selectionDialogProperties)
+        modifier = dialogModifier,
+        properties = dialogProperties)
     state.displayPicker?.let { picker ->
         AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
             text = {
@@ -359,8 +359,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
             },
             dismissButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } },
-            modifier = selectionDialogModifier,
-            properties = selectionDialogProperties)
+            modifier = dialogModifier,
+            properties = dialogProperties)
     }
     state.statisticsMessage?.let { message ->
         AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },
@@ -372,15 +372,21 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         val scroll = remember(settings) { SliderState(value = settings.scroll.toFloat(), trackRange = 50f..200f) }
         AlertDialog(onDismissRequest = actions.dismissTrackpadSettings, title = { Text(stringResource(R.string.trackpad_sensitivity)) },
             text = {
-                Column {
-                    Text(stringResource(R.string.trackpad_cursor_speed, cursor.value.toInt()))
-                    Slider(state = cursor, onValueChange = { cursor.value = it })
-                    Text(stringResource(R.string.trackpad_scroll_speed, scroll.value.toInt()))
-                    Slider(state = scroll, onValueChange = { scroll.value = it })
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column {
+                        Text(stringResource(R.string.trackpad_cursor_speed, cursor.value.toInt()))
+                        Slider(state = cursor, onValueChange = { cursor.value = it })
+                    }
+                    Column {
+                        Text(stringResource(R.string.trackpad_scroll_speed, scroll.value.toInt()))
+                        Slider(state = scroll, onValueChange = { scroll.value = it })
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { actions.saveTrackpadSettings(TrackpadSettings.Values(cursor.value.toInt(), scroll.value.toInt())) }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } },
+            modifier = dialogModifier,
+            properties = dialogProperties)
     }
 }
 
@@ -390,8 +396,7 @@ private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(icon), contentDescription = null)
-            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
         }
     }
 }
