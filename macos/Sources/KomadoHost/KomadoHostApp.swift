@@ -347,7 +347,7 @@ private struct HostView: View {
             Task { await model.issueInvitation() }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!model.ready || model.connectionsThrottled || model.busy || model.connectedDevice != nil)
+        .disabled(!model.canIssueInvitation)
         .help(model.connectionsThrottled ? connectionDetail
             : (model.ready ? "接続する端末でQRコードを読み取ります" : "接続の受付をオンにしてください"))
     }
@@ -381,7 +381,7 @@ private struct HostView: View {
             HStack {
                 Spacer()
                 Button("QRコードを再発行") { Task { await model.issueInvitation() } }
-                    .disabled(!model.ready || model.busy || model.connectedDevice != nil)
+                    .disabled(!model.canIssueInvitation)
                 Button("キャンセル", role: .cancel) {
                     Task {
                         await model.cancelInvitation()

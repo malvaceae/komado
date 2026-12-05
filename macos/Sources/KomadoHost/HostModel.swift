@@ -358,8 +358,12 @@ final class HostModel: ObservableObject {
         }
     }
 
+    var canIssueInvitation: Bool {
+        running && ready && !connectionsThrottled && !busy && connectedDevice == nil
+    }
+
     func issueInvitation() async {
-        guard running && ready && !busy && connectedDevice == nil else { return }
+        guard canIssueInvitation else { return }
         busy = true
         defer { busy = false }
         let current = generation
@@ -370,7 +374,8 @@ final class HostModel: ObservableObject {
         invitationExpiry = nil
         if error == .invitation { error = nil }
         if let invitationCleanup { await invitationCleanup.value }
-        guard generation == current, invitationGeneration == invitationID, running && ready && connectedDevice == nil else { return }
+        guard generation == current, invitationGeneration == invitationID,
+              running && ready && !connectionsThrottled && connectedDevice == nil else { return }
         do {
             let token = try await pairing.issueInvitation()
             guard generation == current, invitationGeneration == invitationID, running else {
