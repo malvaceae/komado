@@ -1,0 +1,14 @@
+{
+  "valid": [
+    "[\"1\",\"keyboard.inputType\",\"unknown\"]",
+    "[\"1\",\"keyboard.inputType\",\"text\"]",
+    "[\"1\",\"keyboard.inputType\",\"secure\"]"
+  ],
+  "invalid": [
+    "[1,\"keyboard.inputType\",\"secure\"]",
+    "[\"1\",\"keyboard.inputType\",\"password\"]",
+    "[\"1\",\"keyboard.inputType\",\"secure\",\"extra\"]",
+    "[\"1\",\"keyboard.inputType\",\"secure\",]",
+    "[\"1\",\"keyboard.inputType\",\"secure\"] []"
+  ]
+}

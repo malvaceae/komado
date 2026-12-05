@@ -18,9 +18,11 @@ final class HostMediaSession {
     private let audioTrack: LKRTCAudioTrack
     private let dataChannel: LKRTCDataChannel
     private let onFailure: @Sendable (Failure) -> Void
+    private let acceptsControl: Bool
     private var state: State = .idle
     private var pendingRevision: UInt64?
     private var announced = false
+    private var keyboardInputType: KeyboardInputType = .unknown
     private var announceTimeout: Task<Void, Never>?
     private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
 
@@ -63,6 +65,7 @@ final class HostMediaSession {
         self.audioTrack = audio
         self.dataChannel = channel
         self.onFailure = onFailure
+        self.acceptsControl = onControl != nil
         delegate.setOnChannelOpen { [weak self] in
             Task { @MainActor [weak self] in self?.channelOpened() }
         }
@@ -95,6 +98,9 @@ final class HostMediaSession {
         guard dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false)) else { throw SessionError.creationFailed }
         pendingRevision = nil
         announced = true
+        if acceptsControl, !dataChannel.sendData(LKRTCDataBuffer(data: keyboardInputType.message, isBinary: false)) {
+            throw SessionError.creationFailed
+        }
         announceTimeout?.cancel()
         announceTimeout = nil
     }
@@ -109,6 +115,16 @@ final class HostMediaSession {
         guard state == .answerApplied, announced, dataChannel.readyState == .open,
               let data = try? result.encode() else { return false }
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
+    }
+
+    func setKeyboardInputType(_ value: KeyboardInputType) {
+        guard acceptsControl, keyboardInputType != value, state != .closed else { return }
+        keyboardInputType = value
+        guard announced, dataChannel.readyState == .open else { return }
+        if !dataChannel.sendData(LKRTCDataBuffer(data: value.message, isBinary: false)) {
+            close()
+            onFailure(.connection)
+        }
     }
 
     func notifyInputBlocked(_ input: InputBlocked) {

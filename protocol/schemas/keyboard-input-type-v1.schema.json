@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:komado:keyboard-input-type:v1",
+  "description": "The type of the focused Mac input field. Unknown covers fields whose type is unavailable.",
+  "type": "array",
+  "prefixItems": [
+    { "const": "1" },
+    { "const": "keyboard.inputType" },
+    { "enum": ["unknown", "text", "secure"] }
+  ],
+  "items": false,
+  "minItems": 3
+}

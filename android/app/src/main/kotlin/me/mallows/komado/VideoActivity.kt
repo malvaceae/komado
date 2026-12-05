@@ -45,6 +45,7 @@ import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.protocol.WindowSize
 import me.mallows.komado.protocol.WindowAction
 import me.mallows.komado.protocol.KeyboardKey
+import me.mallows.komado.protocol.KeyboardInputType
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerScroll
@@ -266,7 +267,8 @@ class VideoActivity : ComponentActivity() {
         } catch (_: Exception) { active = false; remote.status = R.string.screen_failed }
         if (controlMode) {
             keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
-                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
+                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() },
+                onCompositionDiscarded = { Toast.makeText(this, R.string.text_composition_discarded, Toast.LENGTH_LONG).show() })
         }
         val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
         val recoveryTarget = decodeRecoveryTarget(recoveryData, intent.getBooleanExtra(RECOVERY_VIEW_ONLY, false))
@@ -384,6 +386,7 @@ class VideoActivity : ComponentActivity() {
         pendingCaptureTarget = target
         viewport?.cancelGesture()
         captureRevision = null
+        keyboard?.setInputType(KeyboardInputType.UNKNOWN)
         updateControlAvailability()
         mainHandler.removeCallbacks(refreshCapture)
         refreshCapture.run()
@@ -409,6 +412,7 @@ class VideoActivity : ComponentActivity() {
         remote.choosingTarget = false
         remote.displayPicker = null
         captureRevision = null
+        keyboard?.setInputType(KeyboardInputType.UNKNOWN)
         firstFrameDeadline.finish()
         viewport?.clearFrame()
         lastVideoTapSent = false
@@ -1042,6 +1046,7 @@ class VideoActivity : ComponentActivity() {
                                                 remote.displayPicker = null
                                                 // 終了した収録にドラッグ終了を送らず、手元の操作だけ取り消す。
                                                 captureRevision = null
+                                                keyboard?.setInputType(KeyboardInputType.UNKNOWN)
                                                 val textUnconfirmed = owner?.endCapture() == true
                                                 clipboardAction = null
                                                 removeClipboardListener()
@@ -1070,6 +1075,7 @@ class VideoActivity : ComponentActivity() {
                         }
                         override fun onCaptureReady(revision: Long) {
                             if (switching || returningToApps || pendingCaptureTarget != null || media !== owner || !isCurrent(established)) return
+                            keyboard?.setInputType(KeyboardInputType.UNKNOWN)
                             viewport?.cancelGesture()
                             captureRevision = revision
                             firstFrameDeadline.start()
@@ -1091,6 +1097,7 @@ class VideoActivity : ComponentActivity() {
                         override fun onTransportFailure() {
                             if (!isCurrent(established) || media !== owner || switching) return
                             captureRevision = null
+                            keyboard?.setInputType(KeyboardInputType.UNKNOWN)
                             viewport?.cancelGesture()
                             updateControlAvailability()
                             // WebRTCが先に切断を検知しても、TLSで送られた終了理由を受け取れるようにする。
@@ -1115,6 +1122,9 @@ class VideoActivity : ComponentActivity() {
                                 InputBlocked.KEYBOARD_KEY -> R.string.keyboard_key_blocked
                             }
                             Toast.makeText(this@VideoActivity, message, Toast.LENGTH_SHORT).show()
+                        }
+                        override fun onKeyboardInputType(type: KeyboardInputType) {
+                            if (isCurrent(established) && media === owner && !switching) keyboard?.setInputType(type)
                         }
                         override fun onClipboardResponse(response: ClipboardResponse) {
                             if (isCurrent(established) && media === owner) handleClipboardResponse(response)
@@ -1201,6 +1211,7 @@ class VideoActivity : ComponentActivity() {
             if (target !is Selection || target != current?.target) setFullscreen(false)
             lastVideoTapSent = false
             captureRevision = null
+            keyboard?.setInputType(KeyboardInputType.UNKNOWN)
             firstFrameDeadline.finish()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
@@ -1778,6 +1789,7 @@ class VideoActivity : ComponentActivity() {
         runCatching { media?.close() }
         media = null
         captureRevision = null
+        keyboard?.setInputType(KeyboardInputType.UNKNOWN)
         viewport?.onVideoHover = null
         automaticWanted = false
         suspendAutomaticClipboard()
