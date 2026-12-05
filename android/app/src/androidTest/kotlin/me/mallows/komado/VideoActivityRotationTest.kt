@@ -5,9 +5,12 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Point
 import android.graphics.PointF
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -153,7 +156,7 @@ class VideoActivityRotationTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
-        tap(findVisibleMark(video))
+        tap(findVisibleMark(scenario, video))
     }
 
     private fun tapMarkAfterRotatingZoomedVideo(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
@@ -173,7 +176,7 @@ class VideoActivityRotationTest {
             val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
             return PointF(240 + (bounds.center.x - point.x) / scale, 60 + (bounds.center.y - point.y) / scale)
         }
-        val portrait = centeredSourcePoint(findVisibleMark(video), video.fetchSemanticsNode().boundsInWindow)
+        val portrait = centeredSourcePoint(findVisibleMark(scenario, video), video.fetchSemanticsNode().boundsInWindow)
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         var landscape: PointF? = null
         var center: PointF? = null
@@ -181,7 +184,7 @@ class VideoActivityRotationTest {
             compose.waitUntil(10_000) {
                 val bounds = video.fetchSemanticsNode().boundsInWindow
                 if (bounds.width <= bounds.height) return@waitUntil false
-                val mark = findMark(bounds) ?: return@waitUntil false
+                val mark = findMark(scenario, bounds) ?: return@waitUntil false
                 val current = centeredSourcePoint(mark, bounds)
                 landscape = mark
                 center = current
@@ -193,10 +196,10 @@ class VideoActivityRotationTest {
         tap(requireNotNull(landscape))
     }
 
-    private fun findVisibleMark(video: SemanticsNodeInteraction): PointF {
+    private fun findVisibleMark(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction): PointF {
         var mark: PointF? = null
         compose.waitUntil(10_000) {
-            mark = findMark(video.fetchSemanticsNode().boundsInWindow)
+            mark = findMark(scenario, video.fetchSemanticsNode().boundsInWindow)
             mark != null
         }
         return requireNotNull(mark)
@@ -251,13 +254,24 @@ class VideoActivityRotationTest {
         return frame
     }
 
-    private fun findMark(bounds: Rect): PointF? {
-        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return null
+    private fun findMark(scenario: ActivityScenario<VideoActivity>, bounds: Rect): PointF? {
+        val displaySize = Point()
+        scenario.onActivity {
+            @Suppress("DEPRECATION")
+            it.windowManager.defaultDisplay.getRealSize(displaySize)
+        }
+        if (displaySize.x <= 0 || displaySize.y <= 0) return null
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // API 26では `takeScreenshot()` の切り出し位置が横向きの表示とずれる。
+        val image = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("screencap -p"))
+            .use { BitmapFactory.decodeStream(it) } ?: return null
         try {
-            val left = bounds.left.toInt().coerceAtLeast(0)
-            val top = bounds.top.toInt().coerceAtLeast(0)
-            val width = minOf(image.width, bounds.right.toInt()) - left
-            val height = minOf(image.height, bounds.bottom.toInt()) - top
+            val scaleX = image.width.toFloat() / displaySize.x
+            val scaleY = image.height.toFloat() / displaySize.y
+            val left = (bounds.left * scaleX).toInt().coerceAtLeast(0)
+            val top = (bounds.top * scaleY).toInt().coerceAtLeast(0)
+            val width = minOf(image.width, (bounds.right * scaleX).toInt()) - left
+            val height = minOf(image.height, (bounds.bottom * scaleY).toInt()) - top
             if (width <= 0 || height <= 0) return null
             val pixels = IntArray(width * height)
             image.getPixels(pixels, 0, width, left, top, width, height)
@@ -271,7 +285,8 @@ class VideoActivityRotationTest {
                 sumX += i % width
                 sumY += i / width
             }
-            return if (count > 0) PointF(left + sumX.toFloat() / count, top + sumY.toFloat() / count) else null
+            if (count == 0) return null
+            return PointF((left + sumX.toFloat() / count) / scaleX, (top + sumY.toFloat() / count) / scaleY)
         } finally { image.recycle() }
     }
 
