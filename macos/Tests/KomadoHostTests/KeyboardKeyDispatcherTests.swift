@@ -59,8 +59,11 @@ final class KeyboardKeyDispatcherTests: XCTestCase {
                 XCTAssertEqual(pair.map(\.type), [.keyDown, .keyUp])
                 XCTAssertEqual(pair.first?.getIntegerValueField(.keyboardEventKeycode), pair.last?.getIntegerValueField(.keyboardEventKeycode))
                 XCTAssertEqual(pair.first?.flags, pair.last?.flags)
-                var expected: CGEventFlags = []
-                if key == .keypadenter { expected.insert(.maskNumericPad) }
+                var expected: CGEventFlags = switch key {
+                case .left, .right, .up, .down: [.maskNumericPad, .maskSecondaryFn]
+                case .keypadenter: [.maskNumericPad]
+                default: []
+                }
                 if modifiers & 1 != 0 { expected.insert(.maskCommand) }
                 if modifiers & 2 != 0 { expected.insert(.maskAlternate) }
                 if modifiers & 4 != 0 { expected.insert(.maskControl) }

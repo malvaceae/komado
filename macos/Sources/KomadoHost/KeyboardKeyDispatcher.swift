@@ -24,8 +24,12 @@ final class KeyboardKeyDispatcher {
               let source = CGEventSource(stateID: .hidSystemState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: Self.keyCode(input.key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: Self.keyCode(input.key), keyDown: false) else { return false }
-        var flags: CGEventFlags = []
-        if input.key == .keypadenter { flags.insert(.maskNumericPad) }
+        // macOSのシステムショートカットは矢印キー固有のフラグも照合する。
+        var flags: CGEventFlags = switch input.key {
+        case .left, .right, .up, .down: [.maskNumericPad, .maskSecondaryFn]
+        case .keypadenter: [.maskNumericPad]
+        default: []
+        }
         if input.modifiers & 1 != 0 { flags.insert(.maskCommand) }
         if input.modifiers & 2 != 0 { flags.insert(.maskAlternate) }
         if input.modifiers & 4 != 0 { flags.insert(.maskControl) }
