@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -156,6 +157,17 @@ class VideoActivityRotationTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
+        val minimumSize = 48f * context.resources.displayMetrics.density
+        for (label in listOf(R.string.back, R.string.more)) {
+            val description = context.getString(label)
+            val button = compose.onNode((hasText(description) or hasContentDescription(description)) and hasClickAction())
+            button.assertIsDisplayed()
+            val bounds = button.fetchSemanticsNode().boundsInWindow
+            assertTrue(
+                "「$description」の操作領域が小さすぎます ($bounds)",
+                bounds.width >= minimumSize && bounds.height >= minimumSize,
+            )
+        }
         tap(findVisibleMark(scenario, video))
     }
 

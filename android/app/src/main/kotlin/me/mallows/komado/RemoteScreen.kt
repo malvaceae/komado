@@ -220,11 +220,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
                 }
                 if (!landscape && !shortcutOpen) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
-                    if (state.controlMode) {
-                        RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
-                        RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
-                    }
+                    RemoteShareButtons(state, actions, Modifier.weight(1f))
                     RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                 }
             }
@@ -278,23 +274,33 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
               } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
-                  Column(Modifier.width(92.dp).fillMaxHeight()) {
-                      Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                          horizontalAlignment = Alignment.CenterHorizontally) {
-                          if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
-                              modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant)
-                          RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
-                          if (!showRecovery) {
-                              RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, Modifier.fillMaxWidth())
-                              if (state.controlMode) {
-                                  RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, Modifier.fillMaxWidth())
-                                  RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.fillMaxWidth())
+                  BoxWithConstraints(Modifier.fillMaxHeight()) {
+                      val lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
+                      val labeledButtonHeight = maxOf(48.dp, 32.dp + lineHeight)
+                      val requiredHeight = if (showRecovery) labeledButtonHeight else labeledButtonHeight * 2
+                      if (maxHeight < requiredHeight) {
+                          Row(Modifier.widthIn(max = maxOf(96.dp, maxWidth / 2)).align(Alignment.CenterEnd),
+                              verticalAlignment = Alignment.CenterVertically) {
+                              RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
+                              if (!showRecovery) {
+                                  Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
+                                      RemoteShareButtons(state, actions, Modifier, iconOnly = true)
+                                  }
+                                  RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
                               }
                           }
-                      }
-                      if (!showRecovery) {
-                          RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
+                      } else Column(Modifier.width(92.dp).fillMaxHeight()) {
+                          Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                              horizontalAlignment = Alignment.CenterHorizontally) {
+                              if (state.videoReady && !state.controlMode) Text(stringResource(R.string.view_only_status),
+                                  modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
+                              if (!showRecovery) RemoteShareButtons(state, actions, Modifier.fillMaxWidth())
+                          }
+                          if (!showRecovery) {
+                              RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
+                          }
                       }
                   }
               }
@@ -407,7 +413,22 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
 }
 
 @Composable
-private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenActions, modifier: Modifier, iconOnly: Boolean = false) {
+    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, modifier, iconOnly)
+    if (state.controlMode) {
+        RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly)
+        RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly)
+    }
+}
+
+@Composable
+private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, iconOnly: Boolean = false) {
+    if (iconOnly) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
+            Icon(painterResource(icon), contentDescription = stringResource(label))
+        }
+        return
+    }
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
