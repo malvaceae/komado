@@ -208,6 +208,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeDialogs() {
+        val configuration = LocalConfiguration.current
+        val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+        val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
+        val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
         val registrationState = registration.state
         if (registrationState == MacRegistration.State.NETWORK_PERMISSION_REQUIRED ||
             registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE || registrationState == MacRegistration.State.FAILED) {
@@ -219,7 +223,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = registration::acknowledgeResult,
                 title = { Text(stringResource(R.string.pairing_failed_title)) },
-                text = { Text(stringResource(message)) },
+                text = { Text(stringResource(message), Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = { TextButton(onClick = {
                     when (registrationState) {
                         MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> pairingSettings.launch(appSettingsIntent())
@@ -233,6 +237,8 @@ class MainActivity : ComponentActivity() {
                     Text(stringResource(actionLabel))
                 } },
                 dismissButton = { TextButton(onClick = registration::acknowledgeResult) { Text(stringResource(R.string.cancel)) } },
+                modifier = dialogModifier,
+                properties = dialogProperties,
             )
             return
         }
@@ -271,8 +277,6 @@ class MainActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close_dialog)) } },
             )
             is HomeDialog.Delete -> {
-                val configuration = LocalConfiguration.current
-                val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
                 AlertDialog(
                     onDismissRequest = { dialog = HomeDialog.Manage },
                     title = { Text(stringResource(R.string.remove_registration_title)) },
@@ -289,8 +293,8 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
-                    modifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
-                    properties = DialogProperties(usePlatformDefaultWidth = !shortLandscape),
+                    modifier = dialogModifier,
+                    properties = dialogProperties,
                 )
             }
         }

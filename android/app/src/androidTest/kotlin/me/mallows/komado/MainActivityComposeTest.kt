@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -230,18 +232,31 @@ class MainActivityComposeTest {
 
     @Test fun unreachableMacOffersRetryAndCancelWithoutLeavingUnpairedHost() {
         val activity = compose.activity
+        val scenario = compose.activityRule.scenario
         val before = HostStore(activity).load().map { it.id }.toSet()
         val invitation = PairingInvitation("Test Mac", "127.0.0.1", 1, "A".repeat(64), "B".repeat(64))
-        compose.runOnUiThread {
-            activity.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
-                .apply { isAccessible = true }.invoke(activity, invitation)
+        compose.withRestoredOrientation(scenario) {
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            scenario.onActivity {
+                it.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
+                    .apply { isAccessible = true }.invoke(it, invitation)
+            }
+            val retry = activity.getString(R.string.retry_connection)
+            fun awaitFailure() {
+                compose.waitUntil(20_000) { compose.onAllNodes(hasText(retry) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                val message = compose.onNodeWithText(activity.getString(R.string.pairing_connection_unavailable)).assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                message.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertFalse(layouts.single().hasVisualOverflow)
+            }
+            awaitFailure()
+            compose.onNodeWithText(retry).assertIsDisplayed().performTouchInput { click() }
+            awaitFailure()
+            compose.onNodeWithText(activity.getString(R.string.cancel)).assertIsDisplayed().performTouchInput { click() }
+            compose.onNodeWithText(retry).assertDoesNotExist()
+            compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
         }
-        val retry = activity.getString(R.string.retry_connection)
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText(retry) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(activity.getString(R.string.pairing_connection_unavailable)).assertIsDisplayed()
-        compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
-        compose.onNodeWithText(retry).assertDoesNotExist()
-        compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
         assertTrue(HostStore(activity).load().all { it.id in before })
     }
 
