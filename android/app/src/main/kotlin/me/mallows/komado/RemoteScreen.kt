@@ -365,9 +365,23 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             properties = dialogProperties)
     }
     state.statisticsMessage?.let { message ->
-        AlertDialog(onDismissRequest = actions.dismissStatistics, title = { Text(stringResource(R.string.statistics_title)) },
+        val title = stringResource(R.string.statistics_title)
+        val close = stringResource(R.string.close_dialog)
+        AlertDialog(onDismissRequest = actions.dismissStatistics,
+            title = {
+                if (shortLandscape) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f))
+                        TextButton(onClick = actions.dismissStatistics) { Text(close) }
+                    }
+                } else Text(title)
+            },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton(onClick = actions.dismissStatistics) { Text(stringResource(R.string.close_screen)) } })
+            confirmButton = {
+                if (!shortLandscape) TextButton(onClick = actions.dismissStatistics) { Text(close) }
+            },
+            modifier = dialogModifier,
+            properties = dialogProperties)
     }
     state.trackpadSettings?.let { settings ->
         val cursor = remember(settings) { SliderState(value = settings.cursor.toFloat(), trackRange = 50f..200f) }
