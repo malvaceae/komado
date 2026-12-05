@@ -1139,7 +1139,7 @@ final class HostModel: ObservableObject {
             let allowed: Bool
             switch input {
             case .text, .key:
-                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true) {
+                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true, resolveMenu: confirmedText == nil) {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
                                                            focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
                     if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
@@ -1189,7 +1189,7 @@ final class HostModel: ObservableObject {
                 let safety = ApplicationControlSafety(processID: application.id)
                 switch input {
                 case .text, .key:
-                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil) {
+                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil, resolveMenu: confirmedText == nil) {
                         allowed = safety.permitsKeyboard(focusedProcessID: focused.processID, focusedBounds: focused.bounds, displayBounds: bounds)
                         if allowed {
                             if confirmedText != nil {
@@ -1220,7 +1220,7 @@ final class HostModel: ObservableObject {
             }
             switch input {
             case .text, .key:
-                guard controlApplication != nil || FocusedWindow.isOnDisplay(bounds) else {
+                guard controlApplication != nil || FocusedWindow.isOnDisplay(bounds, resolveMenu: confirmedText == nil) else {
                     rejectUnfocusedKeyboard(input, route: route, id: id)
                     return
                 }

@@ -46,15 +46,23 @@ enum FocusedWindow {
         return true
     }
 
-    static func isOnDisplay(_ bounds: CGRect) -> Bool {
-        guard let focused = snapshot() else { return false }
+    static func isOnDisplay(_ bounds: CGRect, resolveMenu: Bool = false) -> Bool {
+        guard let focused = snapshot(resolveMenu: resolveMenu) else { return false }
         return bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY))
     }
 
-    static func snapshot(resolveAttachedSheet: Bool = false) -> (processID: Int32, bounds: CGRect, element: AXUIElement, resolvedSheet: Bool)? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
-              let focused = resolveAttachedSheet ? windowOwningSheet(current) : current,
+    static func snapshot(resolveAttachedSheet: Bool = false, resolveMenu: Bool = false)
+        -> (processID: Int32, bounds: CGRect, element: AXUIElement, resolvedSheet: Bool)? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        guard let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)) else {
+            guard resolveMenu,
+                  let menu = ControlWindowSnapshot.onScreen(onlyPopupMenus: true)?.first(where: { $0.processID == pid }) else { return nil }
+            let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
+            guard ControlWindowSnapshot.at(center) == menu,
+                  let owner = overlayOwner(at: center, processID: pid, includesMenuBackground: true) else { return nil }
+            return (pid, owner.bounds, owner.element, false)
+        }
+        guard let focused = resolveAttachedSheet ? windowOwningSheet(current) : current,
               let bounds = bounds(of: focused), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (pid, bounds, focused, !CFEqual(current, focused))
     }
