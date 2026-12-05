@@ -96,6 +96,30 @@ final class HostMediaSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testCancellationEndsWaitBeforeLateCompletion() async throws {
+        let requested = expectation(description: "WebRTC callback registered")
+        let finished = expectation(description: "Cancelled wait finished")
+        var complete: (@Sendable (Result<Void, Error>) -> Void)?
+        let waiting = Task {
+            defer { finished.fulfill() }
+            let _: Void = try await HostMediaSession.awaitCompletion { callback in
+                complete = callback
+                requested.fulfill()
+            }
+        }
+
+        await fulfillment(of: [requested], timeout: 2)
+        waiting.cancel()
+        await fulfillment(of: [finished], timeout: 2)
+        try XCTUnwrap(complete)(.success(()))
+
+        do {
+            try await waiting.value
+            XCTFail("A late completion must not succeed after cancellation")
+        } catch is CancellationError { }
+    }
+
+    @MainActor
     func testOfferAndSessionLifecycle() async throws {
         let route = MediaSessionGate()
         let session = try HostMediaSession(route: route, onFailure: { _ in })

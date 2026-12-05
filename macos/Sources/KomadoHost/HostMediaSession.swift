@@ -123,17 +123,17 @@ final class HostMediaSession {
         guard state == .idle else { throw SessionError.unexpectedState }
         state = .makingOffer
         do {
-            let offer = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<LKRTCSessionDescription, Error>) in
+            let offer: LKRTCSessionDescription = try await Self.awaitCompletion { complete in
                 peer.offer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { description, error in
-                    if let description, error == nil { continuation.resume(returning: description) }
-                    else { continuation.resume(throwing: SessionError.creationFailed) }
+                    if let description, error == nil { complete(.success(description)) }
+                    else { complete(.failure(SessionError.creationFailed)) }
                 }
             }
             guard state == .makingOffer else { throw SessionError.unexpectedState }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let _: Void = try await Self.awaitCompletion { complete in
                 peer.setLocalDescription(offer) { error in
-                    if error == nil { continuation.resume() }
-                    else { continuation.resume(throwing: SessionError.creationFailed) }
+                    if error == nil { complete(.success(())) }
+                    else { complete(.failure(SessionError.creationFailed)) }
                 }
             }
             try await delegate.waitForGathering()
@@ -150,9 +150,10 @@ final class HostMediaSession {
         guard state == .awaitingAnswer else { throw SessionError.unexpectedState }
         state = .applyingAnswer
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let _: Void = try await Self.awaitCompletion { complete in
                 peer.setRemoteDescription(LKRTCSessionDescription(type: .answer, sdp: sdp)) { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                    if let error { complete(.failure(error)) }
+                    else { complete(.success(())) }
                 }
             }
             guard state == .applyingAnswer else { throw SessionError.unexpectedState }
@@ -161,6 +162,23 @@ final class HostMediaSession {
             close()
             throw error
         }
+    }
+
+    static func awaitCompletion<Value: Sendable>(
+        _ request: (@escaping @Sendable (Result<Value, Error>) -> Void) -> Void
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        // WebRTCが完了通知を返さなくても、共有を取り消したら終了処理を続ける。
+        let completion = AsyncThrowingStream<Value, Error>(bufferingPolicy: .bufferingOldest(1)) { reply in
+            request { result in
+                reply.yield(with: result)
+                reply.finish()
+            }
+        }
+        var iterator = completion.makeAsyncIterator()
+        guard let value = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return value
     }
 
     func close() {
