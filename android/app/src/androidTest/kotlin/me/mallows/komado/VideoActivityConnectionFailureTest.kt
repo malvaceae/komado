@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.ApplicationInfo
+import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
@@ -264,6 +265,61 @@ class VideoActivityConnectionFailureTest {
                     compose.waitUntil(18_000) { compose.onAllNodes(disconnected or generic).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNode(disconnected).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.retry_connection)).performClick()
+                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                    compose.waitUntil(25_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    request.get(12, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun captureFailureWhileCancellingDoesNotResumeTheCancelledShare() {
+        val executor = Executors.newSingleThreadExecutor()
+        val requested = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val device = UUID.fromString(pairing.deviceID)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        requested.countDown()
+                        assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.SessionEnded(HostSessionEndReason.CAPTURE_FAILED))
+                    }
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket) { channel ->
+                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
+                        }
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host)).use {
+                    assertTrue(requested.await(10, TimeUnit.SECONDS))
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    val failure = hasText(context.getString(R.string.mac_capture_failed))
+                    compose.waitUntil(10_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
+                    compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
+                    val desktop = hasText(context.getString(R.string.open_desktop)) and hasClickAction()
+                    compose.waitUntil(15_000) { compose.onAllNodes(desktop).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(desktop).performClick()
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                     compose.waitUntil(25_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
