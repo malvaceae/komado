@@ -116,13 +116,17 @@ class VideoActivityRotationTest {
         }
     }
 
-    private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+    private fun rotateToPortrait(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         compose.waitUntil(10_000) {
             var portrait = false
             scenario.onActivity { portrait = it.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
             portrait && video.fetchSemanticsNode().boundsInWindow.height > 0
         }
+    }
+
+    private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+        rotateToPortrait(scenario, video)
         openKeyboard(scenario, video)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
@@ -174,21 +178,22 @@ class VideoActivityRotationTest {
     private fun tapMarkAfterRotatingZoomedVideo(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-        compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.run { height > width } }
+        rotateToPortrait(scenario, video)
         compose.onNodeWithText(context.getString(R.string.more)).performClick()
         val zoom = compose.onNodeWithText(context.getString(R.string.zoom_in))
         repeat(3) { zoom.performClick() }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.zoom_in))).fetchSemanticsNodes().isEmpty() }
         video.performTouchInput {
-            swipe(Offset(width * 0.91f, height * 0.19f), Offset(width * 0.11f, height * 0.68f), durationMillis = 230)
+            swipe(Offset(width * 0.91f, height * 0.13f), Offset(width * 0.11f, height * 0.87f), durationMillis = 230)
         }
         fun centeredSourcePoint(point: PointF, bounds: Rect): PointF {
             val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
             return PointF(240 + (bounds.center.x - point.x) / scale, 60 + (bounds.center.y - point.y) / scale)
         }
-        val portrait = centeredSourcePoint(findVisibleMark(scenario, video), video.fetchSemanticsNode().boundsInWindow)
+        val portraitMark = findVisibleMark(scenario, video)
+        val portraitBounds = video.fetchSemanticsNode().boundsInWindow
+        val portrait = centeredSourcePoint(portraitMark, portraitBounds)
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         var landscape: PointF? = null
         var center: PointF? = null
@@ -196,8 +201,11 @@ class VideoActivityRotationTest {
         var stableSince = 0L
         try {
             compose.waitUntil(10_000) {
+                var rotated = false
+                scenario.onActivity { rotated = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                if (!rotated) return@waitUntil false
                 val bounds = video.fetchSemanticsNode().boundsInWindow
-                val mark = if (bounds.width > bounds.height) findMark(scenario, bounds) else null
+                val mark = if (bounds != portraitBounds) findMark(scenario, bounds) else null
                 val previousMark = landscape
                 val boundsChanged = bounds != previousBounds
                 previousBounds = bounds
@@ -305,9 +313,13 @@ class VideoActivityRotationTest {
             for (i in pixels.indices) {
                 val rgb = pixels[i]
                 if (Color.red(rgb) < 180 || Color.blue(rgb) < 180 || Color.green(rgb) > 80) continue
+                val x = i % width
+                val y = i / width
+                // 端で切れた目印の重心は、映像内の中心と一致しない。
+                if (x == 0 || x == width - 1 || y == 0 || y == height - 1) return null
                 count++
-                sumX += i % width
-                sumY += i / width
+                sumX += x
+                sumY += y
             }
             if (count == 0) return null
             return PointF((left + sumX.toFloat() / count) / scaleX, (top + sumY.toFloat() / count) / scaleY)
