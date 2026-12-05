@@ -23,6 +23,11 @@ public enum SignalFrame {
     public struct Decoder {
         private var buffer = Data()
         private var closed = false
+        private var payloadLength: Int { buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) } }
+
+        var bytesToNextFrame: Int {
+            buffer.count < 4 ? 4 - buffer.count : 4 + payloadLength - buffer.count
+        }
 
         public init() {}
 
@@ -32,10 +37,8 @@ public enum SignalFrame {
             buffer.append(chunk)
             var frames: [Data] = []
             while buffer.count >= 4 {
-                let header = Array(buffer.prefix(4))
-                let size = header.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-                guard size > 0 && size <= SignalFrame.maximumPayload else { return try fail(.invalidLength) }
-                let length = Int(size)
+                let length = payloadLength
+                guard (1...SignalFrame.maximumPayload).contains(length) else { return try fail(.invalidLength) }
                 guard buffer.count >= 4 + length else { break }
                 frames.append(Data(buffer.dropFirst(4).prefix(length)))
                 buffer = Data(buffer.dropFirst(4 + length))

@@ -704,7 +704,7 @@ class TargetSelectionTest {
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
         val requested = CountDownLatch(1)
-        val releaseOffer = CountDownLatch(1)
+        val releaseStop = CountDownLatch(1)
         val answered = CountDownLatch(1)
         val stopping = CountDownLatch(1)
         TestTlsServer().use { server ->
@@ -726,17 +726,23 @@ class TargetSelectionTest {
                         servePickerUntilSelected()
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         requested.countDown()
-                        if (beforeOffer && leaveAfterBack) {
-                            assertEquals(-1, socket.inputStream.read())
-                            return@connection
-                        }
-                        if (beforeOffer) assertTrue(releaseOffer.await(10, TimeUnit.SECONDS))
-                        streamTestVideo(socket, codec = "VP8", sendFrames = { false }) {
-                            answered.countDown()
+                        if (beforeOffer) {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             stopping.countDown()
                             if (leaveAfterBack) assertEquals(-1, socket.inputStream.read())
-                            else sendSignal(socket, SignalMessage.MediaStopped)
+                            else {
+                                assertTrue(releaseStop.await(10, TimeUnit.SECONDS))
+                                sendSignal(socket, SignalMessage.Offer("v=0\r\ns=late offer\r\n"))
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
+                        } else {
+                            streamTestVideo(socket, codec = "VP8", sendFrames = { false }) {
+                                answered.countDown()
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                stopping.countDown()
+                                if (leaveAfterBack) assertEquals(-1, socket.inputStream.read())
+                                else sendSignal(socket, SignalMessage.MediaStopped)
+                            }
                         }
                         if (leaveAfterBack) return@connection
                         servePickerUntilSelected()
@@ -758,8 +764,9 @@ class TargetSelectionTest {
                     if (beforeOffer) {
                         compose.onNode(hasText(context.getString(R.string.screen_waiting))).assertIsDisplayed()
                         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                        assertTrue(stopping.await(10, TimeUnit.SECONDS))
                         compose.onNode(hasText(context.getString(R.string.returning_to_apps))).assertIsDisplayed()
-                        if (!leaveAfterBack) releaseOffer.countDown()
+                        if (!leaveAfterBack) releaseStop.countDown()
                     } else {
                         assertTrue(answered.await(18, TimeUnit.SECONDS))
                         compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
@@ -781,7 +788,7 @@ class TargetSelectionTest {
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
-                releaseOffer.countDown()
+                releaseStop.countDown()
                 executor.shutdownNow()
                 store.load().firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()

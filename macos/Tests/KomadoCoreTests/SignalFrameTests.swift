@@ -46,6 +46,25 @@ final class SignalFrameTests: XCTestCase {
         XCTAssertThrowsError(try SignalFrame.encode(Data(repeating: 0, count: SignalFrame.maximumPayload + 1)))
     }
 
+    func testReadLimitKeepsConsecutiveRequestsInOrder() throws {
+        let payloads = try [SignalMessage.startMedia, .stopMedia].map { try $0.encode() }
+        for maximumRead in [1, 3, SignalFrame.maximumChunk] {
+            var decoder = SignalFrame.Decoder()
+            var pending = try payloads.reduce(into: Data()) { try $0.append(SignalFrame.encode($1)) }
+            var decoded: [Data] = []
+            while !pending.isEmpty {
+                let count = min(maximumRead, decoder.bytesToNextFrame, pending.count)
+                guard count > 0 else { return XCTFail("The read must advance the frame") }
+                let frames = try decoder.append(Data(pending.prefix(count)))
+                XCTAssertLessThanOrEqual(frames.count, 1)
+                decoded.append(contentsOf: frames)
+                pending.removeFirst(count)
+            }
+            try decoder.finish()
+            XCTAssertEqual(decoded, payloads)
+        }
+    }
+
     func testRejectsInvalidTruncatedAndOversizedChunks() throws {
         for header in [Data([0, 0, 0, 0]), Data([0, 0, 0x40, 1]), Data([255, 255, 255, 255])] {
             var decoder = SignalFrame.Decoder()

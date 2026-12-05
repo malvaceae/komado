@@ -835,6 +835,11 @@ class VideoActivity : ComponentActivity() {
             TargetPhase.OPENING -> {
                 targetState = request.copy(returnToApps = true)
                 remote.status = R.string.returning_to_apps
+                val current = synchronized(lock) { connection } ?: return
+                switchExecutor.execute {
+                    try { current.cancelPendingOffer { isCurrent(current) && returningToApps } }
+                    catch (error: Exception) { signalingFailed(current, error) }
+                }
             }
             TargetPhase.WAITING_FOR_FRAME, TargetPhase.SHARING -> beginTargetSwitch(Picker.Windows())
             else -> finish()
@@ -1003,6 +1008,7 @@ class VideoActivity : ComponentActivity() {
                 windowSize = size,
                 applicationId = (selection as? Selection.Application)?.info?.id,
             )
+            established.cancelPendingOffer { isCurrent(established) && returningToApps }
             val offer = established.receiveOffer() ?: return targetUnavailable(established)
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread

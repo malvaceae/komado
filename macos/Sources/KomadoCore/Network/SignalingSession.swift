@@ -115,6 +115,7 @@ actor SignalingSession {
 
     func sendOffer(_ sdp: String) throws {
         guard !closed, device != nil else { throw SessionError.notAuthenticated }
+        if mediaState == .stopping { return }
         guard mediaState == .preparingOffer else { throw SessionError.unexpectedState }
         let encoded = try SignalFrame.encode(SignalMessage.offer(sdp).encode())
         mediaState = .awaitingAnswer
@@ -207,7 +208,8 @@ actor SignalingSession {
 
     private func receive() {
         guard !closed else { return }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: SignalFrame.maximumChunk) { [weak self] data, _, complete, error in
+        // 共有の取り消しが開始要求と同時に届いても、順番に処理する。
+        connection.receive(minimumIncompleteLength: 1, maximumLength: decoder.bytesToNextFrame) { [weak self] data, _, complete, error in
             Task { await self?.received(data: data, complete: complete, error: error) }
         }
     }
@@ -218,7 +220,6 @@ actor SignalingSession {
         if let data, !data.isEmpty {
             do {
                 let frames = try decoder.append(data)
-                // 各要求への応答を待ってから次の要求を送る前提で、状態を切り替える。
                 guard frames.count <= 1 else { await close(); return }
                 guard let frame = frames.first else {
                     if complete { await close() } else { receive() }
@@ -243,13 +244,21 @@ actor SignalingSession {
                         })
                         return
                     }
-                    if message == .stopMedia && mediaState == .complete {
-                        mediaState = .stopping
-                        timeout = Task { [weak self] in
-                            do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                            await self?.close()
+                    if message == .stopMedia {
+                        switch mediaState {
+                        case .idle:
+                            mediaState = .stopping
+                            try sendMediaStopped()
+                        case .preparingOffer, .awaitingAnswer, .complete:
+                            mediaState = .stopping
+                            timeout?.cancel()
+                            timeout = Task { [weak self] in
+                                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                                await self?.close()
+                            }
+                            await onMediaStopRequested(device)
+                        default: await close(); return
                         }
-                        await onMediaStopRequested(device)
                         if !closed { receive() }
                         return
                     }

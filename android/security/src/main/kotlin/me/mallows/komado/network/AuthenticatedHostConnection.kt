@@ -43,7 +43,7 @@ class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
     val deviceID: UUID,
 ) : Closeable {
-    private enum class MediaState { IDLE, EXPECTING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED }
+    private enum class MediaState { IDLE, EXPECTING_OFFER, CANCELLING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED }
     private class ApplicationPages {
         val values = mutableListOf<ApplicationInfo>()
         private val ids = mutableSetOf<Long>()
@@ -68,6 +68,7 @@ class AuthenticatedHostConnection private constructor(
 
     private val mediaLock = Any()
     private var mediaState = MediaState.IDLE
+    private var readingOffer = false
     private val streamingRequests = ArrayDeque<StreamingRequest>()
     private var windowsRequested = false
     private var applicationsRequested = false
@@ -384,27 +385,39 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun receiveOffer(): String? = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.EXPECTING_OFFER) throw IOException("Unexpected signaling state")
+    fun receiveOffer(): String? {
+        synchronized(mediaLock) {
+            if (closed || readingOffer || mediaState !in setOf(MediaState.EXPECTING_OFFER, MediaState.CANCELLING_OFFER)) {
+                throw IOException("Unexpected signaling state")
+            }
+            readingOffer = true
+        }
         try {
-            when (val response = receive(socket)) {
-                is SignalMessage.Offer -> {
-                    mediaState = MediaState.OFFER_RECEIVED
-                    response.sdp
+            while (true) {
+                val response = receive(socket)
+                synchronized(mediaLock) {
+                    if (mediaState == MediaState.CANCELLING_OFFER) {
+                        when (response) {
+                            SignalMessage.MediaStopped -> { finishMediaStop(); return null }
+                            is SignalMessage.Offer, SignalMessage.TargetUnavailable, SignalMessage.CatalogUnavailable -> Unit
+                            else -> throw IOException("Expected media stop response")
+                        }
+                    } else when (response) {
+                        is SignalMessage.Offer -> { mediaState = MediaState.OFFER_RECEIVED; return response.sdp }
+                        SignalMessage.TargetUnavailable -> { mediaState = MediaState.IDLE; return null }
+                        SignalMessage.CatalogUnavailable -> {
+                            mediaState = MediaState.IDLE
+                            throw HostCatalogUnavailableException()
+                        }
+                        else -> throw IOException("Expected SDP offer")
+                    }
                 }
-                SignalMessage.TargetUnavailable -> {
-                    mediaState = MediaState.IDLE
-                    null
-                }
-                SignalMessage.CatalogUnavailable -> {
-                    mediaState = MediaState.IDLE
-                    throw HostCatalogUnavailableException()
-                }
-                else -> throw IOException("Expected SDP offer")
             }
         } catch (error: Exception) {
             if (error !is HostCatalogUnavailableException) runCatching { close() }
             throw error
+        } finally {
+            synchronized(mediaLock) { readingOffer = false }
         }
     }
 
@@ -445,12 +458,22 @@ class AuthenticatedHostConnection private constructor(
         streamingRequests.addFirst(inFlight)
     }
 
+    fun cancelPendingOffer(shouldCancel: () -> Boolean) = synchronized(mediaLock) {
+        if (!closed && mediaState == MediaState.EXPECTING_OFFER && shouldCancel()) {
+            requestMediaStop(MediaState.CANCELLING_OFFER)
+        }
+    }
+
     fun requestMediaStop() = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
+        requestMediaStop(MediaState.STOP_REQUESTED)
+    }
+
+    private fun requestMediaStop(nextState: MediaState) {
         try {
             while (streamingRequests.size > 1) streamingRequests.removeLast()
             if (streamingRequests.isEmpty()) send(socket, SignalMessage.StopMedia)
-            mediaState = MediaState.STOP_REQUESTED
+            mediaState = nextState
             stopTimeout = timeouts.schedule({ runCatching { close() } }, 20, TimeUnit.SECONDS)
         } catch (error: Exception) {
             runCatching { close() }
@@ -489,15 +512,19 @@ class AuthenticatedHostConnection private constructor(
             if (closed || mediaState != MediaState.STOP_REQUESTED || streamingRequests.isNotEmpty()) {
                 throw IOException("Unexpected signaling data")
             }
-            stopTimeout?.cancel(false)
-            stopTimeout = null
             socket.soTimeout = previousTimeout
-            mediaState = MediaState.IDLE
-            windowsRequested = false
-            applicationsRequested = false
-            launchableApplicationsRequested = false
+            finishMediaStop()
         }
         return true
+    }
+
+    private fun finishMediaStop() {
+        stopTimeout?.cancel(false)
+        stopTimeout = null
+        mediaState = MediaState.IDLE
+        windowsRequested = false
+        applicationsRequested = false
+        launchableApplicationsRequested = false
     }
 
     private fun receiveStreamingCatalog(message: SignalMessage): StreamingRequest? {

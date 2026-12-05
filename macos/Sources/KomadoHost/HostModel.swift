@@ -101,6 +101,7 @@ final class HostModel: ObservableObject {
     private var invitationCleanup: Task<Void, Never>?
     private var listenerRevision: UInt64 = 0
     private var mediaID = UUID()
+    private var mediaPreparationID: UUID?
     private var connectedSession: UUID? {
         didSet { if oldValue != connectedSession { windowElements.removeAll() } }
     }
@@ -275,7 +276,7 @@ final class HostModel: ObservableObject {
             let newServer = try SignalingServer.create(identity: identity, bindings: selected, port: Self.port,
                                                 pairing: pairing, authentication: authentication,
                                                 resumeDeviceID: resumeDeviceID) { [weak self] event in
-                Task { @MainActor [weak self] in self?.handle(event, generation: run) }
+                DispatchQueue.main.async { [weak self] in self?.handle(event, generation: run) }
             }
             generation = run
             listenerRevision = 0
@@ -307,6 +308,7 @@ final class HostModel: ObservableObject {
     private func stopListening() async {
         restoreListening = false
         waitingForNetwork = false
+        mediaPreparationID = nil
         if error == .listener { error = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
@@ -482,8 +484,13 @@ final class HostModel: ObservableObject {
             invalidateInvitation()
             refresh()
         case let .mediaRequested(id, device, target, resuming):
-            Task { [weak self] in await self?.startMedia(connection: id, device: device, target: target, resuming: resuming) }
+            let preparation = UUID()
+            mediaPreparationID = preparation
+            Task { [weak self] in
+                await self?.startMedia(id: preparation, connection: id, device: device, target: target, resuming: resuming)
+            }
         case let .mediaStopRequested(id, _):
+            if connectedSession == id { mediaPreparationID = nil }
             Task { [weak self] in await self?.stopMediaForSwitch(connection: id) }
         case let .windowActionRequested(id, _, selection, action):
             Task { [weak self] in await self?.performWindowAction(connection: id, selection: selection, action: action) }
@@ -494,6 +501,7 @@ final class HostModel: ObservableObject {
         case let .disconnected(id):
             if mediaConnection == id { stopMedia(rememberManualResize: true) }
             if connectedSession == id {
+                mediaPreparationID = nil
                 resizedWindow = nil
                 allowClipboardSharing = false
                 resetAudioSharing()
@@ -502,6 +510,7 @@ final class HostModel: ObservableObject {
             }
         case let .connectionThrottlingChanged(active): connectionsThrottled = active
         case .stopped:
+            mediaPreparationID = nil
             running = false
             ready = false
             connectionsThrottled = false
@@ -571,17 +580,20 @@ final class HostModel: ObservableObject {
         }
     }
 
-    private func startMedia(connection: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) async {
-        guard let server, await server.isActive(sessionID: connection), self.server === server, running else { return }
+    private func startMedia(id: UUID, connection: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) async {
+        guard let server, await server.isActive(sessionID: connection), self.server === server,
+              running, mediaPreparationID == id else { return }
         if let cleanup = mediaCleanup {
             await cleanup.value
-            guard await server.isActive(sessionID: connection), self.server === server, running else { return }
+            guard await server.isActive(sessionID: connection), self.server === server,
+                  running, mediaPreparationID == id else { return }
             mediaCleanup = nil
         }
         if mediaConnection != nil && mediaConnection != connection {
             let cleanup = stopMedia(rememberManualResize: resuming)
             await cleanup?.value
-            guard await server.isActive(sessionID: connection), self.server === server, running else { return }
+            guard await server.isActive(sessionID: connection), self.server === server,
+                  running, mediaPreparationID == id else { return }
             mediaCleanup = nil
         }
         guard mediaSession == nil else { return }
@@ -601,7 +613,6 @@ final class HostModel: ObservableObject {
             await server.disconnect(sessionID: connection, notifying: .permissionRequired(.accessibility))
             return
         }
-        let id = UUID()
         mediaID = id
         mediaConnection = connection
         if resuming, let resized = manuallyResizedWindow,
@@ -651,7 +662,7 @@ final class HostModel: ObservableObject {
             settings.set(device.id.uuidString, forKey: Self.resumeDeviceKey)
             await server.setResumeDeviceID(device.id)
             guard await server.isActive(sessionID: connection), mediaID == id, self.server === server, running,
-                  resumeDeviceID == device.id else { return }
+                  mediaPreparationID == id, resumeDeviceID == device.id else { return }
             mediaTask = Task { [weak self] in
                 do {
                     let offer = try await session.makeOffer()
@@ -1298,11 +1309,12 @@ final class HostModel: ObservableObject {
     }
 
     private func stopMediaForSwitch(connection: UUID) async {
-        guard let server, connectedSession == connection, mediaConnection == connection else {
+        guard let server, connectedSession == connection else {
             await server?.disconnect(sessionID: connection)
             return
         }
-        await stopMedia(preserveControl: true)?.value
+        if mediaConnection == connection { await stopMedia(preserveControl: true)?.value }
+        else { await mediaCleanup?.value }
         guard self.server === server, connectedSession == connection, await server.isActive(sessionID: connection) else { return }
         do { try await server.sendMediaStopped(sessionID: connection) }
         catch { await server.disconnect(sessionID: connection) }
