@@ -114,7 +114,7 @@
     <string name="screen_connected">画面を表示中</string>
     <string name="mac_session_inactive">MacでKomadoを起動したユーザーに戻り、必要ならロックを解除してから接続し直してください。</string>
     <string name="mac_screen_recording_required">Macのシステム設定で、Komadoに画面収録を許可してください。</string>
-    <string name="mac_accessibility_required">操作するには、Macのシステム設定でKomadoにアクセシビリティを許可してください。</string>
+    <string name="mac_accessibility_required">操作するには、MacのKomadoで「概要」を開き、「アクセシビリティ」の「許可を求める…」を押してください。</string>
     <string name="mac_sharing_stopped">Macで共有が停止されました。</string>
     <string name="mac_capture_failed">Macで画面共有に失敗しました。MacのKomadoを確認してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。このMacのKomadoで発行したQRコードで登録し直してください。</string>
