@@ -118,17 +118,40 @@ enum FocusedWindow {
               let item = element(at: point), processID(of: item) == pid else { return nil }
         let itemRole = role(of: item)
         let isMenu = itemRole == kAXMenuItemRole as String || (includesMenuBackground && itemRole == kAXMenuRole as String)
-        let owner = isMenu ? element(kAXTopLevelUIElementAttribute, of: item) : windowAncestor(of: item)
+        let application = AXUIElementCreateApplication(pid)
+        let menuOwner = isMenu ? element(kAXTopLevelUIElementAttribute, of: item) : nil
+        let owner: AXUIElement?
+        if isMenu {
+            owner = menuOwner ?? {
+                let menu = itemRole == kAXMenuRole as String ? item : element(kAXParentAttribute, of: item)
+                return menu.flatMap { expandedPopUpWindow(for: $0, application: application, processID: pid) }
+            }()
+        } else { owner = windowAncestor(of: item) }
         guard let owner, let window = windowOwningSheet(owner),
               role(of: window) == kAXWindowRole as String, processID(of: window) == pid,
               let bounds = bounds(of: window) else { return nil }
-        let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid))
+        let current = element(kAXFocusedWindowAttribute, of: application)
         // Finderはメニューの表示中にフォーカス中のウインドウの参照を外す。
-        if !isMenu || current != nil {
+        if menuOwner == nil || current != nil {
             guard let current, let focused = windowOwningSheet(current), CFEqual(window, focused) else { return nil }
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (bounds, window)
+    }
+
+    private static func expandedPopUpWindow(for menu: AXUIElement,
+                                            application: AXUIElement, processID pid: Int32) -> AXUIElement? {
+        // WebKitの選択メニューは、メニュー側のアクセシビリティ情報に所属先を持たない。
+        guard role(of: menu) == kAXMenuRole as String, processID(of: menu) == pid,
+              let button = element(kAXFocusedUIElementAttribute, of: application),
+              role(of: button) == kAXPopUpButtonRole as String, processID(of: button) == pid,
+              let window = element(kAXWindowAttribute, of: button),
+              let buttonBounds = bounds(of: button), let menuBounds = bounds(of: menu),
+              menuBounds.intersects(buttonBounds) else { return nil }
+        var expanded: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(button, kAXExpandedAttribute as CFString, &expanded) == .success,
+              expanded as? Bool == true else { return nil }
+        return window
     }
 
     static func windowOwningSheet(_ current: AXUIElement) -> AXUIElement? {
