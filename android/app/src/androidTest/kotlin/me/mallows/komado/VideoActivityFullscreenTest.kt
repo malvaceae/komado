@@ -20,8 +20,10 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -34,11 +36,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
+import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerDrag
 import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.SignalMessage
+import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -139,9 +143,8 @@ class VideoActivityFullscreenTest {
             compose.withRestoredOrientation(scenario) {
                 val normalHeight = video.fetchSemanticsNode().boundsInWindow.height
                 enterFullscreen()
-                compose.waitUntil(10_000) {
-                    systemBarsMatch(scenario, visible = false) && video.fetchSemanticsNode().boundsInWindow.height > normalHeight
-                }
+                compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
+                compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.height > normalHeight }
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 compose.waitUntil(10_000) {
                     var landscape = false
@@ -153,6 +156,61 @@ class VideoActivityFullscreenTest {
                 textNode(R.string.exit_fullscreen).assertIsDisplayed()
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 textNode(R.string.more).assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test fun fullscreenKeepsKeyboardAndShortcutsAvailableAfterRotation() {
+        val control = CompletableFuture<DataChannel>()
+        withVideoSession(onChannel = { control.complete(it) }) { scenario, _ ->
+            compose.withRestoredOrientation(scenario) {
+                val channel = control.get(10, TimeUnit.SECONDS)
+                fun keyboardVisible(): Boolean {
+                    var visible = false
+                    scenario.onActivity {
+                        visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
+                    return visible
+                }
+                fun useKeyboard() {
+                    val keyboard = compose.onNodeWithContentDescription(context.getString(R.string.keyboard))
+                    keyboard.assertIsDisplayed()
+                    if (!keyboardVisible()) keyboard.performClick()
+                    compose.waitUntil(10_000) { keyboardVisible() }
+                    val escape = channel.nextMessage()
+                    compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performClick()
+                    assertEquals(SpecialKey.ESCAPE, KeyboardKeyCodec.decode(escape.get(10, TimeUnit.SECONDS)).key)
+                    val command = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
+                        .performScrollTo().assertIsDisplayed()
+                    var rightEdge = 0
+                    scenario.onActivity {
+                        val root = it.window.decorView
+                        val navigation = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.navigationBars())
+                        rightEdge = root.width - (navigation?.right ?: 0)
+                    }
+                    assertTrue(command.fetchSemanticsNode().boundsInWindow.right <= rightEdge + 1)
+                    command.performTouchInput { click(center) }
+                    compose.waitUntil(10_000) { !keyboardVisible() }
+                    val shortcut = channel.nextMessage()
+                    compose.onNodeWithText("T").performClick()
+                    val key = KeyboardKeyCodec.decode(shortcut.get(10, TimeUnit.SECONDS))
+                    assertEquals(SpecialKey.T, key.key)
+                    assertEquals(1, key.modifiers)
+                    compose.waitUntil(10_000) { keyboardVisible() }
+                    textNode(R.string.exit_fullscreen).assertDoesNotExist()
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    compose.waitUntil(10_000) { !keyboardVisible() }
+                    compose.waitUntil(10_000) { runCatching { textNode(R.string.exit_fullscreen).assertIsDisplayed() }.isSuccess }
+                }
+                enterFullscreen()
+                useKeyboard()
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                compose.waitUntil(10_000) {
+                    var landscape = false
+                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    landscape
+                }
+                useKeyboard()
             }
         }
     }

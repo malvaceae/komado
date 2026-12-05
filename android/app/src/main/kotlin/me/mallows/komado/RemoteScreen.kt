@@ -44,8 +44,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -150,8 +152,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     var modifiers by remember { mutableIntStateOf(0) }
     var restoreKeyboard by remember { mutableStateOf(false) }
     val canSendInput = state.controlMode && state.available
-    val canUseShortcut = canSendInput && !state.fullscreen
-    val shortcutOpen = canUseShortcut && modifiers != 0
+    val shortcutOpen = canSendInput && modifiers != 0
     val showRecovery = state.ended
     val showReturnToMacs = showRecovery && state.retryLabel == null
     val configuration = LocalConfiguration.current
@@ -171,8 +172,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         if (restore && restoreKeyboard) keyboard?.showKeyboard()
         restoreKeyboard = false
     }
-    LaunchedEffect(canUseShortcut) {
-        if (!canUseShortcut) finishShortcut(restore = false)
+    LaunchedEffect(canSendInput) {
+        if (!canSendInput) finishShortcut(restore = false)
     }
     LaunchedEffect(keyboard, canSendInput) {
         if (canSendInput) keyboard?.requestFocus()
@@ -211,7 +212,10 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0 || imeVisible
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
-        Scaffold(modifier = Modifier.imePadding(), topBar = {
+        Scaffold(modifier = Modifier.imePadding(),
+            contentWindowInsets = if (state.fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+            containerColor = if (state.fullscreen) Color.Black else MaterialTheme.colorScheme.background,
+            topBar = {
             if (!state.fullscreen && !landscape && !keyboardOpen && !shortcutOpen) TopAppBar(title = {
                 Column {
                     Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -226,7 +230,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
             })
         }, bottomBar = {
-            if (!state.fullscreen && !showRecovery) Column(Modifier.navigationBarsPadding()) {
+            if (!showRecovery && (!state.fullscreen || (state.controlMode && (keyboardOpen || shortcutOpen)))) Column(
+                Modifier.navigationBarsPadding().then(if (state.fullscreen) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)) {
                 if (state.controlMode) {
                     if (!landscape && !keyboardOpen && !shortcutOpen) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -236,7 +241,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 if (!landscape && shortcutOpen && !keyboardOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
                 }
-                if (!landscape && !shortcutOpen) {
+                if (!state.fullscreen && !landscape && !shortcutOpen) {
                     if (LocalDensity.current.fontScale >= 1.5f && screenWidth < 480.dp) {
                         Column(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth()) {
@@ -294,9 +299,15 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Text(stringResource(R.string.return_to_macs))
                     }
                 }
-                if (state.fullscreen) TextButton(onClick = { actions.fullscreen(false) }, modifier = Modifier.align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
-                    Text(stringResource(R.string.exit_fullscreen))
+                if (state.fullscreen && !keyboardOpen && !shortcutOpen) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.controlMode && !showRecovery) IconButton(onClick = actions.keyboard, enabled = state.available) {
+                            Icon(painterResource(R.drawable.ic_keyboard), contentDescription = stringResource(R.string.keyboard))
+                        }
+                        TextButton(onClick = { actions.fullscreen(false) }) { Text(stringResource(R.string.exit_fullscreen)) }
+                    }
                 }
               }
               if (landscape && shortcutOpen && !keyboardOpen) {
@@ -304,6 +315,11 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                   val width = screenWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
+              } else if (landscape && state.fullscreen && keyboardOpen && state.controlMode && !showRecovery) {
+                  Box(Modifier.width((screenWidth * 0.3f).coerceAtMost(200.dp)).fillMaxHeight()
+                      .background(MaterialTheme.colorScheme.surface).navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                      keyBar()
+                  }
               } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
                   if (keyboardOpen && state.controlMode && !showRecovery) {
                       BoxWithConstraints(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight()) {
