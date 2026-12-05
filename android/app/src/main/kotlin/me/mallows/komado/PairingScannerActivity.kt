@@ -102,7 +102,10 @@ class PairingScannerActivity : ComponentActivity() {
                     CameraPreview(Modifier.weight(1f).fillMaxHeight())
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                            ScannerInstructions(MaterialTheme.typography.titleLarge)
+                            ScannerInstructions(
+                                titleStyle = MaterialTheme.typography.titleLarge,
+                                showTitle = status != R.string.scan_pairing_instruction,
+                            )
                         }
                         CancelButton()
                     }
@@ -124,14 +127,15 @@ class PairingScannerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ScannerInstructions(titleStyle: TextStyle = MaterialTheme.typography.headlineSmall) {
-        Text(stringResource(R.string.scan_title), style = titleStyle.copy(lineBreak = LineBreak.Heading))
+    private fun ScannerInstructions(titleStyle: TextStyle = MaterialTheme.typography.headlineSmall, showTitle: Boolean = true) {
+        if (showTitle) Text(stringResource(R.string.scan_title), style = titleStyle.copy(lineBreak = LineBreak.Heading))
         val message = if (status == R.string.camera_permission_denied && !canRequestCamera) {
             R.string.camera_permission_settings
         } else status
         Text(stringResource(message), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+            modifier = Modifier.padding(top = if (showTitle) 8.dp else 0.dp))
+        val actionModifier = Modifier.padding(top = 16.dp).fillMaxWidth()
         when (status) {
             R.string.camera_permission_denied -> Button(onClick = {
                 if (canRequestCamera) {
@@ -139,13 +143,13 @@ class PairingScannerActivity : ComponentActivity() {
                 } else {
                     startActivity(appSettingsIntent())
                 }
-            }, modifier = Modifier.fillMaxWidth()) {
+            }, modifier = actionModifier) {
                 Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
             }
             R.string.camera_unavailable -> Button(onClick = {
                 releaseCamera()
                 startCamera()
-            }, modifier = Modifier.fillMaxWidth()) {
+            }, modifier = actionModifier) {
                 Text(stringResource(R.string.retry_camera))
             }
         }
@@ -164,7 +168,7 @@ class PairingScannerActivity : ComponentActivity() {
 
     @Composable
     private fun CancelButton() {
-        OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Text(stringResource(R.string.cancel))
         }
     }

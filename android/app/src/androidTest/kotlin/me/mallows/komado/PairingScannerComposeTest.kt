@@ -7,10 +7,13 @@ import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -50,9 +53,14 @@ class PairingScannerComposeTest {
                 }
                 streaming
             }
-            compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
+            val instruction = compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
             val cancel = compose.onNodeWithText(context.getString(R.string.cancel)).assertIsDisplayed()
             if (landscape) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                instruction.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val visible = instruction.fetchSemanticsNode().boundsInWindow.height
+                val textHeight = layouts.single().size.height
+                assertTrue("Expected ${textHeight}px of instructions, found ${visible}px visible", visible >= textHeight - 1)
                 val bounds = cancel.fetchSemanticsNode().boundsInWindow
                 assertTrue(cameraLocation[0] + cameraWidth <= bounds.left || bounds.right <= cameraLocation[0])
             }

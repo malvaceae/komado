@@ -14,7 +14,7 @@
     <string name="scan_title">QRコード読み取り</string>
     <string name="open_app_settings">設定を開く</string>
     <string name="request_camera">カメラを許可</string>
-    <string name="scan_pairing_instruction">Macに表示されたQRコードにカメラを向けてください。</string>
+    <string name="scan_pairing_instruction">MacのQRコードを枠に合わせる</string>
     <string name="scan_expired">読み取り情報が失われました。もう一度QRコードを読み取ってください。</string>
     <string name="camera_permission_denied">QRコードを読み取るには、カメラの使用許可が必要です。</string>
     <string name="camera_permission_settings">QRコードを読み取るには、アプリの設定で「権限」からカメラを許可してください。</string>
