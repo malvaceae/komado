@@ -13,10 +13,10 @@ final class LoginItemController: ObservableObject {
 
         @MainActor static let system = Service(status: {
             switch SMAppService.mainApp.status {
-            case .notRegistered: .disabled
+            // 初回登録前に .notFound が返っても登録できる。
+            case .notRegistered, .notFound: .disabled
             case .enabled: .enabled
             case .requiresApproval: .requiresApproval
-            case .notFound: .unavailable
             @unknown default: .unavailable
             }
         }, register: { try SMAppService.mainApp.register() },
