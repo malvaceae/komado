@@ -48,6 +48,14 @@ final class FullscreenWindowTests: XCTestCase {
                 }
             }
             let app = NSApplication.shared; app.setActivationPolicy(.regular)
+            let menuBar = NSMenu()
+            menuBar.addItem(NSMenuItem(title: "Komado test", action: nil, keyEquivalent: ""))
+            let windowMenuItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+            let windowMenu = NSMenu(title: "Window")
+            menuBar.addItem(windowMenuItem)
+            windowMenuItem.submenu = windowMenu
+            app.mainMenu = menuBar
+            app.windowsMenu = windowMenu
             let target = ProbeTarget()
             let normal = NSWindow(contentRect: NSRect(x: 140, y: 140, width: 500, height: 350),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -162,5 +170,16 @@ final class FullscreenWindowTests: XCTestCase {
         XCTAssertTrue(PointerClickDispatcher().click(click, geometry: geometry, mapping: mapping, sessionAllowed: true))
         lastInput = CGEventSource.counterForEventType(.hidSystemState, eventType: anyInput)
         try await waitForMarker("clicked", seconds: 3)
+
+        try checkUserActivity()
+        let otherSpace = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let inactiveNormal = try XCTUnwrap(otherSpace.windows.first { $0.windowID == normalID })
+        XCTAssertFalse(inactiveNormal.isOnScreen)
+        XCTAssertNil(WindowActions.element(for: inactiveNormal, among: otherSpace.windows))
+        let opened = try await FocusedWindow.bringOnScreen(inactiveNormal, windows: otherSpace.windows)
+        let activatedNormal = try XCTUnwrap(opened)
+        XCTAssertEqual(activatedNormal.windowID, normalID)
+        XCTAssertTrue(activatedNormal.isOnScreen)
+        XCTAssertEqual(FocusedWindow.snapshot()?.bounds, activatedNormal.frame)
     }
 }
