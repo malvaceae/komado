@@ -54,6 +54,7 @@ final class DisplayCapture {
     private let configuration: SCStreamConfiguration
     private let windowResolution: (scale: Double, maximumMacroblocks: Int)?
     private var stopped = false
+    private var audioOutputAdded = false
     var frameMapping: CaptureFrameMapping? { bridge.frameMapping }
 
     private init(stream: SCStream, bridge: DisplayFrameBridge, configuration: SCStreamConfiguration,
@@ -129,10 +130,6 @@ final class DisplayCapture {
         let stream = SCStream(filter: filter, configuration: configuration, delegate: bridge)
         try stream.addStreamOutput(bridge, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.capture"))
-        if audio != nil {
-            try stream.addStreamOutput(bridge, type: .audio,
-                                       sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.audio"))
-        }
         do {
             try await captureCompletion(timeoutError: .startTimedOut, lateSuccess: { [weak stream] in
                 if let stream { try? await stopCapture(stream) }
@@ -186,6 +183,12 @@ final class DisplayCapture {
 
     func setAudioEnabled(_ value: Bool) async throws {
         guard !stopped, configuration.capturesAudio != value else { return }
+        if value && !audioOutputAdded {
+            // 音声の出力先を追加できない場合も、映像の収録は続ける。
+            try stream.addStreamOutput(bridge, type: .audio,
+                                       sampleHandlerQueue: DispatchQueue(label: "me.mallows.komado.audio"))
+            audioOutputAdded = true
+        }
         let previous = configuration.capturesAudio
         configuration.capturesAudio = value
         do {
