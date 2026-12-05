@@ -190,7 +190,7 @@ final class SignalingServerTests: XCTestCase {
                 switch event {
                 case let .listenersChanged(_, endpoints, _): box.setEndpoints(endpoints)
                 case let .authenticated(id, _): box.setLastAuthenticated(id)
-                case .throttled: XCTFail("Successfully authenticated connections exhausted the attempt limit")
+                case .connectionThrottlingChanged(true): XCTFail("Successfully authenticated connections exhausted the attempt limit")
                 default: break
                 }
             }

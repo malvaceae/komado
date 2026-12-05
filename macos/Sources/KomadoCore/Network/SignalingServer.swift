@@ -35,7 +35,7 @@ public actor SignalingServer {
         case applicationLaunchRequested(UUID, PairedDevice, UInt32, URL)
         case answer(UUID, PairedDevice, String)
         case disconnected(UUID)
-        case throttled
+        case connectionThrottlingChanged(Bool)
         case stopped
     }
 
@@ -285,7 +285,7 @@ public actor SignalingServer {
         let now = startedAt.duration(to: clock.now)
         if let delay = limiter.admit(at: now) {
             connection.cancel()
-            onEvent(.throttled)
+            onEvent(.connectionThrottlingChanged(true))
             retry = Task { [weak self] in
                 do { try await Task.sleep(for: delay) } catch { return }
                 await self?.resumeAccepting()
@@ -360,7 +360,10 @@ public actor SignalingServer {
 
     private func resumeAccepting() {
         retry = nil
-        guard !stopped && !removing && active == nil else { return }
-        for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
+        guard !stopped else { return }
+        if !removing && active == nil {
+            for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
+        }
+        onEvent(.connectionThrottlingChanged(false))
     }
 }

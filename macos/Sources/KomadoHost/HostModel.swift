@@ -25,7 +25,6 @@ enum HostError: String {
     case listener = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
     case invitation = "ペアリング情報を作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
-    case throttled = "接続試行が多いため、一時的に新しい接続を待機しています。"
     case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
 }
@@ -41,6 +40,7 @@ final class HostModel: ObservableObject {
     }
     @Published private(set) var restoreListening: Bool
     @Published private(set) var ready = false
+    @Published private(set) var connectionsThrottled = false
     @Published private(set) var waitingForNetwork = false
     @Published private(set) var busy = false
     @Published private(set) var addresses: [String] = []
@@ -323,6 +323,7 @@ final class HostModel: ObservableObject {
         server = nil
         running = false
         ready = false
+        connectionsThrottled = false
         addresses = []
         pairingEndpoints = []
         connectedDevice = nil
@@ -498,10 +499,11 @@ final class HostModel: ObservableObject {
                 connectedSession = nil
                 connectedDevice = nil
             }
-        case .throttled: error = .throttled
+        case let .connectionThrottlingChanged(active): connectionsThrottled = active
         case .stopped:
             running = false
             ready = false
+            connectionsThrottled = false
         }
     }
 
