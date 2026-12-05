@@ -43,7 +43,6 @@ final class HostModel: ObservableObject {
     @Published private(set) var connectionsThrottled = false
     @Published private(set) var waitingForNetwork = false
     @Published private(set) var busy = false
-    @Published private(set) var addresses: [String] = []
     @Published private(set) var pairingEndpoints: [PairingEndpoint] = []
     @Published private(set) var connectedDevice: PairedDevice?
     @Published private(set) var sharingScreen = false
@@ -280,7 +279,6 @@ final class HostModel: ObservableObject {
             }
             generation = run
             listenerRevision = 0
-            addresses = []
             pairingEndpoints = []
             connectedDevice = nil
             connectedSession = nil
@@ -324,7 +322,6 @@ final class HostModel: ObservableObject {
         running = false
         ready = false
         connectionsThrottled = false
-        addresses = []
         pairingEndpoints = []
         connectedDevice = nil
         connectedSession = nil
@@ -476,7 +473,6 @@ final class HostModel: ObservableObject {
             guard revision > listenerRevision else { return }
             listenerRevision = revision
             pairingEndpoints = endpoints.map { PairingEndpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.port) }
-            addresses = pairingEndpoints.map(\.displayName)
             ready = !pairingEndpoints.isEmpty
             if failed { error = .listener }
             else if ready && error == .listener { error = nil }

@@ -244,7 +244,6 @@ final class HostModelTests: XCTestCase {
         XCTAssertNil(model.error)
         XCTAssertTrue(model.ready)
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
-        XCTAssertFalse(model.addresses.isEmpty)
         XCTAssertEqual(Set(model.pairingEndpoints.map(\.port)).count, 1)
         XCTAssertTrue(try waitingAssertionExists())
         model.keepAwakeWhileListening = false
