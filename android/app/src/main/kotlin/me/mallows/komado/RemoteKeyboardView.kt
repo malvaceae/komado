@@ -14,7 +14,7 @@ import me.mallows.komado.protocol.SpecialKey
 
 internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
                                   private val sendText: (String) -> Boolean, private val onTextTooLarge: () -> Unit = {}) : View(context) {
-    private var current: CommittedTextConnection? = null
+    private val connections = mutableListOf<CommittedTextConnection>()
     private var closed = false
     private val handledKeys = mutableSetOf<Int>()
     private val rawText = RawTextKeyHandler(sendText)
@@ -33,19 +33,18 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         if (!gainFocus) {
             handledKeys.clear()
             rawText.reset()
-            current?.closeConnection()
-            current = null
+            closeConnections()
         }
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (closed) return null
         rawText.reset()
-        current?.closeConnection()
+        connections.removeAll { it.isClosed }
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { current = it }
+        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { connections.add(it) }
     }
 
     fun showKeyboard() {
@@ -62,7 +61,7 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (closed || current?.hasComposition() == true) { rawText.reset(); return super.onKeyDown(keyCode, event) }
+        if (closed || connections.any { !it.isClosed && it.hasComposition() }) { rawText.reset(); return super.onKeyDown(keyCode, event) }
         val chord = HardwareKeyMapper.map(event)
         if (chord == null) return rawText.down(event) || super.onKeyDown(keyCode, event)
         rawText.reset()
@@ -78,11 +77,11 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
     }
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
-        if (!closed && current?.hasComposition() != true) {
+        if (!closed && connections.none { !it.isClosed && it.hasComposition() }) {
             val characters = event.committedCharacters()
             if (characters != null) {
                 rawText.reset()
-                return current?.commitText(characters, 1) ?: sendText(characters)
+                return connections.lastOrNull { !it.isClosed }?.commitText(characters, 1) ?: sendText(characters)
             }
         }
         return super.onKeyMultiple(keyCode, repeatCount, event)
@@ -93,9 +92,13 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         closed = true
         handledKeys.clear()
         rawText.reset()
-        current?.closeConnection()
-        current = null
+        closeConnections()
         hideKeyboard()
         clearFocus()
+    }
+
+    private fun closeConnections() {
+        connections.forEach { it.closeConnection() }
+        connections.clear()
     }
 }

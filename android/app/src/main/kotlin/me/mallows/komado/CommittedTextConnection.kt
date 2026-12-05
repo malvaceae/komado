@@ -16,6 +16,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }
     private var closed = false
+    val isClosed get() = closed
     private val rawText = RawTextKeyHandler(send)
 
     override fun getEditable(): Editable = content

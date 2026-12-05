@@ -1,0 +1,54 @@
+package me.mallows.komado
+
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class RemoteKeyboardConnectionTest {
+    @Test fun previousConnectionRemainsUsableUntilTheSystemClosesIt() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { sent.add(it); true })
+            val previous = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            val next = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(previous.setComposingText("にほん", 1))
+            assertTrue(previous.commitText("日本", 1))
+            assertEquals(listOf("日本"), sent)
+            previous.closeConnection()
+            assertFalse(previous.commitText("古い入力", 1))
+            assertTrue(next.commitText("語", 1))
+            keyboard.close()
+            assertFalse(next.commitText("終了後", 1))
+            assertEquals(listOf("日本", "語"), sent)
+        }
+    }
+
+    @Test fun losingFocusClosesEveryConnection() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val sent = mutableListOf<String>()
+                val keyboard = RemoteKeyboardView(activity, { _, _ -> true }, { sent.add(it); true })
+                val other = EditText(activity)
+                activity.setContentView(LinearLayout(activity).apply { addView(keyboard); addView(other) })
+                assertTrue(keyboard.requestFocus())
+                val first = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+                val second = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+                assertTrue(other.requestFocus())
+                assertFalse(first.commitText("古い入力", 1))
+                assertFalse(second.commitText("古い入力", 1))
+                assertTrue(sent.isEmpty())
+                keyboard.close()
+            }
+        }
+    }
+}
