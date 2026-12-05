@@ -149,6 +149,7 @@
     <string name="text_partially_rejected">Macで共有先のフォーカスが外れたため、文字の一部だけ送信しました。</string>
     <string name="text_input_too_large">文字列が長すぎます。分けて入力してください。</string>
     <string name="text_composition_discarded">入力中の文字が取り消されました。Macの入力欄を確認してください。</string>
+    <string name="composing_text_placeholder">変換中の文字</string>
     <string name="text_input_invalid">送れない文字が含まれています。入力内容を確認してください。</string>
     <string name="text_input_busy">文字入力の送信が混み合っています。少し待ってから入力してください。</string>
     <string name="text_input_unavailable">文字を送れませんでした。画面の接続を確認してください。</string>

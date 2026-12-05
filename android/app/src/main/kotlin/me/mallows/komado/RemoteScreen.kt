@@ -45,6 +45,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -200,21 +201,29 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         }, bottomBar = {
             if (!state.fullscreen && !showRecovery) Column(Modifier.navigationBarsPadding()) {
                 if (state.controlMode) {
+                    if (!landscape && keyboardOpen && keyboard != null) CompositionPreview(keyboard.composingText, Modifier.fillMaxWidth().height(48.dp))
                     if (!landscape && !keyboardOpen && !shortcutOpen) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
-                        val selected = modifiers xor mask
-                        if (selected == 0) {
-                            finishShortcut(restore = true)
-                        } else {
-                            if (modifiers == 0) {
-                                restoreKeyboard = keyboard?.isKeyboardVisible() == true
-                                keyboard?.hideKeyboard()
-                            }
-                            modifiers = selected
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (landscape && keyboardOpen && keyboard != null) {
+                            CompositionPreview(keyboard.composingText, Modifier.width((screenWidth * 0.3f).coerceAtMost(200.dp)).height(48.dp))
                         }
-                    }, onKey = sendKey)
+                        Box(Modifier.weight(1f)) {
+                            RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
+                                val selected = modifiers xor mask
+                                if (selected == 0) {
+                                    finishShortcut(restore = true)
+                                } else {
+                                    if (modifiers == 0) {
+                                        restoreKeyboard = keyboard?.isKeyboardVisible() == true
+                                        keyboard?.hideKeyboard()
+                                    }
+                                    modifiers = selected
+                                }
+                            }, onKey = sendKey)
+                        }
+                    }
                 }
                 if (!landscape && shortcutOpen && !keyboardOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
@@ -228,6 +237,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
                 if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
+                if (state.fullscreen && keyboardOpen && state.videoReady && !keyboard?.composingText.isNullOrEmpty()) {
+                    CompositionPreview(keyboard.composingText, Modifier.align(Alignment.BottomCenter).padding(8.dp).widthIn(max = 480.dp))
+                }
                 if (!state.videoReady) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val statusColor = if (showRecovery) MaterialTheme.colorScheme.onSurface else Color.White
@@ -409,6 +421,19 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } },
             modifier = dialogModifier,
             properties = dialogProperties)
+    }
+}
+
+@Composable
+private fun CompositionPreview(value: String, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(value) { scroll.scrollTo(scroll.maxValue) }
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Box(contentAlignment = Alignment.CenterStart) {
+            Text(value.ifEmpty { stringResource(R.string.composing_text_placeholder) },
+                modifier = Modifier.heightIn(max = 96.dp).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp),
+                color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
 

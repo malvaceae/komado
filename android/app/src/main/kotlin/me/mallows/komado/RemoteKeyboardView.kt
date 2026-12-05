@@ -8,6 +8,9 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
@@ -19,6 +22,8 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
     private var current: CommittedTextConnection? = null
     private var closed = false
     private var inputType = KeyboardInputType.UNKNOWN
+    var composingText by mutableStateOf("")
+        private set
     private val handledKeys = mutableSetOf<Int>()
     private val rawText = RawTextKeyHandler(sendText)
 
@@ -52,7 +57,9 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         }
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { current = it }
+        return CommittedTextConnection(this, sendKey, onTextTooLarge,
+            onCompositionChanged = { composingText = if (inputType == KeyboardInputType.TEXT) it else "" },
+            send = sendText).also { current = it }
     }
 
     fun showKeyboard() {

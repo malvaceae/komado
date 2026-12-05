@@ -16,6 +16,26 @@ import me.mallows.komado.protocol.SpecialKey
 
 @RunWith(AndroidJUnit4::class)
 class CommittedTextConnectionTest {
+    @Test fun reportsCompositionChangesAndClearsAfterCommit() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val updates = mutableListOf<String>()
+            val sent = mutableListOf<String>()
+            val connection = CommittedTextConnection(View(instrument.targetContext),
+                onCompositionChanged = { updates.add(it) }, send = { sent.add(it); true })
+            assertTrue(connection.setComposingText("日本語", 1))
+            assertEquals("日本語", updates.last())
+            assertTrue(connection.setComposingText("日本", 1))
+            assertEquals("日本", updates.last())
+            assertTrue(connection.commitText("日本", 1))
+            assertEquals("", updates.last())
+            assertEquals(listOf("日本"), sent)
+            assertTrue(connection.setComposingText("変換中", 1))
+            connection.closeConnection()
+            assertEquals("", updates.last())
+        }
+    }
+
     @Test fun forwardsImeKeyEventsWithModifiers() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         instrument.runOnMainSync {
