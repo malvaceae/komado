@@ -86,6 +86,7 @@
     <string name="open_desktop">デスクトップ全体を開く</string>
     <string name="back">戻る</string>
     <string name="application_search">アプリを検索</string>
+    <string name="clear_application_search">検索をクリア</string>
     <string name="search">検索</string>
     <string name="application_search_empty">一致するアプリがありません。</string>
     <string name="application_list_waiting">アプリ一覧を取得中…</string>

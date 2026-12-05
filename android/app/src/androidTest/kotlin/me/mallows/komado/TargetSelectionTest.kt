@@ -1186,6 +1186,7 @@ class TargetSelectionTest {
         val reloadCatalog = afterFailure == UnavailableWindow.OFFSCREEN_AFTER_RELOAD
         val retryAfterBackground = afterFailure == UnavailableWindow.VIEW_ONLY_BEFORE_BACKGROUND
         val movedOffscreen = afterFailure == UnavailableWindow.MOVED_OFFSCREEN
+        val closed = afterFailure == UnavailableWindow.CLOSED
         val openViewOnly = afterFailure == UnavailableWindow.VIEW_ONLY || retryAfterBackground || movedOffscreen
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -1194,6 +1195,7 @@ class TargetSelectionTest {
         val store = HostStore(context)
         val window = WindowInfo(7, 320, 240, app.name, "Document", false, app.id)
         val visible = window.copy(title = "Updated Document", onScreen = true)
+        val otherWindow = window.copy(id = 8, title = "Notes", onScreen = true)
         val changeVisibility = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
@@ -1224,7 +1226,8 @@ class TargetSelectionTest {
                             sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         }
 
-                        val initialWindows = listOf(window.copy(onScreen = movedOffscreen))
+                        val initialWindows = listOf(window.copy(onScreen = movedOffscreen)) +
+                            if (closed) listOf(otherWindow) else emptyList()
                         listWindow(initialWindows)
                         watch()
                         stopWatching()
@@ -1242,7 +1245,7 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                             sendSignal(socket, SignalMessage.CatalogUnavailable)
                         }
-                        listWindow(if (afterFailure == UnavailableWindow.CLOSED) emptyList() else listOf(window))
+                        listWindow(if (closed) listOf(otherWindow) else listOf(window))
                         watch()
                         if (openViewOnly) {
                             stopWatching()
@@ -1269,6 +1272,10 @@ class TargetSelectionTest {
                             stopWatching()
                             listWindow(listOf(visible))
                             assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        } else if (closed) {
+                            stopWatching()
+                            listWindow(listOf(otherWindow))
+                            assertEquals(SignalMessage.StartWindowControl(otherWindow.id), receiveSignal(socket))
                         } else {
                             stopWatching()
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
@@ -1303,6 +1310,7 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("画面に表示なし").assertDoesNotExist()
                     compose.onNodeWithText(notice).assertDoesNotExist()
+                    if (closed) compose.onNode(hasSetTextAction()).performTextReplacement("Docu")
                     compose.onNode(title).performClick()
                     if (movedOffscreen) {
                         waitForControls()
@@ -1313,13 +1321,18 @@ class TargetSelectionTest {
                         compose.waitUntil(15_000) { compose.onAllNodes(catalogError).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(context.getString(R.string.retry_capture_catalog)).performClick()
                     }
-                    val expected = if (afterFailure == UnavailableWindow.CLOSED) context.getString(R.string.target_unavailable) else notice
+                    val expected = if (closed) context.getString(R.string.target_unavailable) else notice
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty()
                     }
                     val viewWindow = compose.onNodeWithText(context.getString(R.string.view_window_only))
-                    if (afterFailure == UnavailableWindow.CLOSED) viewWindow.assertDoesNotExist()
-                    if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
+                    if (closed) {
+                        viewWindow.assertDoesNotExist()
+                        compose.onNodeWithText(otherWindow.title).assertDoesNotExist()
+                        compose.onNode(hasContentDescription(context.getString(R.string.clear_application_search)))
+                            .performTouchInput { click(center) }
+                        compose.onNodeWithText(otherWindow.title).assertIsDisplayed().performClick()
+                    } else if (afterFailure == UnavailableWindow.VISIBLE_AGAIN) {
                         changeVisibility.countDown()
                         compose.waitUntil(15_000) {
                             compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty()

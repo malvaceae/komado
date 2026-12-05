@@ -237,6 +237,11 @@ internal fun ApplicationSearch(query: String, onChange: (String) -> Unit, modifi
         singleLine = true, label = if (shortLabel) null else ({ Text(label) }),
         placeholder = if (shortLabel) ({ Text(stringResource(R.string.search)) }) else null,
         leadingIcon = if (compact) null else ({ Icon(painterResource(R.drawable.ic_search), contentDescription = null) }),
+        trailingIcon = if (query.isEmpty()) null else ({
+            IconButton(onClick = { onChange("") }) {
+                Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.clear_application_search))
+            }
+        }),
         shape = MaterialTheme.shapes.large,
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
