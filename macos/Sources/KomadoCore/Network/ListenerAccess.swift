@@ -49,7 +49,6 @@ public enum ListenerAccess {
         }
         parameters.requiredInterface = interface
         parameters.requiredLocalEndpoint = .hostPort(host: address, port: port)
-        if case .localLink = scope { parameters.acceptLocalOnly = true }
         return parameters
     }
 

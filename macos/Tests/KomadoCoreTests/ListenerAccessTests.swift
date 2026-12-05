@@ -28,7 +28,7 @@ final class ListenerAccessTests: XCTestCase {
         }
     }
 
-    func testListenerRequiresAssignedAddressAndRestrictsLocalLink() throws {
+    func testListenerRequiresAssignedAddress() throws {
         let box = InterfaceBox(), ready = expectation(description: "network path")
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
@@ -55,7 +55,7 @@ final class ListenerAccessTests: XCTestCase {
         let identity = try HostTLSIdentityStore(service: service).create().identity
         let parameters = try ListenerAccess.parameters(identity: identity, scope: .localLink, interface: interface,
                                                        address: address, port: .any)
-        XCTAssertTrue(parameters.acceptLocalOnly)
+        XCTAssertFalse(parameters.acceptLocalOnly)
         XCTAssertTrue(parameters.allowLocalEndpointReuse)
         XCTAssertEqual(parameters.requiredInterface?.index, interface.index)
         XCTAssertThrowsError(try ListenerAccess.parameters(identity: identity, scope: .localLink, interface: interface,
