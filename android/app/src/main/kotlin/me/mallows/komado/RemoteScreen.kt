@@ -236,9 +236,23 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 if (!landscape && shortcutOpen && !keyboardOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
                 }
-                if (!landscape && !shortcutOpen) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RemoteShareButtons(state, actions, Modifier.weight(1f))
-                    RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
+                if (!landscape && !shortcutOpen) {
+                    if (LocalDensity.current.fontScale >= 1.5f && screenWidth < 480.dp) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth()) {
+                                RemoteTextButton(R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
+                                if (state.controlMode) RemoteTextButton(R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
+                                else RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
+                            }
+                            if (state.controlMode) Row(Modifier.fillMaxWidth()) {
+                                RemoteTextButton(R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
+                                RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
+                            }
+                        }
+                    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RemoteShareButtons(state, actions, Modifier.weight(1f))
+                        RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
+                    }
                 }
             }
         }) { padding ->
@@ -436,6 +450,14 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } },
             modifier = dialogModifier,
             properties = dialogProperties)
+    }
+}
+
+@Composable
+private fun RemoteTextButton(label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
 }
 
