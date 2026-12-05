@@ -531,11 +531,44 @@ final class HostModel: ObservableObject {
         if consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
            url.isFileURL, FileManager.default.fileExists(atPath: url.path),
            await server.isActive(sessionID: connection), self.server === server,
-           connectedSession == connection, running, consoleStatus(), NSApplication.shared.isProtectedDataAvailable {
-            success = (try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())) != nil
+           connectedSession == connection, running, consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+           let application = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) {
+            success = true
+            await waitForLaunchedWindow(processID: application.processIdentifier)
         }
         do { try await server.sendLaunchApplicationResult(id: applicationID, success: success, sessionID: connection) }
         catch { await server.disconnect(sessionID: connection) }
+    }
+
+    private func waitForLaunchedWindow(processID: pid_t) async {
+        guard CGPreflightScreenCaptureAccess() else { return }
+        let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let monitor = WindowChangeMonitor(processID: processID) { changes.yield() }
+        monitor.start()
+        changes.yield()
+        let ready = Task {
+            for await _ in updates {
+                guard !Task.isCancelled, consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+                      NSRunningApplication(processIdentifier: processID)?.isTerminated == false,
+                      let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+                else { return }
+                if (try? WindowCatalog.shareableWindow(for: processID, among: content.windows)) != nil { return }
+            }
+        }
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            ready.cancel()
+        }
+        defer {
+            deadline.cancel()
+            monitor.stop()
+            changes.finish()
+        }
+        await withTaskCancellationHandler {
+            await ready.value
+        } onCancel: {
+            ready.cancel()
+        }
     }
 
     private func startMedia(connection: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) async {

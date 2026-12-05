@@ -112,5 +112,7 @@ public final class WindowChangeMonitor {
         guard !stopped, running.contains(pid), let registration else { return }
         registrations[pid] = registration
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(registration.observer), .commonModes)
+        // 対象アプリが通知の登録より先にウインドウを作ることがある。
+        if processID != nil { onChange() }
     }
 }
