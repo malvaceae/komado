@@ -108,16 +108,18 @@ enum FocusedWindow {
                              includesMenuBackground: Bool = false) -> (bounds: CGRect, element: AXUIElement)? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let item = element(at: point), processID(of: item) == pid else { return nil }
-        let owner: AXUIElement?
-        if let role = role(of: item), role == kAXMenuItemRole as String || (includesMenuBackground && role == kAXMenuRole as String) {
-            owner = element(kAXTopLevelUIElementAttribute, of: item)
-        } else {
-            owner = windowAncestor(of: item)
-        }
+        let itemRole = role(of: item)
+        let isMenu = itemRole == kAXMenuItemRole as String || (includesMenuBackground && itemRole == kAXMenuRole as String)
+        let owner = isMenu ? element(kAXTopLevelUIElementAttribute, of: item) : windowAncestor(of: item)
         guard let owner, let window = windowOwningSheet(owner),
-              let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
-              let focused = windowOwningSheet(current), CFEqual(window, focused), let bounds = bounds(of: window),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+              role(of: window) == kAXWindowRole as String, processID(of: window) == pid,
+              let bounds = bounds(of: window) else { return nil }
+        let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid))
+        // Finderはメニューの表示中にフォーカス中のウインドウの参照を外す。
+        if !isMenu || current != nil {
+            guard let current, let focused = windowOwningSheet(current), CFEqual(window, focused) else { return nil }
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (bounds, window)
     }
 
