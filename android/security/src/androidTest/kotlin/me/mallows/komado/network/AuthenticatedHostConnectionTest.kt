@@ -313,6 +313,57 @@ class AuthenticatedHostConnectionTest {
 
     @Test fun pairAndReconnectOverTls() = verifyPairAndReconnect(InetAddress.getByName("127.0.0.1"))
 
+    @Test fun interruptedTlsHandshakeLeavesThePairingInvitationAvailableForRetry() {
+        withServer { server, fingerprint ->
+            val invitation = ByteArray(32) { 1 }
+            val device = UUID.randomUUID()
+            val executor = Executors.newSingleThreadExecutor()
+            val task = executor.submit {
+                server.accept().close()
+                (server.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 10_000
+                    val request = receive(socket) as SignalMessage.Pair
+                    assertTrue(invitation.contentEquals(request.invitation))
+                    send(socket, SignalMessage.Challenge(ByteArray(32)))
+                    receive(socket) as SignalMessage.Proof
+                    send(socket, SignalMessage.Accepted(device))
+                }
+            }
+            try {
+                fun pair() = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", invitation, key)
+                assertThrows(PairingConnectionUnavailable::class.java) { pair().close() }
+                assertFalse(store.containsAlias(deviceAlias))
+                pair().use { assertEquals(device, it.deviceID) }
+                task.get(15, TimeUnit.SECONDS)
+            } finally {
+                server.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun droppedConnectionAfterSendingTheInvitationIsNotRetried() {
+        withServer { server, fingerprint ->
+            val executor = Executors.newSingleThreadExecutor()
+            val task = executor.submit {
+                (server.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 10_000
+                    assertTrue(receive(socket) is SignalMessage.Pair)
+                }
+            }
+            try {
+                val failure = assertThrows(IOException::class.java) {
+                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).close()
+                }
+                assertFalse(failure is PairingConnectionUnavailable)
+                task.get(15, TimeUnit.SECONDS)
+            } finally {
+                server.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun pairAndReconnectOverLinkLocalIpv6() {
         val address = NetworkInterface.getNetworkInterfaces().toList()
             .flatMap { it.inetAddresses.toList() }

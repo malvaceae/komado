@@ -237,6 +237,47 @@ class VideoActivityConnectionFailureTest {
         }
     }
 
+    @Test fun interruptedTlsHandshakeCanRetryTheSameShare() {
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            server.listener.soTimeout = 25_000
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val pairing = requireNotNull(host.pairing)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val request = executor.submit {
+                    server.listener.accept().close()
+                    server.acceptAuthenticated(UUID.fromString(pairing.deviceID)).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket) { channel ->
+                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
+                        }
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host)).use {
+                    val message = if (context.needsLocalNetworkPermission()) R.string.local_network_connection_failed
+                        else R.string.mac_connection_failed
+                    val disconnected = hasText(context.getString(message))
+                    val generic = hasText(context.getString(R.string.screen_failed))
+                    compose.waitUntil(18_000) { compose.onAllNodes(disconnected or generic).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(disconnected).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.retry_connection)).performClick()
+                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
+                    compose.waitUntil(25_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
+                        .performTouchInput { click(center) }
+                    request.get(12, TimeUnit.SECONDS)
+                }
+            } finally {
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun rejectedMediaOfferAllowsResumingTheSelectedScreen() {
         val executor = Executors.newSingleThreadExecutor()
         TestTlsServer().use { server ->

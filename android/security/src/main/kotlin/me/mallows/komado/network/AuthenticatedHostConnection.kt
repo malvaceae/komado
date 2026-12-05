@@ -23,11 +23,13 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.cert.CertificateException
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledFuture
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 
@@ -582,7 +584,9 @@ class AuthenticatedHostConnection private constructor(
                 }
             } catch (error: IOException) {
                 // 送信を始めた招待は、応答を受け取れなくてもMacで消費済みの場合がある。
-                if (!sendingInvitation && (error is SocketException || error is SocketTimeoutException || error is UnknownHostException)) {
+                val disconnected = error is EOFException || error is SocketException ||
+                    error is SocketTimeoutException || error is UnknownHostException
+                if (!sendingInvitation && disconnected) {
                     throw PairingConnectionUnavailable(error)
                 }
                 throw error
@@ -617,7 +621,13 @@ class AuthenticatedHostConnection private constructor(
                     val protocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }
                     if (protocols.isEmpty()) throw IOException("TLS 1.2 or later is unavailable")
                     socket.enabledProtocols = protocols.toTypedArray()
-                    socket.startHandshake()
+                    try {
+                        socket.startHandshake()
+                    } catch (error: SSLHandshakeException) {
+                        if (generateSequence(error.cause) { it.cause }.any { it is CertificateException }) throw error
+                        // Android 8.0では、TLSの途中で切断されても原因の例外が付かない。
+                        throw SocketException("Could not establish a TLS connection").apply { initCause(error) }
+                    }
                     val deviceID = handshake(socket)
                     if (transport.isClosed) throw IOException("Authentication timed out")
                     socket.soTimeout = 30_000
