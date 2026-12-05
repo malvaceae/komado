@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -164,6 +165,7 @@ class SpecialKeyBarTest {
                     if (landscape) {
                         val escape = compose.onNodeWithText("Esc")
                         compose.waitUntil(10_000) { video.getUnclippedBoundsInRoot().right <= escape.getUnclippedBoundsInRoot().left }
+                        escape.assertIsDisplayed()
                     }
                     pressCommand()
                     command().assertIsSelected()
@@ -198,7 +200,7 @@ class SpecialKeyBarTest {
                     waitForKeyboard(true)
 
                     val following = channel.nextMessage()
-                    compose.onNodeWithText("Esc").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                    compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
                     val escape = KeyboardKeyCodec.decode(following.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.ESCAPE, escape.key)
                     assertEquals(0, escape.modifiers)

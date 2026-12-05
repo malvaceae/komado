@@ -306,14 +306,23 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
               } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
                   if (keyboardOpen && state.controlMode && !showRecovery) {
-                      Column(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight(),
-                          verticalArrangement = Arrangement.Center) {
-                          Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                              RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
-                              RemoteShareButtons(state, actions, Modifier, iconOnly = true)
-                              RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
+                      BoxWithConstraints(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight()) {
+                          val toolbar: @Composable (Modifier) -> Unit = { modifier ->
+                              Row(modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                                  RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
+                                  RemoteShareButtons(state, actions, Modifier, iconOnly = true)
+                                  RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
+                              }
                           }
-                          keyBar()
+                          if (maxHeight < 96.dp) {
+                              Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                  toolbar(Modifier.weight(1f))
+                                  Box(Modifier.weight(1.5f)) { keyBar() }
+                              }
+                          } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                              toolbar(Modifier.fillMaxWidth())
+                              keyBar()
+                          }
                       }
                   } else BoxWithConstraints(Modifier.fillMaxHeight()) {
                       val lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
