@@ -319,7 +319,7 @@ class ApplicationWindowSelectionTest {
         }
     }
 
-    @Test fun launchingAnAppSkipsQueuedIconRequests() {
+    @Test fun launchingAnAppShowsItsWindowAndSkipsQueuedIconRequests() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -329,6 +329,7 @@ class ApplicationWindowSelectionTest {
         val watching = CountDownLatch(1)
         val iconRequested = CountDownLatch(1)
         val releaseIcon = CountDownLatch(1)
+        val windowShown = CountDownLatch(1)
         val applications = (1L..4L).map { ApplicationInfo(it, "Test App $it") }
         val selected = applications.first()
         val window = WindowInfo(1, 320, 240, selected.name, "New document", true, 123)
@@ -359,6 +360,7 @@ class ApplicationWindowSelectionTest {
                         sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
                         assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertTrue(windowShown.await(10, TimeUnit.SECONDS))
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
@@ -369,6 +371,7 @@ class ApplicationWindowSelectionTest {
                         task.isDone || watching.count == 0L && compose.onAllNodesWithContentDescription(menu).fetchSemanticsNodes().isNotEmpty()
                     }
                     if (task.isDone) task.get()
+                    compose.onNode(hasSetTextAction()).performTextReplacement("Previous search")
                     compose.onNodeWithContentDescription(menu).performClick()
                     compose.onNodeWithText(context.getString(R.string.launch_application)).performClick()
                     compose.waitUntil(15_000) { task.isDone || iconRequested.count == 0L }
@@ -376,10 +379,14 @@ class ApplicationWindowSelectionTest {
                     compose.onNodeWithText(applications[1].name).assertIsDisplayed()
                     compose.onNodeWithText(selected.name).performClick()
                     releaseIcon.countDown()
+                    compose.waitUntil(10_000) { compose.onAllNodesWithText(window.title).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(window.title).assertIsDisplayed()
+                    windowShown.countDown()
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
                 releaseIcon.countDown()
+                windowShown.countDown()
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

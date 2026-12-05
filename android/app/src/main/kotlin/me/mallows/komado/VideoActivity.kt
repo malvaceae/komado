@@ -733,6 +733,12 @@ class VideoActivity : ComponentActivity() {
                                 runOnUiThread {
                                     if (isCurrent(established) && applicationPicker === picker && !picker.cancelled.get()) {
                                         Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show()
+                                        if (success) {
+                                            when (launchParent) {
+                                                is Picker.Windows -> windowQuery = ""
+                                                is Picker.Applications -> launchParent.query = ""
+                                            }
+                                        }
                                         reload(if (success) launchParent else target)
                                     }
                                 }
