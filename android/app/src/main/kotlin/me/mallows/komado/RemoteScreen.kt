@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import android.content.res.Configuration
+import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +65,7 @@ import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -73,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
@@ -152,6 +157,15 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val shortLandscape = landscape && configuration.screenHeightDp < 480
+    val root = LocalView.current.rootView
+    var imeVisible by remember(root) { mutableStateOf(false) }
+    DisposableEffect(root) {
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            imeVisible = ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        root.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        onDispose { if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+    }
     fun finishShortcut(restore: Boolean) {
         modifiers = 0
         if (restore && restoreKeyboard) keyboard?.showKeyboard()
@@ -170,6 +184,20 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         if (actions.key(key, modifiers) && modifiers != 0) finishShortcut(restore = true)
     }
     val sendShortcutKey: (SpecialKey) -> Unit = { key -> if (modifiers != 0) sendKey(key) }
+    val keyBar: @Composable () -> Unit = {
+        RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
+            val selected = modifiers xor mask
+            if (selected == 0) {
+                finishShortcut(restore = true)
+            } else {
+                if (modifiers == 0) {
+                    restoreKeyboard = keyboard?.isKeyboardVisible() == true
+                    keyboard?.hideKeyboard()
+                }
+                modifiers = selected
+            }
+        }, onKey = sendKey)
+    }
     BackHandler {
         when {
             shortcutOpen -> finishShortcut(restore = true)
@@ -180,7 +208,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
         val screenWidth = maxWidth
-        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0 || imeVisible
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
         Scaffold(modifier = Modifier.imePadding(), topBar = {
@@ -203,18 +231,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     if (!landscape && !keyboardOpen && !shortcutOpen) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
-                        val selected = modifiers xor mask
-                        if (selected == 0) {
-                            finishShortcut(restore = true)
-                        } else {
-                            if (modifiers == 0) {
-                                restoreKeyboard = keyboard?.isKeyboardVisible() == true
-                                keyboard?.hideKeyboard()
-                            }
-                            modifiers = selected
-                        }
-                    }, onKey = sendKey)
+                    if (!landscape || !keyboardOpen) keyBar()
                 }
                 if (!landscape && shortcutOpen && !keyboardOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
@@ -274,7 +291,17 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
               } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
-                  BoxWithConstraints(Modifier.fillMaxHeight()) {
+                  if (keyboardOpen && state.controlMode && !showRecovery) {
+                      Column(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight(),
+                          verticalArrangement = Arrangement.Center) {
+                          Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                              RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
+                              RemoteShareButtons(state, actions, Modifier, iconOnly = true)
+                              RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
+                          }
+                          keyBar()
+                      }
+                  } else BoxWithConstraints(Modifier.fillMaxHeight()) {
                       val lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
                       val labeledButtonHeight = maxOf(48.dp, 32.dp + lineHeight)
                       val requiredHeight = if (showRecovery) labeledButtonHeight else labeledButtonHeight * 2

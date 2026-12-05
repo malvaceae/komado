@@ -101,9 +101,9 @@ class SpecialKeyBarTest {
                         orientationApplied
                     }
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
-                    val command = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
-                    fun pressCommand() { command.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) }
-                    val shift = compose.onNodeWithContentDescription(context.getString(R.string.modifier_shift))
+                    fun command() = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
+                    fun pressCommand() { command().performScrollTo().performSemanticsAction(SemanticsActions.OnClick) }
+                    fun shift() = compose.onNodeWithContentDescription(context.getString(R.string.modifier_shift))
                     val letter = hasText("T") and isEnabled()
                     val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                     fun waitForKeyboard(visible: Boolean) {
@@ -161,8 +161,12 @@ class SpecialKeyBarTest {
                     val videoBeforeShortcut = if (landscape) video.getUnclippedBoundsInRoot() else null
                     compose.onNode(keyboard).performClick()
                     waitForKeyboard(true)
+                    if (landscape) {
+                        val escape = compose.onNodeWithText("Esc")
+                        compose.waitUntil(10_000) { video.getUnclippedBoundsInRoot().right <= escape.getUnclippedBoundsInRoot().left }
+                    }
                     pressCommand()
-                    command.assertIsSelected()
+                    command().assertIsSelected()
                     waitForKeyboard(false)
                     compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
                     if (videoBeforeShortcut != null) {
@@ -176,20 +180,20 @@ class SpecialKeyBarTest {
                             assertTrue("The last shortcut row should fit", lastRow.bottom <= videoDuringShortcut.bottom + 1.dp)
                         }
                     }
-                    shift.performScrollTo().performClick().assertIsSelected()
+                    shift().performScrollTo().performClick().assertIsSelected()
                     val message = channel.nextMessage()
                     compose.onNode(letter).performClick()
                     val shortcut = KeyboardKeyCodec.decode(message.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.T, shortcut.key)
                     assertEquals(9, shortcut.modifiers)
                     assertEquals(keypadKey.sequence + 1, shortcut.sequence)
-                    command.assertIsNotSelected()
-                    shift.assertIsNotSelected()
+                    command().assertIsNotSelected()
+                    shift().assertIsNotSelected()
                     waitForKeyboard(true)
                     pressCommand()
                     waitForKeyboard(false)
                     pressCommand()
-                    command.assertIsNotSelected()
+                    command().assertIsNotSelected()
                     compose.onNode(letter).assertDoesNotExist()
                     waitForKeyboard(true)
 
