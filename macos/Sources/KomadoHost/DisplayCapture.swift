@@ -52,19 +52,23 @@ final class DisplayCapture {
     private let stream: SCStream
     private let bridge: DisplayFrameBridge
     private let configuration: SCStreamConfiguration
+    private let windowResolution: (scale: Double, maximumMacroblocks: Int)?
     private var stopped = false
     var frameMapping: CaptureFrameMapping? { bridge.frameMapping }
 
-    private init(stream: SCStream, bridge: DisplayFrameBridge, configuration: SCStreamConfiguration) {
+    private init(stream: SCStream, bridge: DisplayFrameBridge, configuration: SCStreamConfiguration,
+                 windowResolution: (scale: Double, maximumMacroblocks: Int)?) {
         self.stream = stream
         self.bridge = bridge
         self.configuration = configuration
+        self.windowResolution = windowResolution
     }
 
     static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate,
                       maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), maximumMacroblocks: maximumMacroblocks)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame) ?? 1,
+                                  maximumMacroblocks: maximumMacroblocks)
         return try await start(filter: SCContentFilter(display: display, excludingWindows: []),
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
@@ -72,25 +76,26 @@ final class DisplayCapture {
     static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate,
                       maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let width = window.frame.width, height = window.frame.height
-        guard width.isFinite, height.isFinite, width >= 2, height >= 2,
-              width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
-        let size = try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)),
-                                  scale: displayScale(for: window.frame), maximumMacroblocks: maximumMacroblocks)
+        let scale = displayScale(for: window.frame) ?? 1
+        let size = try windowDimensions(frame: window.frame, scale: scale, maximumMacroblocks: maximumMacroblocks)
         return try await start(filter: SCContentFilter(desktopIndependentWindow: window),
-                               size: size, source: source, route: route, audio: audio, onLayoutChanged: onLayoutChanged, onStopped: onStopped)
+                               size: size, source: source, route: route, audio: audio,
+                               windowResolution: (scale, maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
     }
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
                       route: MediaSessionGate, maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame), maximumMacroblocks: maximumMacroblocks)
+        let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame) ?? 1,
+                                  maximumMacroblocks: maximumMacroblocks)
         let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
         return try await start(filter: filter, size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
 
     private static func start(filter: SCContentFilter, size: (width: Int, height: Int), source: LKRTCVideoSource,
-                              route: MediaSessionGate, audio: AudioCapture?, onLayoutChanged: (@Sendable () -> Void)? = nil,
+                              route: MediaSessionGate, audio: AudioCapture?,
+                              windowResolution: (scale: Double, maximumMacroblocks: Int)? = nil,
+                              onLayoutChanged: (@Sendable () -> Void)? = nil,
                               onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         // 静止したウインドウは次のフレームが届かないことがあるため、接続先が受信できる状態になってから送る。
         try await route.waitUntilConnected()
@@ -135,7 +140,7 @@ final class DisplayCapture {
                 stream.startCapture(completionHandler: $0)
             }
             try Task.checkCancellation()
-            return DisplayCapture(stream: stream, bridge: bridge, configuration: configuration)
+            return DisplayCapture(stream: stream, bridge: bridge, configuration: configuration, windowResolution: windowResolution)
         } catch {
             bridge.deactivate()
             switch error {
@@ -220,14 +225,29 @@ final class DisplayCapture {
         return size(low)
     }
 
-    private static func displayScale(for frame: CGRect) -> Double {
+    func needsRefreshForWindowScale(at frame: CGRect) -> Bool {
+        guard let windowResolution, let scale = Self.displayScale(for: frame), scale != windowResolution.scale,
+              let size = try? Self.windowDimensions(frame: frame, scale: scale,
+                                                    maximumMacroblocks: windowResolution.maximumMacroblocks) else { return false }
+        return size.width != configuration.width || size.height != configuration.height
+    }
+
+    private static func windowDimensions(frame: CGRect, scale: Double, maximumMacroblocks: Int) throws -> (width: Int, height: Int) {
+        let width = frame.width, height = frame.height
+        guard width.isFinite, height.isFinite, width >= 2, height >= 2,
+              width <= Double(Int32.max), height <= Double(Int32.max) else { throw CaptureError.invalidDimensions }
+        return try dimensions(width: Int(width.rounded(.up)), height: Int(height.rounded(.up)),
+                              scale: scale, maximumMacroblocks: maximumMacroblocks)
+    }
+
+    private static func displayScale(for frame: CGRect) -> Double? {
         let screens = NSScreen.screens.compactMap { screen -> (area: CGFloat, scale: Double)? in
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return nil }
             let intersection = frame.intersection(CGDisplayBounds(id))
             guard !intersection.isNull, !intersection.isEmpty else { return nil }
             return (intersection.width * intersection.height, Double(screen.backingScaleFactor))
         }
-        return screens.max(by: { $0.area < $1.area })?.scale ?? 1
+        return screens.max(by: { $0.area < $1.area })?.scale
     }
 }
 

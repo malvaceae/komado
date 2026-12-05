@@ -754,10 +754,14 @@ final class HostModel: ObservableObject {
                     captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route,
                                                               maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
-                            guard let self, self.mediaID == id, let window = self.controlWindow,
-                                  let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
-                                  current.bounds.size != window.target.bounds.size else { return }
-                            self.windowDidResize(current, id: id)
+                            guard let self, self.mediaID == id, !self.captureInvalidated else { return }
+                            if let window = self.controlWindow,
+                               let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
+                               current.bounds.size != window.target.bounds.size {
+                                self.windowDidResize(current, id: id)
+                            } else if self.windowCaptureNeedsRefresh() {
+                                await self.invalidateCapture(id: id, notifying: .captureChanged)
+                            }
                         }
                     }, onStopped: onStopped)
                 }
@@ -782,6 +786,10 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
+                if self.windowCaptureNeedsRefresh() {
+                    await self.invalidateCapture(id: id, notifying: .captureChanged)
+                    return
+                }
                 switch target {
                 case let .application(info, _), let .applicationControl(info, _):
                     self.watchSharedApplication(processID: Int32(info.id), id: id)
@@ -889,7 +897,21 @@ final class HostModel: ObservableObject {
                 return
             }
         }
-        if stopped == .sourceUnavailable { await invalidateCapture(id: id, notifying: .targetUnavailable) }
+        if stopped == .sourceUnavailable {
+            await invalidateCapture(id: id, notifying: .targetUnavailable)
+        } else if windowCaptureNeedsRefresh() {
+            await invalidateCapture(id: id, notifying: .captureChanged)
+        }
+    }
+
+    private func windowCaptureNeedsRefresh() -> Bool {
+        guard let capture else { return false }
+        switch mediaTarget {
+        case let .window(info, processID), let .windowControl(info, processID, _):
+            guard let window = ControlWindowSnapshot.window(withID: info.id), window.processID == processID else { return false }
+            return capture.needsRefreshForWindowScale(at: window.bounds)
+        default: return false
+        }
     }
 
     private func invalidateCapture(id: UUID, notifying message: SignalMessage) async {

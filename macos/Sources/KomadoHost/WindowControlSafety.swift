@@ -26,7 +26,12 @@ extension ControlWindowSnapshot {
         // 主画面の左上を原点とするQuartzと、左下を原点とするAppKitではY軸の向きが逆になる。
         let appKitPoint = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         let number = NSWindow.windowNumber(at: appKitPoint, belowWindowWithWindowNumber: 0)
-        guard let id = CGWindowID(exactly: number), id != kCGNullWindowID,
+        guard let id = CGWindowID(exactly: number) else { return nil }
+        return window(withID: id)
+    }
+
+    static func window(withID id: CGWindowID) -> ControlWindowSnapshot? {
+        guard id != kCGNullWindowID,
               let descriptions = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
               let info = descriptions.first, let hit = Self(info: info), hit.id == id else { return nil }
         return hit
