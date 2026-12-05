@@ -8,22 +8,14 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
-import me.mallows.komado.protocol.KeyboardInputType
 
 internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
-                                  private val sendText: (String) -> Boolean, private val onTextTooLarge: () -> Unit = {},
-                                  private val onCompositionDiscarded: () -> Unit = {}) : View(context) {
+                                  private val sendText: (String) -> Boolean, private val onTextTooLarge: () -> Unit = {}) : View(context) {
     private var current: CommittedTextConnection? = null
     private var closed = false
-    private var inputType = KeyboardInputType.UNKNOWN
-    var composingText by mutableStateOf("")
-        private set
     private val handledKeys = mutableSetOf<Int>()
     private val rawText = RawTextKeyHandler(sendText)
 
@@ -50,16 +42,10 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         if (closed) return null
         rawText.reset()
         current?.closeConnection()
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or if (inputType == KeyboardInputType.TEXT) {
-            InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        } else {
-            InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return CommittedTextConnection(this, sendKey, onTextTooLarge,
-            onCompositionChanged = { composingText = if (inputType == KeyboardInputType.TEXT) it else "" },
-            send = sendText).also { current = it }
+        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { current = it }
     }
 
     fun showKeyboard() {
@@ -69,21 +55,6 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
     }
 
     fun isKeyboardVisible() = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-
-    fun setInputType(value: KeyboardInputType) {
-        if (closed || inputType == value) return
-        val changed = (inputType == KeyboardInputType.TEXT) != (value == KeyboardInputType.TEXT)
-        inputType = value
-        if (changed && hasFocus()) {
-            val composing = current?.hasComposition() == true
-            current?.closeConnection()
-            current = null
-            rawText.reset()
-            if (composing) onCompositionDiscarded()
-            val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            input.restartInput(this)
-        }
-    }
 
     fun hideKeyboard() {
         val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager

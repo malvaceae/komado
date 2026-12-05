@@ -13,7 +13,6 @@ import me.mallows.komado.protocol.SpecialKey
 
 internal class CommittedTextConnection(view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
                                        private val onTextTooLarge: () -> Unit = {},
-                                       private val onCompositionChanged: (String) -> Unit = {},
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }
     private var closed = false
@@ -24,12 +23,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
         if (closed || text == null || validateText(text) == null) return false
         rawText.reset()
-        return super.setComposingText(text, newCursorPosition).also { updateComposition() }
-    }
-
-    override fun setComposingRegion(start: Int, end: Int): Boolean {
-        if (closed) return false
-        return super.setComposingRegion(start, end).also { updateComposition() }
+        return super.setComposingText(text, newCursorPosition)
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
@@ -67,7 +61,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         if (closed || beforeLength < 0 || afterLength < 0) return false
-        if (getComposingSpanStart(content) >= 0) return super.deleteSurroundingText(beforeLength, afterLength).also { updateComposition() }
+        if (getComposingSpanStart(content) >= 0) return super.deleteSurroundingText(beforeLength, afterLength)
         return when {
             beforeLength == 1 && afterLength == 0 -> sendKey(SpecialKey.BACKSPACE, 0)
             beforeLength == 0 && afterLength == 1 -> sendKey(SpecialKey.DELETE, 0)
@@ -76,7 +70,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     }
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
         if (closed || beforeLength < 0 || afterLength < 0) return false
-        if (getComposingSpanStart(content) >= 0) return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength).also { updateComposition() }
+        if (getComposingSpanStart(content) >= 0) return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
         return deleteSurroundingText(beforeLength, afterLength)
     }
 
@@ -111,13 +105,6 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
         removeComposingSpans(content)
         content.clear()
         Selection.setSelection(content, 0)
-        onCompositionChanged("")
-    }
-
-    private fun updateComposition() {
-        val start = getComposingSpanStart(content)
-        val end = getComposingSpanEnd(content)
-        onCompositionChanged(if (start >= 0 && end > start) content.subSequence(start, end).toString() else "")
     }
 
     private fun validateText(text: CharSequence): String? {

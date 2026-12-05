@@ -113,7 +113,6 @@ final class HostModel: ObservableObject {
     private var mediaSession: HostMediaSession?
     private var mediaGate: MediaSessionGate?
     private var screenMonitor: ScreenEnvironmentMonitor?
-    private var keyboardFocusMonitor: KeyboardFocusMonitor?
     private var mediaTask: Task<Void, Never>?
     private var mediaCleanup: Task<Void, Never>?
     private enum AudioSource: Equatable {
@@ -826,14 +825,6 @@ final class HostModel: ObservableObject {
                     self.dragDispatcher = PointerDragDispatcher()
                     self.moveDispatcher = PointerMoveDispatcher()
                     self.controllingScreen = true
-                    let monitor = KeyboardFocusMonitor { [weak self] value in
-                        guard let self, self.mediaID == id else { return }
-                        let focused = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                        let allowed = keyboardProcessID == nil || keyboardProcessID == focused
-                        self.mediaSession?.setKeyboardInputType(allowed ? value : .unknown)
-                    }
-                    self.keyboardFocusMonitor = monitor
-                    monitor.start()
                 }
                 self.updateAudioCapture()
                 self.error = nil
@@ -1378,8 +1369,6 @@ final class HostModel: ObservableObject {
         sharingApplication = false
         sharingDisplayName = nil
         screenMonitor = nil
-        keyboardFocusMonitor?.stop()
-        keyboardFocusMonitor = nil
         mediaSession?.close()
         mediaSession = nil
         sleepActivity?.end()
