@@ -483,8 +483,8 @@ final class HostModel: ObservableObject {
             Task { [weak self] in await self?.startMedia(connection: id, device: device, target: target, resuming: resuming) }
         case let .mediaStopRequested(id, _):
             Task { [weak self] in await self?.stopMediaForSwitch(connection: id) }
-        case let .windowActionRequested(id, _, window, processID, action):
-            Task { [weak self] in await self?.performWindowAction(connection: id, window: window, processID: processID, action: action) }
+        case let .windowActionRequested(id, _, selection, action):
+            Task { [weak self] in await self?.performWindowAction(connection: id, selection: selection, action: action) }
         case let .applicationLaunchRequested(id, _, applicationID, url):
             Task { [weak self] in await self?.launchApplication(connection: id, applicationID: applicationID, url: url) }
         case let .answer(id, _, sdp):
@@ -505,7 +505,7 @@ final class HostModel: ObservableObject {
         }
     }
 
-    private func performWindowAction(connection: UUID, window: WindowInfo, processID: Int32, action: WindowAction) async {
+    private func performWindowAction(connection: UUID, selection: WindowSelection, action: WindowAction) async {
         guard let server, await server.isActive(sessionID: connection), self.server === server,
               connectedSession == connection, running else { return }
         var success = false
@@ -514,10 +514,10 @@ final class HostModel: ObservableObject {
            await server.isActive(sessionID: connection), self.server === server,
            connectedSession == connection, running, accessibilityStatus(), consoleStatus(),
            NSApplication.shared.isProtectedDataAvailable,
-           let target = content.windows.first(where: { WindowCatalog.matches(window: $0, info: window, processID: processID) }) {
-            success = WindowActions.perform(action, window: target, windows: content.windows)
+           let target = content.windows.first(where: { WindowCatalog.matches(window: $0, info: selection.info, processID: selection.processID) }) {
+            success = WindowActions.perform(action, window: target, windows: content.windows, reference: selection.accessibility)
         }
-        do { try await server.sendWindowActionResult(id: window.id, success: success, sessionID: connection) }
+        do { try await server.sendWindowActionResult(id: selection.info.id, success: success, sessionID: connection) }
         catch { await server.disconnect(sessionID: connection) }
     }
 

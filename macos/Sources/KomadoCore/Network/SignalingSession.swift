@@ -12,7 +12,7 @@ actor SignalingSession {
     private let onMediaRequested: @Sendable (PairedDevice, MediaTarget, Bool) async -> Void
     private let canResume: @Sendable (PairedDevice) async -> Bool
     private let onMediaStopRequested: @Sendable (PairedDevice) async -> Void
-    private let onWindowAction: @Sendable (PairedDevice, WindowInfo, Int32, WindowAction) async -> Void
+    private let onWindowAction: @Sendable (PairedDevice, WindowSelection, WindowAction) async -> Void
     private let onLaunchApplication: @Sendable (PairedDevice, UInt32, URL) async -> Void
     private let onAnswer: @Sendable (PairedDevice, String) async -> Void
     private let onClosed: @Sendable () async -> Void
@@ -52,7 +52,7 @@ actor SignalingSession {
          onMediaRequested: @escaping @Sendable (PairedDevice, MediaTarget, Bool) async -> Void,
          canResume: @escaping @Sendable (PairedDevice) async -> Bool,
          onMediaStopRequested: @escaping @Sendable (PairedDevice) async -> Void,
-         onWindowAction: @escaping @Sendable (PairedDevice, WindowInfo, Int32, WindowAction) async -> Void,
+         onWindowAction: @escaping @Sendable (PairedDevice, WindowSelection, WindowAction) async -> Void,
          onLaunchApplication: @escaping @Sendable (PairedDevice, UInt32, URL) async -> Void,
          onAnswer: @escaping @Sendable (PairedDevice, String) async -> Void,
          onClosed: @escaping @Sendable () async -> Void) {
@@ -450,7 +450,7 @@ actor SignalingSession {
                             do { try await Task.sleep(for: .seconds(20)) } catch { return }
                             await self?.close()
                         }
-                        await onWindowAction(device, selected.info, selected.processID, action)
+                        await onWindowAction(device, selected, action)
                         return
                     }
                     guard !watchingWindows else { await close(); return }
@@ -589,7 +589,14 @@ actor SignalingSession {
         do {
             let current = try await WindowCatalog.all()
             guard !closed, windowWatchID == watchID, windowSnapshot == snapshot, current != snapshot else { return }
-            changedWindows = current
+            let previous = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.info.id, $0) })
+            changedWindows = current.map { window in
+                guard let old = previous[window.info.id], old.processID == window.processID,
+                      let reference = old.accessibility else { return window }
+                var retained = window
+                retained.accessibility = reference
+                return retained
+            }
             if windowWatchReady { try notifyWindowsChanged() }
         } catch {
             guard !closed, windowWatchID == watchID,

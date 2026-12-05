@@ -8,7 +8,7 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowActionsTests: XCTestCase {
-    @MainActor func testClosingMovedUntitledWindowUsesItsCurrentPosition() async throws {
+    @MainActor func testClosingMovedUntitledWindowUsesTheListedReference() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
             throw XCTSkip("Accessibility, screen capture and an active display are required")
         }
@@ -70,13 +70,16 @@ final class WindowActionsTests: XCTestCase {
         let target = try XCTUnwrap(windows.first { $0.windowID == id })
         XCTAssertEqual(windows.count, 2)
         XCTAssertTrue(windows.allSatisfy { $0.title?.isEmpty != false })
+        let listed = try await WindowCatalog.all()
+        let reference = try XCTUnwrap(listed.first { $0.info.id == id }?.accessibility)
         try Data().write(to: directory.appending(path: "swap"))
         for _ in 0..<40 where !FileManager.default.fileExists(atPath: swapped.path) {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: swapped.path))
 
-        XCTAssertTrue(WindowActions.perform(.close, window: target, windows: windows))
+        XCTAssertFalse(WindowActions.perform(.close, window: target, windows: windows))
+        XCTAssertTrue(WindowActions.perform(.close, window: target, windows: windows, reference: reference))
         for _ in 0..<40 {
             if FileManager.default.fileExists(atPath: closedTarget.path) || FileManager.default.fileExists(atPath: closedOther.path) { break }
             try await Task.sleep(for: .milliseconds(25))

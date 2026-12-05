@@ -8,17 +8,30 @@ enum WindowActions {
     @MainActor
     private final class WindowCandidate {
         let element: AXUIElement
-        let bounds: CGRect?
+        lazy var bounds = accessibleWindowBounds(of: element)
         lazy var title: String? = WindowActions.attribute(kAXTitleAttribute, of: element)
 
         init(_ element: AXUIElement) {
             self.element = element
-            bounds = accessibleWindowBounds(of: element)
         }
     }
 
-    static func perform(_ action: WindowAction, window: SCWindow, windows: [SCWindow]) -> Bool {
-        guard let element = element(for: window, among: windows) else { return false }
+    static func perform(_ action: WindowAction, window: SCWindow, windows: [SCWindow],
+                        reference: WindowAccessibilityReference? = nil) -> Bool {
+        guard let owner = window.owningApplication, owner.processID > 0 else { return false }
+        let element: AXUIElement
+        if let reference {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(reference.element, &pid) == .success, pid == owner.processID else { return false }
+            element = reference.element
+        } else {
+            guard let title = window.title, !title.isEmpty,
+                  let candidates = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)),
+                  let named = Self.element(matching: title, application: owner.applicationName, id: window.windowID,
+                                           candidates: candidates.map(WindowCandidate.init),
+                                           windows: windows.filter { $0.owningApplication?.processID == owner.processID }) else { return false }
+            element = named
+        }
         switch action {
         case .minimize, .restore:
             return AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
@@ -89,23 +102,28 @@ enum WindowActions {
 
         // Mission Controlでは収録側の座標がプレビューに合わせて変わる。
         guard let title = window.title, !title.isEmpty else { return nil }
-        let possibleWindows = matches.isEmpty ? owned : sameFrame
-        let titled = (matches.isEmpty ? candidates : matches).compactMap { candidate -> (AXUIElement, String)? in
+        return element(matching: title, application: owner.applicationName, id: window.windowID,
+                       candidates: matches.isEmpty ? candidates : matches, windows: matches.isEmpty ? owned : sameFrame)
+    }
+
+    private static func element(matching title: String, application: String, id: CGWindowID,
+                                candidates: [WindowCandidate], windows: [SCWindow]) -> AXUIElement? {
+        let titled = candidates.compactMap { candidate -> (AXUIElement, String)? in
             guard let label = candidate.title else { return nil }
             return (candidate.element, label)
         }
         let exact = titled.filter { $0.1 == title }
         if !exact.isEmpty {
-            guard exact.count == 1, possibleWindows.filter({ $0.title == title }).count == 1 else { return nil }
+            guard exact.count == 1, windows.filter({ $0.title == title }).map(\.windowID) == [id] else { return nil }
             return exact[0].0
         }
 
-        let decorated = titled.filter { matchesDecoratedTitle($0.1, title: title, application: owner.applicationName) }
+        let decorated = titled.filter { matchesDecoratedTitle($0.1, title: title, application: application) }
         guard decorated.count == 1, let (element, label) = decorated.first,
-              possibleWindows.filter({ candidate in
+              windows.filter({ candidate in
                   guard let name = candidate.title else { return false }
-                  return name == label || matchesDecoratedTitle(label, title: name, application: owner.applicationName)
-              }).map(\.windowID) == [window.windowID] else { return nil }
+                  return name == label || matchesDecoratedTitle(label, title: name, application: application)
+              }).map(\.windowID) == [id] else { return nil }
         return element
     }
 

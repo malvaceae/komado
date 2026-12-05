@@ -31,7 +31,7 @@ public actor SignalingServer {
         case authenticated(UUID, PairedDevice)
         case mediaRequested(UUID, PairedDevice, MediaTarget, resuming: Bool)
         case mediaStopRequested(UUID, PairedDevice)
-        case windowActionRequested(UUID, PairedDevice, WindowInfo, Int32, WindowAction)
+        case windowActionRequested(UUID, PairedDevice, WindowSelection, WindowAction)
         case applicationLaunchRequested(UUID, PairedDevice, UInt32, URL)
         case answer(UUID, PairedDevice, String)
         case disconnected(UUID)
@@ -299,8 +299,8 @@ public actor SignalingServer {
                                        onMediaRequested: { [weak self] device, target, resuming in await self?.mediaRequested(id: id, device: device, target: target, resuming: resuming) },
                                        canResume: { [weak self] device in await self?.canResume(id: id, device: device) ?? false },
                                        onMediaStopRequested: { [weak self] device in await self?.mediaStopRequested(id: id, device: device) },
-                                       onWindowAction: { [weak self] device, window, processID, action in
-                                           await self?.windowActionRequested(id: id, device: device, window: window, processID: processID, action: action)
+                                       onWindowAction: { [weak self] device, window, action in
+                                           await self?.windowActionRequested(id: id, device: device, window: window, action: action)
                                        },
                                        onLaunchApplication: { [weak self] device, applicationID, url in
                                            await self?.applicationLaunchRequested(id: id, device: device, applicationID: applicationID, url: url)
@@ -338,9 +338,9 @@ public actor SignalingServer {
         onEvent(.mediaStopRequested(id, device))
     }
 
-    private func windowActionRequested(id: UUID, device: PairedDevice, window: WindowInfo, processID: Int32, action: WindowAction) {
+    private func windowActionRequested(id: UUID, device: PairedDevice, window: WindowSelection, action: WindowAction) {
         guard !stopped, active?.id == id else { return }
-        onEvent(.windowActionRequested(id, device, window, processID, action))
+        onEvent(.windowActionRequested(id, device, window, action))
     }
 
     private func applicationLaunchRequested(id: UUID, device: PairedDevice, applicationID: UInt32, url: URL) {

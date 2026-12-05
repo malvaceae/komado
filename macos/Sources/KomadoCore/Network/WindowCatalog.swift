@@ -4,10 +4,22 @@ import CoreGraphics
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
-struct WindowSelection: Equatable, Sendable {
-    let info: WindowInfo
+@MainActor
+public final class WindowAccessibilityReference {
+    public let element: AXUIElement
+
+    init(_ element: AXUIElement) { self.element = element }
+}
+
+public struct WindowSelection: Equatable, Sendable {
+    public let info: WindowInfo
     let bundleIdentifier: String
-    var processID: Int32 { Int32(info.applicationID) }
+    public internal(set) var accessibility: WindowAccessibilityReference?
+    public var processID: Int32 { Int32(info.applicationID) }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.info == rhs.info && lhs.bundleIdentifier == rhs.bundleIdentifier
+    }
 }
 
 @MainActor
@@ -17,7 +29,7 @@ public enum WindowCatalog {
     static func all() async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
-        return try selections(in: content.windows).sorted {
+        return try selections(in: content.windows, keepingAccessibilityReferences: true).sorted {
             if $0.info.onScreen != $1.info.onScreen { return $0.info.onScreen }
             if $0.info.application != $1.info.application { return $0.info.application < $1.info.application }
             if $0.info.title != $1.info.title { return $0.info.title < $1.info.title }
@@ -32,17 +44,30 @@ public enum WindowCatalog {
             ?? owned.first { eligible.contains($0.windowID) }
     }
 
-    private static func selections(in windows: [SCWindow]) throws -> [WindowSelection] {
+    private static func selections(in windows: [SCWindow], keepingAccessibilityReferences: Bool = false) throws -> [WindowSelection] {
         let canInspectWindows = AXIsProcessTrusted()
         let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
         let standardSubrole = kAXStandardWindowSubrole as String
         let normalWindows = Dictionary(grouping: windows.filter { $0.windowLayer == normalLayer },
                                        by: { $0.owningApplication?.processID })
+        let windowsByProcess = keepingAccessibilityReferences ? Dictionary(grouping: windows, by: { $0.owningApplication?.processID }) : [:]
+        let titleCounts = windowsByProcess.mapValues { owned in
+            owned.reduce(into: [String: Int]()) { counts, window in
+                counts[catalogLabel(window.title ?? "", fallback: ""), default: 0] += 1
+            }
+        }
         var policies: [Int32: NSApplication.ActivationPolicy] = [:]
         var geometry: [Int32: [(bounds: CGRect, element: AXUIElement)]] = [:]
         var onScreen: [[String: Any]]?
+        var actionCandidates: [CGWindowID: (bounds: CGRect, element: AXUIElement)] = [:]
         var result: [WindowSelection] = []
         var ids = Set<UInt32>()
+        func geometryForProcess(_ processID: Int32) -> [(bounds: CGRect, element: AXUIElement)] {
+            if let cached = geometry[processID] { return cached }
+            let current = windowGeometry(for: processID)
+            geometry[processID] = current
+            return current
+        }
         for window in windows {
             let title = catalogLabel(window.title ?? "", fallback: "")
             guard let selection = selection(window, title: title) else { continue }
@@ -54,8 +79,7 @@ public enum WindowCatalog {
             let needsStandardWindow = policy == .accessory && !hasNormalLayer
             if title.isEmpty || needsStandardWindow || (!window.isOnScreen && (!hasNormalLayer || policy == .accessory)) {
                 guard canInspectWindows else { continue }
-                if geometry[processID] == nil { geometry[processID] = windowGeometry(for: processID) }
-                let candidates = geometry[processID] ?? []
+                let candidates = geometryForProcess(processID)
                 guard !candidates.isEmpty else { continue }
                 var bounds = window.frame
                 // 収録一覧に移動前の座標が残ることがあるため、表示中の通常ウインドウは現在位置で照合する。
@@ -64,7 +88,7 @@ public enum WindowCatalog {
                         onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                             as? [[String: Any]] ?? []
                     }
-                    bounds = onScreenWindowBounds(id: window.windowID, processID: processID, in: onScreen ?? []) ?? bounds
+                    bounds = windowBounds(id: window.windowID, processID: processID, in: onScreen ?? []) ?? bounds
                 }
                 var matches = candidates.lazy.compactMap { entry -> String? in
                     guard entry.bounds == bounds, let subrole = windowSubrole(entry.element),
@@ -78,11 +102,29 @@ public enum WindowCatalog {
                     $0.frame == window.frame && $0.isOnScreen == window.isOnScreen && ($0.title ?? "") == (window.title ?? "")
                 }) == true, matches.next() == nil { continue }
             }
+            if keepingAccessibilityReferences, canInspectWindows,
+               title.isEmpty || (titleCounts[processID]?[title] ?? 0) > 1 {
+                let candidates = geometryForProcess(processID).filter { $0.bounds == window.frame }
+                if candidates.count == 1, windowsByProcess[processID]?.filter({ $0.frame == window.frame }).count == 1 {
+                    actionCandidates[window.windowID] = candidates[0]
+                }
+            }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)
             guard result.count <= Int(UInt16.max) else { throw CatalogError.unavailable }
         }
-        return result
+        guard !actionCandidates.isEmpty,
+              let latest = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return result }
+        // 各アプリへの照会が終わった後の位置と収録一覧の位置を照合する。
+        return result.map { selection in
+            guard let candidate = actionCandidates[selection.info.id],
+                  windowBounds(id: selection.info.id, processID: selection.processID, in: latest) == candidate.bounds
+            else { return selection }
+            var confirmed = selection
+            confirmed.accessibility = WindowAccessibilityReference(candidate.element)
+            return confirmed
+        }
     }
 
     static func matches(_ expected: WindowSelection) async throws -> Bool {
@@ -99,7 +141,7 @@ public enum WindowCatalog {
         }
     }
 
-    private static func onScreenWindowBounds(id: CGWindowID, processID: Int32, in windows: [[String: Any]]) -> CGRect? {
+    private static func windowBounds(id: CGWindowID, processID: Int32, in windows: [[String: Any]]) -> CGRect? {
         guard let info = windows.first(where: {
                   ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
                       ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID
