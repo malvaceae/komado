@@ -275,6 +275,8 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close_dialog)) } },
+                modifier = dialogModifier,
+                properties = dialogProperties,
             )
             is HomeDialog.Delete -> {
                 AlertDialog(
