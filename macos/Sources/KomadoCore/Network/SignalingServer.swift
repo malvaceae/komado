@@ -312,7 +312,9 @@ public actor SignalingServer {
     }
 
     private func authenticated(id: UUID, device: PairedDevice) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, active?.id == id, active?.deviceID == nil else { return }
+        // 同時に認証する接続は1件なので、直前の試行がこの接続に対応する。
+        limiter.confirmAuthentication()
         active?.deviceID = device.id
         onEvent(.authenticated(id, device))
     }

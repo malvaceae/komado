@@ -157,6 +157,76 @@ private final class ServerTestPeer: @unchecked Sendable {
 }
 
 final class SignalingServerTests: XCTestCase {
+    func testSuccessfulAuthenticationDoesNotUseConnectionAttemptLimit() async throws {
+        let box = ServerTestBox(), pathReady = expectation(description: "network path")
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            if box.setInterface(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                pathReady.fulfill()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global())
+        defer { monitor.cancel() }
+        await fulfillment(of: [pathReady], timeout: 10)
+        guard let interface = box.getInterface(),
+              let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
+            throw XCTSkip("No active local IPv4 interface")
+        }
+        let service = "me.mallows.komado.test.reconnect.\(UUID().uuidString)", registryService = "\(service).devices"
+        defer {
+            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
+        }
+        let registry = PairedDeviceRegistry(service: registryService)
+        let pairing = PairingCoordinator(registry: registry, now: { .zero })
+        let identity = try HostTLSIdentityStore(service: service).create()
+        let invitation = try await pairing.issueInvitation()
+        let server = try SignalingServer.create(identity: identity,
+            bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
+            port: .any, pairing: pairing, authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero })) { event in
+                switch event {
+                case let .listenersChanged(_, endpoints, _): box.setEndpoints(endpoints)
+                case let .authenticated(id, _): box.setLastAuthenticated(id)
+                case .throttled: XCTFail("Successfully authenticated connections exhausted the attempt limit")
+                default: break
+                }
+            }
+        try await server.start()
+        do {
+            try await waitForEndpoints(box, count: 1)
+            let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
+            let key = P256.Signing.PrivateKey()
+            func authenticate(_ request: SignalMessage) async throws -> UUID {
+                let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                defer { peer.connection.cancel() }
+                try await peer.start()
+                try await peer.send(request)
+                guard case let .challenge(challenge) = try await peer.receive() else { throw ServerTestPeer.PeerError.badFrame }
+                let signed = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
+                try await peer.send(.proof(signed))
+                guard case let .accepted(deviceID) = try await peer.receive() else { throw ServerTestPeer.PeerError.badFrame }
+                try await peer.send(.resumeCheck)
+                let response = try await peer.receive()
+                XCTAssertEqual(response, .resumeDenied)
+                let active = try XCTUnwrap(box.getLastAuthenticated())
+                await server.disconnect(sessionID: active)
+                return deviceID
+            }
+            let device = try await authenticate(.pair(name: "Android", invitation: invitation, publicKeyDER: key.publicKey.derRepresentation))
+            for _ in 0..<11 {
+                let reconnected = try await authenticate(.authenticate(deviceID: device))
+                XCTAssertEqual(reconnected, device)
+            }
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
     func testLaunchRejectsCandidatesNotSentToThePeer() async throws {
         let box = ServerTestBox(), pathReady = expectation(description: "network path")
         let monitor = NWPathMonitor()

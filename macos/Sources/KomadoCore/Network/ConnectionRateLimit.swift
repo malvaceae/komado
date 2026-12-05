@@ -11,4 +11,8 @@ struct ConnectionRateLimit {
         arrivals.append(now)
         return nil
     }
+
+    mutating func confirmAuthentication() {
+        _ = arrivals.popLast()
+    }
 }
