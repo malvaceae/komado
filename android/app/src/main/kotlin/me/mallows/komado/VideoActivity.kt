@@ -1662,9 +1662,18 @@ class VideoActivity : ComponentActivity() {
                         val dropped = snapshot.framesDropped?.let { getString(R.string.statistics_count_value, it) } ?: unknown
                         val bitrate = previous?.let { snapshot.receiveBitsPerSecond(it) }
                             ?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: intervalUnavailable
+                        val connection = getString(when (snapshot.iceState) {
+                            "new" -> R.string.statistics_connection_new
+                            "checking" -> R.string.statistics_connection_checking
+                            "connected", "completed" -> R.string.statistics_connection_connected
+                            "disconnected" -> R.string.statistics_connection_disconnected
+                            "failed" -> R.string.statistics_connection_failed
+                            "closed" -> R.string.statistics_connection_closed
+                            else -> R.string.statistics_unknown
+                        })
                         remote.statisticsMessage = getString(R.string.statistics_message, size, fps, rtt,
                             snapshot.codec ?: unknown, snapshot.decoder ?: unknown, packetLoss, dropped, bitrate,
-                            snapshot.iceState ?: unknown)
+                            connection)
                         previous = snapshot
                         mainHandler.postDelayed(refresh, 1_000)
                     }
