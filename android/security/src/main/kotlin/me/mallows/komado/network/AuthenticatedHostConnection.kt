@@ -24,7 +24,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledFuture
 import javax.net.ssl.SSLContext
@@ -75,7 +75,7 @@ class AuthenticatedHostConnection private constructor(
     private var applicationsRequested = false
     private var launchableApplicationsRequested = false
     private var resumeChecked = false
-    @Volatile private var stopTimeout: ScheduledFuture<*>? = null
+    private var responseTimeout: ScheduledFuture<*>? = null
     @Volatile private var closed = false
 
     private fun requireIdleSignaling() {
@@ -324,6 +324,7 @@ class AuthenticatedHostConnection private constructor(
                                         if (stopped) { sendStop(); false } else { busy = true; true }
                                     }
                                     if (!refresh) continue
+                                    expectResponse(HANDSHAKE_TIMEOUT_SECONDS)
                                     val windows = try {
                                         readWindows {
                                             var response = receiveWatchMessage()
@@ -334,6 +335,7 @@ class AuthenticatedHostConnection private constructor(
                                             response
                                         }
                                     } catch (_: HostCatalogUnavailableException) { null }
+                                    finally { receivedResponse() }
                                     synchronized(lock) { busy = false; if (stopped) sendStop() }
                                     if (windows != null && !synchronized(lock) { stopped }) onWindows(windows)
                                 }
@@ -445,7 +447,29 @@ class AuthenticatedHostConnection private constructor(
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Media is not streaming")
         if (request is StreamingRequest.Icon && streamingRequests.any { it.message == request.message }) return@synchronized
         streamingRequests.addLast(request)
-        if (streamingRequests.size == 1) send(socket, request.message)
+        if (streamingRequests.size == 1) sendStreamingRequest(request.message)
+    }
+
+    private fun sendStreamingRequest(message: SignalMessage) {
+        expectResponse(HANDSHAKE_TIMEOUT_SECONDS)
+        send(socket, message)
+    }
+
+    @Synchronized private fun expectResponse(seconds: Long) {
+        if (closed) throw EOFException("Signaling connection closed")
+        responseTimeout?.cancel(false)
+        lateinit var timer: ScheduledFuture<*>
+        timer = timeouts.schedule({
+            synchronized(this) {
+                if (responseTimeout === timer) runCatching { close() }
+            }
+        }, seconds, TimeUnit.SECONDS)
+        responseTimeout = timer
+    }
+
+    @Synchronized private fun receivedResponse() {
+        responseTimeout?.cancel(false)
+        responseTimeout = null
     }
 
     fun discardQueuedStreamingApplicationRequests() =
@@ -472,10 +496,10 @@ class AuthenticatedHostConnection private constructor(
 
     private fun requestMediaStop(nextState: MediaState) {
         try {
+            expectResponse(20)
             while (streamingRequests.size > 1) streamingRequests.removeLast()
             if (streamingRequests.isEmpty()) send(socket, SignalMessage.StopMedia)
             mediaState = nextState
-            stopTimeout = timeouts.schedule({ runCatching { close() } }, 20, TimeUnit.SECONDS)
         } catch (error: Exception) {
             runCatching { close() }
             throw error
@@ -520,8 +544,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     private fun finishMediaStop() {
-        stopTimeout?.cancel(false)
-        stopTimeout = null
+        receivedResponse()
         mediaState = MediaState.IDLE
         windowsRequested = false
         applicationsRequested = false
@@ -538,7 +561,7 @@ class AuthenticatedHostConnection private constructor(
                 if (message is SignalMessage.Applications) {
                     request.pages.append(message.values, message.next)
                     if (message.next != 0 && mediaState != MediaState.STOP_REQUESTED) {
-                        send(socket, SignalMessage.ListApplications(message.next))
+                        sendStreamingRequest(SignalMessage.ListApplications(message.next))
                         return null
                     }
                 } else if (message != SignalMessage.CatalogUnavailable) throw IOException("Expected application list")
@@ -552,22 +575,23 @@ class AuthenticatedHostConnection private constructor(
             send(socket, SignalMessage.StopMedia)
             return request.takeUnless { message is SignalMessage.Applications && message.next != 0 }
         }
-        streamingRequests.firstOrNull()?.let { send(socket, it.message) }
+        receivedResponse()
+        streamingRequests.firstOrNull()?.let { sendStreamingRequest(it.message) }
         return request
     }
 
     override fun close() {
         closed = true
-        stopTimeout?.cancel(false)
+        receivedResponse()
         socket.close()
     }
 
     companion object {
         private const val TIMEOUT_MILLIS = 10_000
         private const val HANDSHAKE_TIMEOUT_SECONDS = 30L
-        private val timeouts = Executors.newSingleThreadScheduledExecutor { task ->
+        private val timeouts = ScheduledThreadPoolExecutor(1) { task ->
             Thread(task, "komado-connection-timeouts").apply { isDaemon = true }
-        }
+        }.apply { removeOnCancelPolicy = true }
 
         // 証明書の指紋はMacのQRコードから取得する。登録完了前に失敗した場合は呼び出し側で端末の仮の鍵を削除する。
         fun pair(host: String, port: Int, fingerprint: ByteArray, name: String, invitation: ByteArray,
@@ -613,6 +637,7 @@ class AuthenticatedHostConnection private constructor(
             val delay = (deadline - System.nanoTime()).coerceAtLeast(0)
             val timeout = timeouts.schedule({ runCatching { transport.close() } }, delay, TimeUnit.NANOSECONDS)
             try {
+                transport.keepAlive = true
                 transport.soTimeout = TIMEOUT_MILLIS
                 val socket = context.socketFactory.createSocket(transport, host, port, true) as SSLSocket
                 try {
@@ -692,7 +717,11 @@ class AuthenticatedHostConnection private constructor(
         }
 
         private fun receive(socket: SSLSocket, first: Int = socket.inputStream.read()): SignalMessage {
-            val payload = SignalFrame.read(socket.inputStream, first)
+            // 監視中の待機は無期限でも、途中まで届いたフレームには期限を設ける。
+            val idle = socket.soTimeout == 0
+            if (idle) socket.soTimeout = HANDSHAKE_TIMEOUT_SECONDS.toInt() * 1000
+            val payload = try { SignalFrame.read(socket.inputStream, first) }
+            finally { if (idle && !socket.isClosed) socket.soTimeout = 0 }
             return SignalMessageCodec.decode(payload).also {
                 if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
                 if (it == SignalMessage.SessionInactive) throw HostSessionInactiveException()

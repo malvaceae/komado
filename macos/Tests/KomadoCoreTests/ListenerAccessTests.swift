@@ -55,6 +55,11 @@ final class ListenerAccessTests: XCTestCase {
         let identity = try HostTLSIdentityStore(service: service).create().identity
         let parameters = try ListenerAccess.parameters(identity: identity, scope: .localLink, interface: interface,
                                                        address: address, port: .any)
+        let tcp = try XCTUnwrap(parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options)
+        XCTAssertTrue(tcp.enableKeepalive)
+        XCTAssertGreaterThan(tcp.keepaliveIdle, 0)
+        XCTAssertGreaterThan(tcp.keepaliveInterval, 0)
+        XCTAssertGreaterThan(tcp.keepaliveCount, 0)
         XCTAssertFalse(parameters.acceptLocalOnly)
         XCTAssertTrue(parameters.allowLocalEndpointReuse)
         XCTAssertEqual(parameters.requiredInterface?.index, interface.index)

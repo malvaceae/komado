@@ -607,6 +607,45 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
+    @Test fun unansweredIconCannotBlockTheNextPickerForever() {
+        withServer { server, fingerprint ->
+            val executor = Executors.newSingleThreadExecutor()
+            val task = executor.submit {
+                (server.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 40_000
+                    socket.startHandshake()
+                    receive(socket) as SignalMessage.Pair
+                    send(socket, SignalMessage.Challenge(ByteArray(32)))
+                    receive(socket) as SignalMessage.Proof
+                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    assertEquals(SignalMessage.StartMedia, receive(socket))
+                    send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
+                    receive(socket) as SignalMessage.Answer
+                    assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
+                    assertEquals(-1, socket.inputStream.read())
+                }
+            }
+            try {
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
+                    "Android test", ByteArray(32), key).use { connection ->
+                    connection.requestMedia()
+                    connection.receiveOffer()
+                    connection.sendAnswer("v=0\r\ns=answer\r\n")
+                    connection.requestStreamingApplicationIcon(34)
+                    connection.discardQueuedStreamingApplicationRequests()
+                    connection.requestStreamingDisplays { error("No display response was sent") }
+                    try {
+                        assertFalse(connection.awaitClosure({}, {}))
+                    } catch (_: IOException) { }
+                    task.get(5, TimeUnit.SECONDS)
+                }
+            } finally {
+                server.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun hostCanDenyResumption() {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
