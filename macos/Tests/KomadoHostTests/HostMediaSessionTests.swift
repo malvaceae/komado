@@ -35,11 +35,15 @@ final class HostMediaSessionTests: XCTestCase {
                 let clipboard = try ClipboardRequest(sequence: 2, captureRevision: 1, operation: .get).encode()
                 delegate.dataChannel(channel, didReceiveMessageWith: LKRTCDataBuffer(data: clipboard, isBinary: false))
                 XCTAssertEqual(inputs.value, 2)
+                let later = LKRTCDataBuffer(data: Data("[\"1\",\"pointer.click\",\"3\",\"1\",\"500000\",\"500000\",\"left\"]".utf8), isBinary: false)
+                route.endCapture()
+                delegate.dataChannel(channel, didReceiveMessageWith: later)
+                delegate.peerConnection(peer, didChange: LKRTCPeerConnectionState.failed)
+                XCTAssertTrue(route.captureEnded)
                 route.close()
-                let later = Data("[\"1\",\"pointer.click\",\"3\",\"1\",\"500000\",\"500000\",\"left\"]".utf8)
-                delegate.dataChannel(channel, didReceiveMessageWith: LKRTCDataBuffer(data: later, isBinary: false))
+                delegate.dataChannel(channel, didReceiveMessageWith: later)
                 XCTAssertEqual(inputs.value, 2)
-                XCTAssertEqual(failures.value, 1)
+                XCTAssertEqual(failures.value, 0)
             }
         }
     }
