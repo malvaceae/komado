@@ -74,21 +74,19 @@ internal class HostConnector(private val context: Context) : Closeable {
             AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key, createSocket)
         }
 
-        val initial = listOfNotNull(preferred, host.lastConnectedEndpoint?.let { Endpoint(it) }, Endpoint(host.endpoint)).distinct()
-        var failure: IOException? = null
-        for (endpoint in initial) {
-            try {
-                return connect(endpoint)
-            } catch (error: IOException) {
-                if (!error.canTryAnotherAddress()) throw error
-                if (failure?.isHostCertificateRejected() != true) failure = error
-            }
+        val endpoints = sequence {
+            preferred?.let { yield(it) }
+            host.lastConnectedEndpoint?.let { yield(Endpoint(it)) }
+            yield(Endpoint(host.endpoint))
+            yieldAll(discover(pairing.fingerprint))
         }
-        for (endpoint in discover(pairing.fingerprint).filterNot(initial::contains)) {
+        var failure: IOException? = null
+        for (endpoint in endpoints.distinct()) {
             try {
                 return connect(endpoint)
             } catch (error: IOException) {
                 if (!error.canTryAnotherAddress()) throw error
+                failure = error.preferredOver(failure)
             }
         }
         throw checkNotNull(failure)
@@ -143,7 +141,7 @@ internal class HostConnector(private val context: Context) : Closeable {
         val result = CompletableFuture<List<Endpoint>>()
         registerPending(Closeable { result.cancel(false) })
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) discoverCurrent(manager, name, result)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) discoverCurrent(manager, name, result)
             else discoverLegacy(manager, name, result)
         } catch (_: TimeoutException) {
             emptyList()
@@ -154,11 +152,11 @@ internal class HostConnector(private val context: Context) : Closeable {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun discoverCurrent(manager: NsdManager, name: String, result: CompletableFuture<List<Endpoint>>): List<Endpoint> {
         val callback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceUpdated(info: NsdServiceInfo) {
-                if (info.serviceName != name || info.port !in 1..65535) return
+                if (!info.serviceName.equals(name, ignoreCase = true) || info.port !in 1..65535) return
                 val endpoints = info.hostAddresses.filterNot { it.isAnyLocalAddress || it.isMulticastAddress }
                     .mapNotNull { address -> address.hostAddress?.let { Endpoint(HostEndpoint(it, info.port), info.network) } }
                 if (endpoints.isNotEmpty()) result.complete(endpoints)
@@ -167,11 +165,16 @@ internal class HostConnector(private val context: Context) : Closeable {
             override fun onServiceInfoCallbackUnregistered() { result.complete(emptyList()) }
             override fun onServiceLost() = Unit
         }
-        val request = DiscoveryRequest.Builder(SERVICE_TYPE)
-            .setServiceNameFilter(PatternMatcher(name, PatternMatcher.PATTERN_LITERAL))
-            .setFlags(DiscoveryRequest.FLAG_NO_PICKER)
-            .build()
-        manager.registerServiceInfoCallback(request, Runnable::run, callback)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            val request = DiscoveryRequest.Builder(SERVICE_TYPE)
+                .setServiceNameFilter(PatternMatcher(name, PatternMatcher.PATTERN_LITERAL))
+                .setFlags(DiscoveryRequest.FLAG_NO_PICKER)
+                .build()
+            manager.registerServiceInfoCallback(request, Runnable::run, callback)
+        } else {
+            val service = NsdServiceInfo().apply { serviceName = name; serviceType = SERVICE_TYPE }
+            manager.registerServiceInfoCallback(service, Runnable::run, callback)
+        }
         return try { result.get(4, TimeUnit.SECONDS) }
         finally { runCatching { manager.unregisterServiceInfoCallback(callback) } }
     }
@@ -210,6 +213,12 @@ internal class HostConnector(private val context: Context) : Closeable {
     }
 
     private companion object { const val SERVICE_TYPE = "_komado._tcp" }
+}
+
+internal fun IOException.preferredOver(previous: IOException?): IOException = when {
+    previous == null || isHostCertificateRejected() -> this
+    previous.isConnectionFailure() -> this
+    else -> previous
 }
 
 internal fun Throwable.isConnectionFailure() = this is EOFException || this is SocketException ||
