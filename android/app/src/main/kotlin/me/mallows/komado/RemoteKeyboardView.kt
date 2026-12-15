@@ -41,9 +41,12 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
         if (closed) return null
         rawText.reset()
         connections.removeAll { it.isClosed }
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
-            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        // LatinIMEは複数行指定でも自動修正する。変換中の文字を失わないよう、Macのフォーカス移動でIMEを再起動しない。
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+            EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        outAttrs.initialSelStart = 0
+        outAttrs.initialSelEnd = 0
         return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { connections.add(it) }
     }
 

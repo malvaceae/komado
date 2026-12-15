@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -14,6 +15,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RemoteKeyboardConnectionTest {
+    @Test fun keyboardAllowsConversionAndLineBreaksWithoutRequestingAutocorrection() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { sent.add(it) })
+            val editor = EditorInfo()
+            val input = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_CLASS_TEXT, editor.inputType)
+            assertEquals(EditorInfo.IME_ACTION_NONE, editor.imeOptions and EditorInfo.IME_MASK_ACTION)
+            assertTrue(editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            assertTrue(input.setComposingText("te", 1))
+            assertTrue(input.commitText("teh ", 1))
+            assertTrue(input.setComposingText("にほん", 1))
+            assertTrue(input.commitText("日本\n語", 1))
+            assertEquals(listOf("teh ", "日本\n語"), sent)
+            keyboard.close()
+        }
+    }
+
     @Test fun previousConnectionRemainsUsableUntilTheSystemClosesIt() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
