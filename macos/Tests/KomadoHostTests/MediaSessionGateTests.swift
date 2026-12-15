@@ -44,15 +44,28 @@ final class MediaSessionGateTests: XCTestCase {
         XCTAssertEqual(frames, 1)
     }
 
+    func testOnlyTheFirstFailureDuringConnectionOrSharingClosesTheSession() {
+        for connected in [false, true] {
+            let gate = MediaSessionGate()
+            if connected { gate.connected() }
+            XCTAssertTrue(gate.failIfActive())
+            XCTAssertFalse(gate.failIfActive())
+            gate.connected()
+            XCTAssertFalse(gate.isAllowed)
+        }
+    }
+
     func testEndingCaptureStopsDeliveryWhilePeerWaitsForSwitch() {
         let gate = MediaSessionGate()
         gate.connected()
         gate.endCapture()
+        XCTAssertFalse(gate.failIfActive())
         XCTAssertTrue(gate.captureEnded)
         XCTAssertFalse(gate.isAllowed)
         gate.connected()
         gate.whileConnected { XCTFail("Ended capture must not deliver frames or input") }
         gate.close()
+        XCTAssertFalse(gate.failIfActive())
         gate.endCapture()
         XCTAssertFalse(gate.captureEnded)
     }

@@ -22,6 +22,16 @@ final class MediaSessionGate: @unchecked Sendable {
         lock.withLock { state = .closed }
         continuation.finish()
     }
+    func failIfActive() -> Bool {
+        let failed = lock.withLock {
+            guard state == .awaitingConnection || state == .allowed else { return false }
+            state = .closed
+            return true
+        }
+        if failed { continuation.finish() }
+        return failed
+    }
+
     func endCapture() {
         lock.withLock { if state != .closed { state = .captureEnded } }
         continuation.finish()

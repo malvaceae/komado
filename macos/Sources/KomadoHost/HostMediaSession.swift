@@ -203,7 +203,6 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     private let lock = NSLock()
     private let controlDeliveryLock = NSLock()
     private var closed = false
-    private var failureNotified = false
     private let control = ControlInputGate()
     private var onChannelOpen: (@Sendable () -> Void)?
 
@@ -242,12 +241,10 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     func enableControl(revision: UInt64) -> Bool { control.enable(revision: revision) }
 
     private func fail(_ reason: HostMediaSession.Failure) {
-        let notify = lock.withLock {
-            guard !closed, !failureNotified else { return false }
-            failureNotified = true
-            return true
-        }
-        if notify { control.close(); route.close(); onFailure(reason) }
+        guard route.failIfActive() else { return }
+        control.close()
+        continuation.finish()
+        onFailure(reason)
     }
 
     func dataChannelDidChangeState(_ dataChannel: LKRTCDataChannel) {
@@ -261,10 +258,7 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
 
     func dataChannel(_ dataChannel: LKRTCDataChannel, didReceiveMessageWith buffer: LKRTCDataBuffer) {
         controlDeliveryLock.withLock {
-            guard route.isAllowed else {
-                if !route.captureEnded { fail(.media) }
-                return
-            }
+            guard route.isAllowed else { fail(.media); return }
             guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(.media); return }
             let callback = lock.withLock { closed ? nil : onControl }
             guard let callback else { fail(.media); return }

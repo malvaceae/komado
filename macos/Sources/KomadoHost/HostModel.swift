@@ -626,9 +626,7 @@ final class HostModel: ObservableObject {
         }
         let route = MediaSessionGate()
         let failed: @Sendable (HostMediaSession.Failure) -> Void = { [weak self] reason in
-            Task { @MainActor [weak self] in
-                if !route.captureEnded { self?.mediaFailed(id: id, reason: reason) }
-            }
+            Task { @MainActor [weak self] in self?.mediaFailed(id: id, reason: reason) }
         }
         mediaGate = route
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
