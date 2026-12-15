@@ -1,7 +1,23 @@
+import CoreMedia
 import XCTest
 @testable import KomadoHost
 
 final class CaptureResolutionTests: XCTestCase {
+    func testRateAndResolutionAreIndependentOfNegotiatedCodec() {
+        let standard = CaptureLimits()
+        XCTAssertTrue(standard.prefersVP8)
+        XCTAssertEqual(standard.frameRate.minimumInterval.seconds, 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(standard.negotiated(sendsVP8: true).maximumMacroblocks, 8160)
+        XCTAssertEqual(standard.negotiated(sendsVP8: false).maximumMacroblocks, 3600)
+        XCTAssertEqual(standard.maximumMacroblocks, 8160)
+        let reduced = CaptureLimits(resolution: .reduced, frameRate: .reduced)
+        XCTAssertFalse(reduced.prefersVP8)
+        for vp8 in [true, false] {
+            XCTAssertEqual(reduced.negotiated(sendsVP8: vp8).maximumMacroblocks, 1620)
+            XCTAssertEqual(reduced.negotiated(sendsVP8: vp8).frameRate.minimumInterval.seconds, 1.0 / 15, accuracy: 1e-9)
+        }
+    }
+
     @MainActor
     func testDimensionsPreserveAspectAndDoNotUpscale() throws {
         let wide = try DisplayCapture.dimensions(width: 3840, height: 2160)

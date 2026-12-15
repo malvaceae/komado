@@ -24,11 +24,13 @@ final class HostMediaSession {
     private var announceTimeout: Task<Void, Never>?
     private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
 
-    var sendsVP8: Bool { videoSender.parameters.codecs.first?.name == "VP8" }
+    let requestedLimits: CaptureLimits
+    var captureLimits: CaptureLimits { requestedLimits.negotiated(sendsVP8: videoSender.parameters.codecs.first?.name == "VP8") }
 
-    init(route: MediaSessionGate, preferVP8: Bool = false, onControl: (@Sendable (ControlInput) -> Void)? = nil,
+    init(route: MediaSessionGate, limits: CaptureLimits = CaptureLimits(), onControl: (@Sendable (ControlInput) -> Void)? = nil,
          onFailure: @escaping @Sendable (Failure) -> Void) throws {
-        let factory = MediaFactory.create(preferVP8: preferVP8)
+        requestedLimits = limits
+        let factory = MediaFactory.create(preferVP8: limits.prefersVP8)
         let audioCapture = AudioCapture()
         guard factory.audioDeviceModule.setManualRenderingMode(true) == 0 else { throw SessionError.creationFailed }
         factory.audioDeviceModule.observer = audioCapture

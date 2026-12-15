@@ -360,7 +360,13 @@ private struct HostView: View {
                         ForEach(CaptureResolution.allCases) { resolution in Text(resolution.label).tag(resolution) }
                     }
                     .frame(maxWidth: 400)
-                    Text("解像度は次に画面共有を開始するときに適用します。")
+                    Picker("最大フレームレート", selection: $model.captureFrameRate) {
+                        ForEach(CaptureFrameRate.allCases, id: \.self) { rate in
+                            Text(verbatim: "\(rate.rawValue) fps").tag(rate)
+                        }
+                    }
+                    .frame(maxWidth: 400)
+                    Text("映像の設定は次の画面共有から適用します。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .toggleStyle(.switch)

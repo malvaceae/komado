@@ -92,6 +92,9 @@ final class HostModel: ObservableObject {
     @Published var captureResolution: CaptureResolution {
         didSet { settings.set(captureResolution.rawValue, forKey: Self.captureResolutionKey) }
     }
+    @Published var captureFrameRate: CaptureFrameRate {
+        didSet { settings.set(captureFrameRate.rawValue, forKey: Self.captureFrameRateKey) }
+    }
     @Published var keepAwakeWhileListening: Bool {
         didSet {
             settings.set(keepAwakeWhileListening, forKey: Self.keepAwakeKey)
@@ -180,6 +183,7 @@ final class HostModel: ObservableObject {
     private static let resumeDeviceKey = "resumeDeviceID"
     private static let restoreListeningKey = "restoreListening"
     private static let captureResolutionKey = "captureResolution"
+    private static let captureFrameRateKey = "captureFrameRate"
 
     convenience init() {
         self.init(identityStore: HostTLSIdentityStore(), registry: PairedDeviceRegistry(),
@@ -203,6 +207,7 @@ final class HostModel: ObservableObject {
         self.resumeDeviceID = settings.string(forKey: Self.resumeDeviceKey).flatMap(UUID.init(uuidString:))
         self.restoreListening = settings.bool(forKey: Self.restoreListeningKey)
         self.captureResolution = settings.string(forKey: Self.captureResolutionKey).flatMap(CaptureResolution.init(rawValue:)) ?? .standard
+        self.captureFrameRate = CaptureFrameRate(rawValue: settings.integer(forKey: Self.captureFrameRateKey)) ?? .standard
         self.keepAwakeWhileListening = settings.bool(forKey: Self.keepAwakeKey)
         self.identityStore = identityStore
         self.registry = registry
@@ -658,6 +663,7 @@ final class HostModel: ObservableObject {
                   running, mediaPreparationID == id else { return }
             mediaCleanup = nil
         }
+        var limits = CaptureLimits(resolution: captureResolution, frameRate: captureFrameRate)
         if let currentConnection = mediaConnection {
             let reason: MediaStop
             if currentConnection == connection {
@@ -667,6 +673,7 @@ final class HostModel: ObservableObject {
                     await server.disconnect(sessionID: connection)
                     return
                 }
+                if let mediaSession { limits = mediaSession.requestedLimits }
                 refreshingWindow = window.target
                 reason = .refreshWindow
             } else {
@@ -725,7 +732,7 @@ final class HostModel: ObservableObject {
             } else {
                 onControl = nil
             }
-            let session = try HostMediaSession(route: route, preferVP8: captureResolution == .standard,
+            let session = try HostMediaSession(route: route, limits: limits,
                                                onControl: onControl, onFailure: failed)
             mediaSession = session
             resumeDeviceID = device.id
@@ -760,8 +767,7 @@ final class HostModel: ObservableObject {
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
                 let previousWindow = self.refreshingWindow
                 self.refreshingWindow = nil
-                let maximumMacroblocks = min(self.captureResolution.maximumMacroblocks,
-                                             session.sendsVP8 ? CaptureResolution.standard.maximumMacroblocks : CaptureResolution.h264Level31Macroblocks)
+                let limits = session.captureLimits
                 let capturesDisplay: Bool
                 switch target {
                 case .window, .windowControl, .application, .applicationControl: capturesDisplay = false
@@ -793,7 +799,7 @@ final class HostModel: ObservableObject {
                     self.sharingApplication = false
                     self.sharingScreen = true
                     captured = try await DisplayCapture.start(display: display, source: session.videoSource, route: route,
-                                                              maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onStopped: onStopped)
+                                                              limits: limits, audio: session.audioCapture, onStopped: onStopped)
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
@@ -823,7 +829,7 @@ final class HostModel: ObservableObject {
                         _ = NSRunningApplication(processIdentifier: application.processID)?.activate(options: [])
                     }
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
-                                                              route: route, maximumMacroblocks: maximumMacroblocks,
+                                                              route: route, limits: limits,
                                                               audio: session.audioCapture, onStopped: onStopped)
                 case let .window(info, processID), let .windowControl(info, processID, _):
                     guard var window = content.windows.first(where: {
@@ -876,7 +882,7 @@ final class HostModel: ObservableObject {
                     self.sharingApplication = false
                     self.sharingScreen = true
                     captured = try await DisplayCapture.start(window: window, displays: content.displays, source: session.videoSource, route: route,
-                                                              maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onLayoutChanged: { [weak self] in
+                                                              limits: limits, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.mediaID == id, !self.captureInvalidated else { return }
                             if let window = self.controlWindow,

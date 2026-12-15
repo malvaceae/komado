@@ -7,6 +7,30 @@ import KomadoCore
 import ScreenCaptureKit
 import LiveKitWebRTC
 
+enum CaptureFrameRate: Int, CaseIterable {
+    case reduced = 15, standard = 30
+
+    var minimumInterval: CMTime { CMTime(value: 1, timescale: CMTimeScale(rawValue)) }
+}
+
+struct CaptureLimits: Equatable {
+    private(set) var maximumMacroblocks: Int
+    let frameRate: CaptureFrameRate
+
+    init(resolution: CaptureResolution = .standard, frameRate: CaptureFrameRate = .standard) {
+        maximumMacroblocks = resolution.maximumMacroblocks
+        self.frameRate = frameRate
+    }
+
+    var prefersVP8: Bool { maximumMacroblocks > CaptureResolution.h264Level31Macroblocks }
+
+    func negotiated(sendsVP8: Bool) -> Self {
+        var result = self
+        if !sendsVP8 { result.maximumMacroblocks = min(maximumMacroblocks, CaptureResolution.h264Level31Macroblocks) }
+        return result
+    }
+}
+
 enum CaptureResolution: String, CaseIterable, Identifiable {
     case standard, reduced
     static let h264Level31Macroblocks = 3600
@@ -73,19 +97,19 @@ final class DisplayCapture {
     }
 
     static func start(display: SCDisplay, source: LKRTCVideoSource, route: MediaSessionGate,
-                      maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
+                      limits: CaptureLimits = CaptureLimits(), audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame) ?? 1,
-                                  maximumMacroblocks: maximumMacroblocks)
+                                  maximumMacroblocks: limits.maximumMacroblocks)
         return try await start(filter: SCContentFilter(display: display, excludingWindows: []),
-                               size: size, source: source, route: route, audio: audio, onStopped: onStopped)
+                               size: size, source: source, route: route, frameRate: limits.frameRate, audio: audio, onStopped: onStopped)
     }
 
     static func start(window: SCWindow, displays: [SCDisplay], source: LKRTCVideoSource, route: MediaSessionGate,
-                      maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
+                      limits: CaptureLimits = CaptureLimits(), audio: AudioCapture? = nil,
                       onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let scale = displayScale(for: window.frame) ?? 1
-        let size = try windowDimensions(frame: window.frame, scale: scale, maximumMacroblocks: maximumMacroblocks)
+        let size = try windowDimensions(frame: window.frame, scale: scale, maximumMacroblocks: limits.maximumMacroblocks)
         let display = displays.first { $0.frame == window.frame }
         // 単一ウインドウ収録はフルスクリーンで子ウインドウの有無により映像の原点が変わる。
         let filter: SCContentFilter
@@ -94,8 +118,8 @@ final class DisplayCapture {
         } else {
             filter = SCContentFilter(desktopIndependentWindow: window)
         }
-        let result = try await start(filter: filter, size: size, source: source, route: route, audio: audio,
-                                     windowResolution: (scale, maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
+        let result = try await start(filter: filter, size: size, source: source, route: route, frameRate: limits.frameRate, audio: audio,
+                                     windowResolution: (scale, limits.maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
         if let display {
             result.fullscreen = (window, display)
             result.usingDisplay = window.isOnScreen
@@ -121,16 +145,16 @@ final class DisplayCapture {
     }
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
-                      route: MediaSessionGate, maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
+                      route: MediaSessionGate, limits: CaptureLimits = CaptureLimits(), audio: AudioCapture? = nil,
                       onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let size = try dimensions(width: display.width, height: display.height, scale: displayScale(for: display.frame) ?? 1,
-                                  maximumMacroblocks: maximumMacroblocks)
+                                  maximumMacroblocks: limits.maximumMacroblocks)
         let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
-        return try await start(filter: filter, size: size, source: source, route: route, audio: audio, onStopped: onStopped)
+        return try await start(filter: filter, size: size, source: source, route: route, frameRate: limits.frameRate, audio: audio, onStopped: onStopped)
     }
 
     private static func start(filter: SCContentFilter, size: (width: Int, height: Int), source: LKRTCVideoSource,
-                              route: MediaSessionGate, audio: AudioCapture?,
+                              route: MediaSessionGate, frameRate: CaptureFrameRate, audio: AudioCapture?,
                               windowResolution: (scale: Double, maximumMacroblocks: Int)? = nil,
                               onLayoutChanged: (@Sendable () -> Void)? = nil,
                               onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
@@ -141,7 +165,7 @@ final class DisplayCapture {
         configuration.width = size.width
         configuration.height = size.height
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        configuration.minimumFrameInterval = frameRate.minimumInterval
         let mapsWindowContent: Bool
         if #available(macOS 14, *), windowResolution != nil {
             if #available(macOS 14.2, *) { configuration.includeChildWindows = true }

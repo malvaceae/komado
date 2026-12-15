@@ -147,7 +147,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         let stoppedUnexpectedly = expectation(description: "capture remains stable")
         stoppedUnexpectedly.isInverted = true
         let capture = try await DisplayCapture.start(display: display, source: source, route: route,
-                                                     maximumMacroblocks: CaptureResolution.reduced.maximumMacroblocks) { _ in stoppedUnexpectedly.fulfill() }
+                                                     limits: CaptureLimits(resolution: .reduced, frameRate: .reduced)) { _ in stoppedUnexpectedly.fulfill() }
         try await Task.sleep(for: .seconds(2))
         XCTAssertNotNil(capture.frameMapping)
         let size = try XCTUnwrap(counter.frameSize)

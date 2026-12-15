@@ -242,15 +242,20 @@ final class HostModelTests: XCTestCase {
         XCTAssertFalse(model.allowAudioSharing)
         XCTAssertFalse(model.keepAwakeWhileListening)
         XCTAssertEqual(model.captureResolution, .standard)
+        XCTAssertEqual(model.captureFrameRate, .standard)
+        model.captureFrameRate = .reduced
         model.captureResolution = .reduced
         XCTAssertEqual(settings.string(forKey: "captureResolution"), "reduced")
         let restored = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
                                  pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(restored.captureResolution, .reduced)
+        XCTAssertEqual(restored.captureFrameRate, .reduced)
+        settings.set(0, forKey: "captureFrameRate")
         settings.set("invalid", forKey: "captureResolution")
         let invalid = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
                                 pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(invalid.captureResolution, .standard)
+        XCTAssertEqual(invalid.captureFrameRate, .standard)
         settings.set("reduced", forKey: "captureResolution")
         model.keepAwakeWhileListening = true
         XCTAssertTrue(settings.bool(forKey: "keepAwakeWhileListening"))
