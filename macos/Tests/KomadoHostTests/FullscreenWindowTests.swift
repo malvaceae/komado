@@ -32,9 +32,55 @@ final class FullscreenWindowTests: DesktopTestCase {
         helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
         helper.arguments = ["-e", """
             import AppKit
+            final class ProbeButton: NSButton {
+                var marked = true
+                var center: CGPoint { CGPoint(x: bounds.width * 0.2, y: bounds.height * 0.45) }
+                override func draw(_ rect: NSRect) {
+                    NSColor.black.setFill()
+                    bounds.fill()
+                    if marked {
+                        NSColor.blue.setFill()
+                        CGRect(x: center.x - 10, y: center.y - 10, width: 20, height: 20).fill()
+                    }
+                }
+                func record(_ name: String) {
+                    guard let window else { return }
+                    let p = window.convertPoint(toScreen: convert(center, to: nil))
+                    let location = [p.x, CGDisplayBounds(CGMainDisplayID()).height - p.y]
+                    try? JSONEncoder().encode(location).write(to: URL(fileURLWithPath: CommandLine.arguments[1] + "/" + name), options: .atomic)
+                }
+            }
             final class ProbeTarget: NSObject {
-                @objc func clicked(_ sender: Any?) {
+                @MainActor func button() -> ProbeButton {
+                    let button = ProbeButton(frame: .zero)
+                    button.target = self
+                    button.action = #selector(clicked(_:))
+                    return button
+                }
+
+                @MainActor @objc func clicked(_ sender: ProbeButton) {
+                    guard let window = sender.window else { return }
+                    if let parent = window.sheetParent {
+                        parent.endSheet(window)
+                        if let original = parent.contentView as? ProbeButton {
+                            original.marked = true
+                            original.needsDisplay = true
+                        }
+                        FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/closed", contents: Data())
+                        return
+                    }
                     FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/clicked", contents: Data())
+                    if #available(macOS 14.2, *) {
+                        sender.marked = false
+                        sender.needsDisplay = true
+                        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 180),
+                                             styleMask: [.titled], backing: .buffered, defer: false)
+                        sheet.isReleasedWhenClosed = false
+                        let marker = button()
+                        sheet.contentView = marker
+                        window.beginSheet(sheet, completionHandler: nil)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { marker.record("sheet") }
+                    }
                 }
             }
             let app = NSApplication.shared; app.setActivationPolicy(.regular)
@@ -55,12 +101,13 @@ final class FullscreenWindowTests: DesktopTestCase {
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.title = "Komado full screen test"
             window.collectionBehavior = [.fullScreenPrimary]
-            window.contentView = NSButton(title: "Click", target: target, action: #selector(ProbeTarget.clicked(_:)))
+            let marker = MainActor.assumeIsolated { target.button() }
+            window.contentView = marker
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             try? String(window.windowNumber).write(toFile: CommandLine.arguments[1] + "/id", atomically: true, encoding: .utf8)
             try? String(normal.windowNumber).write(toFile: CommandLine.arguments[1] + "/normal-id", atomically: true, encoding: .utf8)
             let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: nil) { _ in
-                FileManager.default.createFile(atPath: CommandLine.arguments[1] + "/full", contents: Data())
+                MainActor.assumeIsolated { marker.record("full") }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { window.toggleFullScreen(nil) }
             app.run(); NotificationCenter.default.removeObserver(observer)
@@ -120,20 +167,19 @@ final class FullscreenWindowTests: DesktopTestCase {
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let track = factory.videoTrack(with: source, trackId: "fullscreen-test")
-        let frames = FrameCounter()
-        track.add(frames)
-        defer { track.remove(frames) }
+        let marker = WindowMarkerRenderer()
+        track.add(marker)
+        defer { track.remove(marker) }
         let route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(window: activeWindow, source: source, route: route) { _ in }
+        let capture = try await DisplayCapture.start(window: activeWindow, displays: content.displays, source: source, route: route) { _ in }
         defer { route.close(); Task { try? await capture.stop() } }
         for _ in 0..<50 {
             try input.check()
-            if capture.frameMapping != nil && frames.value > 0 { break }
+            if capture.frameMapping != nil && marker.point != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         let mapping = try XCTUnwrap(capture.frameMapping)
-        XCTAssertGreaterThan(frames.value, 0)
         let currentContent = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let normal = try XCTUnwrap(currentContent.windows.first { $0.windowID == normalID })
         XCTAssertFalse(normal.isOnScreen)
@@ -146,20 +192,42 @@ final class FullscreenWindowTests: DesktopTestCase {
         let current = try XCTUnwrap(safety.currentTarget(in: windows))
         let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: mapping, windows: windows))
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
-        // ウインドウ全体を占めるボタンの左側を押し、画面中央の通知を避ける。
-        let click = PointerClick(sequence: 1, captureRevision: 1, x: 200_000, y: 500_000, button: .left)
-        var validator = PointerClickValidator()
-        let point = try XCTUnwrap(validator.point(for: click, in: geometry, mapping: mapping))
-        let hit = try XCTUnwrap(ControlWindowSnapshot.at(point), "The test button must have a window at the click position")
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
-              safety.permits(point: point, hit: hit, windows: windows) else {
-            XCTFail("The test button is not the active click target")
-            return
+        func clickMarker(_ marker: WindowMarkerRenderer, name: String, sequence: UInt64) throws {
+            let location = try XCTUnwrap(marker.point)
+            let click = PointerClick(sequence: sequence, captureRevision: 1,
+                                     x: UInt32((location.x * 1_000_000).rounded()), y: UInt32((location.y * 1_000_000).rounded()), button: .left)
+            var validator = PointerClickValidator()
+            let point = try XCTUnwrap(validator.point(for: click, in: geometry, mapping: mapping))
+            let expected = try JSONDecoder().decode([CGFloat].self, from: Data(contentsOf: directory.appendingPathComponent(name)))
+            guard expected.count == 2, abs(point.x - expected[0]) <= 1, abs(point.y - expected[1]) <= 1 else {
+                return XCTFail("Marker and click positions differ by more than a point")
+            }
+            let hit = try XCTUnwrap(ControlWindowSnapshot.at(point))
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
+                  hit.processID == helper.processIdentifier, capture.frameMapping == mapping,
+                  safety.permits(point: point, hit: hit, windows: windows) ||
+                    FocusedWindow.overlayOwner(at: point, processID: helper.processIdentifier)?.bounds == current.bounds else {
+                return XCTFail("The test button is not the active click target")
+            }
+            try input.check()
+            XCTAssertTrue(PointerClickDispatcher().click(click, geometry: geometry, mapping: mapping, sessionAllowed: true))
+            input.didClick()
         }
-        try input.check()
-        XCTAssertTrue(PointerClickDispatcher().click(click, geometry: geometry, mapping: mapping, sessionAllowed: true))
-        input.didClick()
+        try clickMarker(marker, name: "full", sequence: 1)
         try await waitForMarker("clicked", seconds: 3)
+        if #available(macOS 14.2, *) {
+            try await waitForMarker("sheet")
+            let sheet = WindowMarkerRenderer()
+            track.add(sheet)
+            defer { track.remove(sheet) }
+            for _ in 0..<50 {
+                try input.check()
+                if sheet.point != nil { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try clickMarker(sheet, name: "sheet", sequence: 2)
+            try await waitForMarker("closed", seconds: 3)
+        }
 
         try input.check()
         let otherSpace = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -171,5 +239,15 @@ final class FullscreenWindowTests: DesktopTestCase {
         XCTAssertEqual(activatedNormal.windowID, normalID)
         XCTAssertTrue(activatedNormal.isOnScreen)
         XCTAssertEqual(FocusedWindow.snapshot()?.bounds, activatedNormal.frame)
+        try await capture.refreshWindowSpace()
+        let background = WindowMarkerRenderer()
+        track.add(background)
+        defer { track.remove(background) }
+        for _ in 0..<50 {
+            try input.check()
+            if background.point != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNotNil(background.point)
     }
 }

@@ -840,7 +840,7 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    captured = try await DisplayCapture.start(window: window, source: session.videoSource, route: route,
+                    captured = try await DisplayCapture.start(window: window, displays: content.displays, source: session.videoSource, route: route,
                                                               maximumMacroblocks: maximumMacroblocks, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.mediaID == id, !self.captureInvalidated else { return }
@@ -1088,13 +1088,17 @@ final class HostModel: ObservableObject {
         guard let connection = connectedSession else { screenMonitor = nil; return }
         let id = mediaID, route = mediaGate
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
-            if change != .configurationChanged { route?.close() }
+            if change == .displayUnavailable || change == .inactiveSession { route?.close() }
             Task { @MainActor [weak self] in
                 guard let self, self.connectedSession == connection else { return }
                 switch change {
                 case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
                 case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
                 case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
+                case .activeSpaceChanged:
+                    guard self.mediaID == id, !self.captureInvalidated else { return }
+                    do { try await self.capture?.refreshWindowSpace() }
+                    catch { await self.screenConfigurationChanged(id: id, stopped: .failed) }
                 }
             }
         }

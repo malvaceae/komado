@@ -332,7 +332,7 @@ final class WindowActionsTests: DesktopTestCase {
         XCTAssertTrue(restored.info.onScreen)
         let factory = MediaFactory.create(), route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(window: window, source: factory.videoSource(forScreenCast: true), route: route) { _ in }
+        let capture = try await DisplayCapture.start(window: window, displays: content.displays, source: factory.videoSource(forScreenCast: true), route: route) { _ in }
         for _ in 0..<50 {
             if capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))

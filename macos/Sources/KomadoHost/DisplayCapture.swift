@@ -28,7 +28,7 @@ enum CaptureResolution: String, CaseIterable, Identifiable {
 @MainActor
 final class DisplayCapture {
     enum CaptureError: Error {
-        case permissionRequired, invalidDimensions, targetUnavailable, startTimedOut, audioUpdateTimedOut
+        case permissionRequired, invalidDimensions, targetUnavailable, startTimedOut, audioUpdateTimedOut, filterUpdateTimedOut
     }
     enum StopReason: Sendable {
         case sourceUnavailable, audioUnavailable, userStopped, permissionRequired, failed
@@ -55,6 +55,9 @@ final class DisplayCapture {
     private let windowResolution: (scale: Double, maximumMacroblocks: Int)?
     private var stopped = false
     private var audioOutputAdded = false
+    private var fullscreen: (window: SCWindow, display: SCDisplay)?
+    private var usingDisplay = false
+    private var updatingFilter = false
     var frameMapping: CaptureFrameMapping? {
         guard let layout = bridge.activeLayout, windowResolution == nil || !layout.changed else { return nil }
         return layout.current
@@ -78,14 +81,43 @@ final class DisplayCapture {
                                size: size, source: source, route: route, audio: audio, onStopped: onStopped)
     }
 
-    static func start(window: SCWindow, source: LKRTCVideoSource, route: MediaSessionGate,
+    static func start(window: SCWindow, displays: [SCDisplay], source: LKRTCVideoSource, route: MediaSessionGate,
                       maximumMacroblocks: Int = CaptureResolution.standard.maximumMacroblocks, audio: AudioCapture? = nil,
                       onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         let scale = displayScale(for: window.frame) ?? 1
         let size = try windowDimensions(frame: window.frame, scale: scale, maximumMacroblocks: maximumMacroblocks)
-        return try await start(filter: SCContentFilter(desktopIndependentWindow: window),
-                               size: size, source: source, route: route, audio: audio,
-                               windowResolution: (scale, maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
+        let display = displays.first { $0.frame == window.frame }
+        // 単一ウインドウ収録はフルスクリーンで子ウインドウの有無により映像の原点が変わる。
+        let filter: SCContentFilter
+        if let display, window.isOnScreen {
+            filter = SCContentFilter(display: display, including: [window])
+        } else {
+            filter = SCContentFilter(desktopIndependentWindow: window)
+        }
+        let result = try await start(filter: filter, size: size, source: source, route: route, audio: audio,
+                                     windowResolution: (scale, maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
+        if let display {
+            result.fullscreen = (window, display)
+            result.usingDisplay = window.isOnScreen
+        }
+        return result
+    }
+
+    func refreshWindowSpace() async throws {
+        guard let (window, display) = fullscreen, !updatingFilter else { return }
+        updatingFilter = true
+        defer { updatingFilter = false }
+        while !stopped, let windows = ControlWindowSnapshot.onScreen() {
+            let visible = windows.contains { $0.id == window.windowID && $0.processID == window.owningApplication?.processID && $0.bounds == display.frame }
+            guard visible != usingDisplay else { return }
+            let filter = visible ? SCContentFilter(display: display, including: [window])
+                                 : SCContentFilter(desktopIndependentWindow: window)
+            try await Self.captureCompletion(timeoutError: .filterUpdateTimedOut) {
+                stream.updateContentFilter(filter, completionHandler: $0)
+            }
+            usingDisplay = visible
+            try Task.checkCancellation()
+        }
     }
 
     static func start(application: SCRunningApplication, display: SCDisplay, source: LKRTCVideoSource,
@@ -111,18 +143,11 @@ final class DisplayCapture {
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         let mapsWindowContent: Bool
-        if #available(macOS 14, *), filter.style == .window {
+        if #available(macOS 14, *), windowResolution != nil {
             if #available(macOS 14.2, *) { configuration.includeChildWindows = true }
-            // 影が映像に含まれると、ウインドウの境界に合わせた入力座標がずれる。
+            // 収録中にデスクトップが切り替わっても影を座標の基準に含めない。
             configuration.ignoreShadowsSingleWindow = true
-            let bounds = filter.contentRect
-            if NSScreen.screens.contains(where: { screen in
-                guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return false }
-                return CGDisplayBounds(id) == bounds
-            }) {
-                // フルスクリーンの収録には、ウインドウの上に画面外の余白が付く場合がある。
-                configuration.sourceRect = CGRect(origin: .zero, size: bounds.size)
-            }
+            configuration.ignoreShadowsDisplay = true
             mapsWindowContent = true
         } else {
             mapsWindowContent = false

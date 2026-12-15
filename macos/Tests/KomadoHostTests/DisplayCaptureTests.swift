@@ -42,8 +42,10 @@ final class DisplayCaptureTests: DesktopTestCase {
         window.display()
         let windowID = CGWindowID(window.windowNumber)
         var target: SCWindow?
+        var displays: [SCDisplay] = []
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            displays = content.displays
             target = content.windows.first { $0.windowID == windowID }
             if target != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -57,7 +59,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         defer { track.remove(renderer) }
         let route = MediaSessionGate()
         route.connected()
-        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { _ in }
+        let capture = try await DisplayCapture.start(window: capturedWindow, displays: displays, source: source, route: route) { _ in }
         if let sheet {
             window.beginSheet(sheet, completionHandler: nil)
             // シートの表示アニメーションが終わってから座標を測る目印を描画する。
@@ -86,8 +88,10 @@ final class DisplayCaptureTests: DesktopTestCase {
         let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
+        var displays: [SCDisplay] = []
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            displays = content.displays
             target = content.windows.first { $0.windowID == CGWindowID(window.windowNumber) }
             if target != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -101,7 +105,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         let route = MediaSessionGate()
         let capturedWindow = try XCTUnwrap(target)
         let audio = AudioCapture()
-        let starting = Task { try await DisplayCapture.start(window: capturedWindow, source: source, route: route, audio: audio) { _ in } }
+        let starting = Task { try await DisplayCapture.start(window: capturedWindow, displays: displays, source: source, route: route, audio: audio) { _ in } }
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(counter.value, 0)
         route.connected()
@@ -165,8 +169,10 @@ final class DisplayCaptureTests: DesktopTestCase {
         let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
+        var displays: [SCDisplay] = []
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            displays = content.displays
             target = content.windows.first {
                 $0.windowID == CGWindowID(window.windowNumber) && $0.frame.width > 1 && $0.frame.height > 1
             }
@@ -183,7 +189,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         let route = MediaSessionGate()
         route.connected()
         let stopped = expectation(description: "closed window stops capture")
-        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route) { _ in stopped.fulfill() }
+        let capture = try await DisplayCapture.start(window: capturedWindow, displays: displays, source: source, route: route) { _ in stopped.fulfill() }
         try await Task.sleep(for: .seconds(2))
         XCTAssertGreaterThan(counter.value, 0)
         let lateViewer = FrameCounter()
@@ -208,8 +214,10 @@ final class DisplayCaptureTests: DesktopTestCase {
         let window = try makeWindow()
         defer { window.close() }
         var target: SCWindow?
+        var displays: [SCDisplay] = []
         for _ in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            displays = content.displays
             target = content.windows.first {
                 $0.windowID == CGWindowID(window.windowNumber) && $0.frame.width > 1 && $0.frame.height > 1
             }
@@ -224,7 +232,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         let layout = expectation(description: "Initial and resized frame layout")
         layout.expectedFulfillmentCount = 2
         layout.assertForOverFulfill = false
-        let capture = try await DisplayCapture.start(window: capturedWindow, source: source, route: route, onLayoutChanged: {
+        let capture = try await DisplayCapture.start(window: capturedWindow, displays: displays, source: source, route: route, onLayoutChanged: {
             layout.fulfill()
         }) { _ in }
         for _ in 0..<50 {
@@ -273,7 +281,7 @@ private final class WindowMarkerView: NSView {
     }
 }
 
-private final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
+final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var detected: CGPoint?
     var point: CGPoint? { lock.withLock { detected } }

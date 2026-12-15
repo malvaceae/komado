@@ -17,13 +17,14 @@ final class ScreenEnvironmentMonitorTests: XCTestCase {
         var monitor: ScreenEnvironmentMonitor? = ScreenEnvironmentMonitor(workspace: workspace, application: application) { changes.append($0) }
         XCTAssertNotNil(monitor)
         workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         workspace.post(name: NSWorkspace.willPowerOffNotification, object: nil)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
         let expected: [ScreenEnvironmentMonitor.Change] = [
-            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable, .configurationChanged, .inactiveSession,
+            .inactiveSession, .activeSpaceChanged, .displayUnavailable, .displayUnavailable, .displayUnavailable, .configurationChanged, .inactiveSession,
         ]
         XCTAssertEqual(changes.values, expected)
         monitor = nil
