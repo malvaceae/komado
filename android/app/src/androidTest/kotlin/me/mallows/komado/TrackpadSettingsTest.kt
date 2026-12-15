@@ -15,12 +15,13 @@ class TrackpadSettingsTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "komado-test-trackpad-${UUID.randomUUID()}"
         try {
-            val settings = TrackpadSettings(context, name)
+            val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+            val settings = TrackpadSettings(preferences)
             assertEquals(TrackpadSettings.Values(100, 100), settings.load())
             settings.save(TrackpadSettings.Values(150, 50))
-            assertEquals(TrackpadSettings.Values(150, 50), TrackpadSettings(context, name).load())
+            assertEquals(TrackpadSettings.Values(150, 50), TrackpadSettings(preferences).load())
             assertThrows(IllegalArgumentException::class.java) { settings.save(TrackpadSettings.Values(49, 100)) }
-            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+            preferences.edit()
                 .putString("cursor", "invalid").putInt("scroll", 999).commit()
             assertEquals(TrackpadSettings.Values(100, 200), settings.load())
         } finally { context.deleteSharedPreferences(name) }

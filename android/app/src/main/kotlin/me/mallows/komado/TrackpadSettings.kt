@@ -1,11 +1,13 @@
 package me.mallows.komado
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 
-internal class TrackpadSettings(context: Context, name: String = "trackpad_settings") {
+internal class TrackpadSettings(private val preferences: SharedPreferences) {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("trackpad_settings", Context.MODE_PRIVATE))
+
     data class Values(val cursor: Int, val scroll: Int)
-    private val preferences = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     fun load(): Values = Values(runCatching { preferences.getInt("cursor", 100) }.getOrDefault(100).coerceIn(50, 200),
                                runCatching { preferences.getInt("scroll", 100) }.getOrDefault(100).coerceIn(50, 200))
