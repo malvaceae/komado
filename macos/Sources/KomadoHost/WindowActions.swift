@@ -41,7 +41,6 @@ enum WindowActions {
             guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &value) == .success,
                   let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
             let button = value as! AXUIElement
-            AXUIElementSetMessagingTimeout(button, windowAccessibilityTimeout)
             return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
         }
     }

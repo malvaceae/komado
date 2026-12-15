@@ -10,7 +10,7 @@ struct ApplicationSelection: Sendable {
 enum ApplicationCatalog {
     static func all() async throws -> [ApplicationSelection] {
         var ids = Set<UInt32>()
-        let values = try await WindowCatalog.all().compactMap { window -> ApplicationSelection? in
+        let values = try await WindowCatalog.all(keepingAccessibilityReferences: false).compactMap { window -> ApplicationSelection? in
             let id = window.info.applicationID
             guard ids.insert(id).inserted else { return nil }
             return ApplicationSelection(info: ApplicationInfo(id: id, name: window.info.application),
@@ -20,7 +20,7 @@ enum ApplicationCatalog {
     }
 
     static func matches(_ expected: ApplicationSelection) async throws -> Bool {
-        try await WindowCatalog.all().contains {
+        try await WindowCatalog.all(keepingAccessibilityReferences: false).contains {
             $0.info.applicationID == expected.info.id && $0.bundleIdentifier == expected.bundleIdentifier
         }
     }

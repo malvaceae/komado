@@ -630,7 +630,7 @@ final class HostModel: ObservableObject {
                       NSRunningApplication(processIdentifier: processID)?.isTerminated == false,
                       let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
                 else { return }
-                if (try? WindowCatalog.shareableWindows(for: processID, among: content.windows).isEmpty) == false { return }
+                if (try? await WindowCatalog.shareableWindows(for: processID, among: content.windows).isEmpty) == false { return }
             }
         }
         let deadline = Task {
@@ -786,7 +786,8 @@ final class HostModel: ObservableObject {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
                     }) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     let pid = application.processID
-                    var windows = try WindowCatalog.shareableWindows(for: pid, among: content.windows)
+                    var windows = try await WindowCatalog.shareableWindows(for: pid, among: content.windows)
+                    guard self.mediaID == id, !Task.isCancelled else { return }
                     if target.isControl, !windows.contains(where: \.isOnScreen),
                        let candidate = windows.first(where: { $0.windowID == self.selectedAppWindow?.id }) ?? windows.first,
                        let visible = try await FocusedWindow.bringOnScreen(candidate, windows: content.windows,
@@ -954,7 +955,8 @@ final class HostModel: ObservableObject {
                 guard let self, !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                 guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false) else { continue }
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                guard let windows = try? WindowCatalog.shareableWindows(for: processID, among: content.windows) else { continue }
+                guard let windows = try? await WindowCatalog.shareableWindows(for: processID, among: content.windows) else { continue }
+                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                 let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays)
                 if display != self.captureDisplay {
                     self.applicationWindowWatch = nil

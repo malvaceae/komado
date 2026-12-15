@@ -113,20 +113,53 @@ final class WindowCatalogTests: XCTestCase {
         XCTAssertTrue(healthyIsListed)
 
         let pid = helper.processIdentifier
-        XCTAssertEqual(kill(pid, SIGSTOP), 0)
-        let unfreeze = DispatchWorkItem { if helper.isRunning { _ = kill(pid, SIGCONT) } }
+        var helpers = [helper]
+        defer {
+            for other in helpers.dropFirst() where other.isRunning {
+                _ = kill(other.processIdentifier, SIGCONT)
+                other.terminate()
+                other.waitUntilExit()
+            }
+        }
+        for index in 1...2 {
+            let other = Process()
+            other.executableURL = helper.executableURL
+            other.arguments = Array(try XCTUnwrap(helper.arguments).dropLast()) + [directory.appending(path: "move-\(index)").path]
+            try other.run()
+            helpers.append(other)
+        }
+        let pids = Set(helpers.map(\.processIdentifier))
+        for _ in 0..<100 {
+            catalog = try await WindowCatalog.all()
+            if pids.isSubset(of: Set(catalog.map(\.processID))) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(pids.isSubset(of: Set(catalog.map(\.processID))))
+        let running = helpers
+        let unfreeze = DispatchWorkItem {
+            for app in running where app.isRunning { _ = kill(app.processIdentifier, SIGCONT) }
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: unfreeze)
         defer {
             unfreeze.cancel()
-            _ = kill(pid, SIGCONT)
+            for app in running where app.isRunning { _ = kill(app.processIdentifier, SIGCONT) }
         }
+        for app in running { XCTAssertEqual(kill(app.processIdentifier, SIGSTOP), 0) }
         let started = ContinuousClock.now
+        let responsive = Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(100))
+            return started.duration(to: .now)
+        }
         let whileUnresponsive = try await WindowCatalog.all()
-        XCTAssertLessThan(started.duration(to: .now), .seconds(3))
+        let duration = started.duration(to: .now)
+        let mainDelay = try await responsive.value
+        XCTAssertLessThan(duration, .seconds(3))
+        XCTAssertLessThan(mainDelay, .seconds(1))
+        XCTAssertTrue(pids.isDisjoint(with: Set(whileUnresponsive.map(\.processID))))
         XCTAssertTrue(whileUnresponsive.contains { $0.info.id == healthyID })
         XCTAssertFalse(whileUnresponsive.contains { $0.info.id == standardID })
 
-        XCTAssertEqual(kill(pid, SIGCONT), 0)
+        for app in running { XCTAssertEqual(kill(app.processIdentifier, SIGCONT), 0) }
         let afterRecovery = try await WindowCatalog.all()
         XCTAssertTrue(afterRecovery.contains { $0.info.id == standardID })
         XCTAssertFalse(afterRecovery.contains { $0.info.id == overlayID })
@@ -137,7 +170,8 @@ final class WindowCatalogTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
-        XCTAssertEqual(try WindowCatalog.shareableWindows(for: pid, among: [standard]).map(\.windowID), [standardID])
+        let shareable = try await WindowCatalog.shareableWindows(for: pid, among: [standard])
+        XCTAssertEqual(shareable.map(\.windowID), [standardID])
     }
 
     @MainActor

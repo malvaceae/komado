@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import KomadoCore
 import SwiftUI
 
@@ -6,6 +7,11 @@ import SwiftUI
 struct KomadoHostApp: App {
     @StateObject private var model = HostModel()
     @Environment(\.openWindow) private var openWindow
+
+    init() {
+        // 子要素やメニューの問い合わせにも、このプロセスの既定の応答期限を適用する。
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), windowAccessibilityTimeout)
+    }
 
     var body: some Scene {
         MenuBarExtra {
