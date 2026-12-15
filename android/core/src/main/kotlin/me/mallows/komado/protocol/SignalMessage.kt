@@ -1,13 +1,6 @@
 package me.mallows.komado.protocol
 
-import android.util.Base64
-import android.util.JsonReader
-import android.util.JsonToken
-import android.util.JsonWriter
-import java.io.StringReader
-import java.io.StringWriter
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
+import java.util.Base64
 import java.util.UUID
 
 data class DisplayInfo(val id: Long, val width: Int, val height: Int, val name: String)
@@ -82,23 +75,8 @@ object SignalMessageCodec {
     class MessageException : Exception("Invalid signaling message")
 
     fun decode(payload: ByteArray): SignalMessage {
-        if (payload.size !in 1..SignalFrame.MAXIMUM_PAYLOAD) throw MessageException()
+        val fields = MessageFields.decode(payload, null, 2..258, SignalFrame.MAXIMUM_PAYLOAD) ?: throw MessageException()
         try {
-            val text = Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(payload)).toString()
-            val fields = mutableListOf<String>()
-            JsonReader(StringReader(text)).use { reader ->
-                reader.isLenient = false
-                reader.beginArray()
-                while (reader.hasNext()) {
-                    if (fields.size == 258 || reader.peek() != JsonToken.STRING) throw MessageException()
-                    fields.add(reader.nextString())
-                }
-                reader.endArray()
-                if (reader.peek() != JsonToken.END_DOCUMENT) throw MessageException()
-            }
-            if (fields.size < 2 || fields[0] != "1") throw MessageException()
             return when (fields[1]) {
                 "pair" -> {
                     if (fields.size != 5 || !validName(fields[2])) throw MessageException()
@@ -304,15 +282,13 @@ object SignalMessageCodec {
                 }
                 else -> throw MessageException()
             }
-        } catch (_: MessageException) {
-            throw MessageException()
         } catch (_: Exception) {
             throw MessageException()
         }
     }
 
     fun encode(message: SignalMessage): ByteArray {
-        fun b64(data: ByteArray) = Base64.encodeToString(data, Base64.NO_WRAP)
+        fun b64(data: ByteArray) = Base64.getEncoder().encodeToString(data)
         val fields = when (message) {
             is SignalMessage.Pair -> {
                 if (!validName(message.name) || message.invitation.size != 32 || message.publicKeyDER.size !in 1..128) throw MessageException()
@@ -395,15 +371,7 @@ object SignalMessageCodec {
                 listOf("1", "answer", message.sdp)
             }
         }
-        val output = StringWriter()
-        JsonWriter(output).use { writer ->
-            writer.beginArray()
-            fields.forEach { writer.value(it) }
-            writer.endArray()
-        }
-        val bytes = output.toString().toByteArray(Charsets.UTF_8)
-        decode(bytes)
-        return bytes
+        return MessageFields.encode(fields).also { decode(it) }
     }
 
     private fun validName(name: String): Boolean {
@@ -413,13 +381,11 @@ object SignalMessageCodec {
             String(bytes, Charsets.UTF_8) == name && name.none { it.isISOControl() }
     }
 
-    private fun positiveInteger(value: String, maximum: Long): Long {
-        if (value.isEmpty() || value.length > 10 || value.startsWith('0') || value.any { it !in '0'..'9' }) throw MessageException()
-        return value.toLongOrNull()?.takeIf { it in 1..maximum } ?: throw MessageException()
-    }
+    private fun positiveInteger(value: String, maximum: Long): Long =
+        MessageFields.integer(value, 1L..maximum) ?: throw MessageException()
 
     private fun nonnegativeInteger(value: String, maximum: Long): Long =
-        if (value == "0") 0 else positiveInteger(value, maximum)
+        MessageFields.integer(value, 0L..maximum) ?: throw MessageException()
 
     private fun validCatalogLabel(value: String): Boolean {
         val bytes = value.toByteArray(Charsets.UTF_8)
@@ -441,8 +407,8 @@ object SignalMessageCodec {
 
     private fun decodeBase64(value: String, size: IntRange): ByteArray {
         if (value.length > ((size.last + 2) / 3) * 4) throw MessageException()
-        val decoded = Base64.decode(value, Base64.NO_WRAP)
-        if (decoded.size !in size || Base64.encodeToString(decoded, Base64.NO_WRAP) != value) throw MessageException()
+        val decoded = Base64.getDecoder().decode(value)
+        if (decoded.size !in size || Base64.getEncoder().encodeToString(decoded) != value) throw MessageException()
         return decoded
     }
 }

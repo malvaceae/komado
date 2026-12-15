@@ -6,7 +6,7 @@ enum class InputBlocked(private val command: String) {
 
     companion object {
         fun decode(data: ByteArray): InputBlocked? {
-            val fields = ControlFields.decode(data, null, 2..2, 128) ?: return null
+            val fields = MessageFields.decode(data, null, 2..2, 128) ?: return null
             return entries.firstOrNull { it.command == fields[1] }
         }
     }

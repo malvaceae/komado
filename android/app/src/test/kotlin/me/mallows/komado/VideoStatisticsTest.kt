@@ -1,13 +1,10 @@
 package me.mallows.komado
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import org.junit.runner.RunWith
 import org.webrtc.RTCStats
 
-@RunWith(AndroidJUnit4::class)
 class VideoStatisticsTest {
     private fun stat(type: String, id: String, values: Map<String, Any>) = RTCStats(1, type, id, values)
 

@@ -2,7 +2,7 @@ package me.mallows.komado
 
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
-import me.mallows.komado.protocol.PointerClickCodec
+import me.mallows.komado.protocol.MAX_CONTROL_SEQUENCE
 import java.text.BreakIterator
 import java.util.Locale
 
@@ -10,10 +10,10 @@ internal const val MAX_COMMITTED_TEXT_BYTES = 1024 * 1024
 
 internal class ControlSequence(initial: Long = 0) {
     private var last = initial
-    init { require(initial in 0..PointerClickCodec.MAX_SEQUENCE) }
+    init { require(initial in 0..MAX_CONTROL_SEQUENCE) }
 
     @Synchronized fun reserve(count: Int): LongRange? {
-        if (count <= 0 || count.toLong() > PointerClickCodec.MAX_SEQUENCE - last) return null
+        if (count <= 0 || count.toLong() > MAX_CONTROL_SEQUENCE - last) return null
         val start = last + 1
         last += count
         return start..last
@@ -24,7 +24,7 @@ internal class ControlSequence(initial: Long = 0) {
 
 internal class CommittedTextMapper(private val sequence: ControlSequence) {
     fun messages(text: String, captureRevision: Long?): List<KeyboardText>? {
-        val revision = captureRevision?.takeIf { it in 1..PointerClickCodec.MAX_SEQUENCE } ?: return null
+        val revision = captureRevision?.takeIf { it in 1..MAX_CONTROL_SEQUENCE } ?: return null
         if (text.length !in 1..MAX_COMMITTED_TEXT_BYTES) return null
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
         val bytes = normalized.toByteArray(Charsets.UTF_8)

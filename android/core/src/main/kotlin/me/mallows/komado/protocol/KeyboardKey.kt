@@ -1,8 +1,5 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonWriter
-import java.io.StringWriter
-
 enum class SpecialKey {
     BACKSPACE, DELETE, ENTER, KEYPADENTER, TAB, ESCAPE, LEFT, RIGHT, UP, DOWN, HOME, END, PAGEUP, PAGEDOWN, COMMA, PERIOD, SLASH,
     SPACE, MINUS, EQUAL, LEFTBRACKET, RIGHTBRACKET, BACKSLASH, SEMICOLON, APOSTROPHE, GRAVE,
@@ -18,22 +15,20 @@ object KeyboardKeyCodec {
     class MessageException : Exception("Invalid special key message")
 
     fun decode(data: ByteArray): KeyboardKey {
-        val fields = ControlFields.decode(data, "keyboard.key", 6..6, 1024) ?: throw MessageException()
-        val sequence = ControlFields.sequence(fields[2]) ?: throw MessageException()
-        val revision = ControlFields.sequence(fields[3]) ?: throw MessageException()
+        val fields = MessageFields.decode(data, "keyboard.key", 6..6, 1024) ?: throw MessageException()
+        val sequence = MessageFields.sequence(fields[2]) ?: throw MessageException()
+        val revision = MessageFields.sequence(fields[3]) ?: throw MessageException()
         val key = SpecialKey.entries.firstOrNull { it.name.lowercase() == fields[4] } ?: throw MessageException()
-        val modifiers = ControlFields.integer(fields[5], 0L..15L) ?: throw MessageException()
+        val modifiers = MessageFields.integer(fields[5], 0L..15L) ?: throw MessageException()
         return KeyboardKey(sequence, revision, key, modifiers.toInt())
     }
 
     fun encode(message: KeyboardKey): ByteArray {
-        if (message.sequence !in 1..PointerClickCodec.MAX_SEQUENCE || message.captureRevision !in 1..PointerClickCodec.MAX_SEQUENCE ||
+        if (message.sequence !in 1..MAX_CONTROL_SEQUENCE || message.captureRevision !in 1..MAX_CONTROL_SEQUENCE ||
             message.modifiers !in 0..15) throw MessageException()
-        val output = StringWriter()
-        JsonWriter(output).use { writer ->
-            writer.beginArray().value("1").value("keyboard.key").value(message.sequence.toString())
-                .value(message.captureRevision.toString()).value(message.key.name.lowercase()).value(message.modifiers.toString()).endArray()
-        }
-        return output.toString().toByteArray(Charsets.UTF_8).also { if (it.size > 1024) throw MessageException() }
+        return MessageFields.encode(listOf(
+            "1", "keyboard.key", message.sequence.toString(), message.captureRevision.toString(),
+            message.key.name.lowercase(), message.modifiers.toString()
+        ))
     }
 }

@@ -1,15 +1,12 @@
 package me.mallows.komado
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.mallows.komado.protocol.KeyboardText
-import me.mallows.komado.protocol.PointerClickCodec
+import me.mallows.komado.protocol.MAX_CONTROL_SEQUENCE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
 
-@RunWith(AndroidJUnit4::class)
 class ControlSequenceTest {
     @Test fun sharesOrderBetweenClicksAndCommittedText() {
         val sequence = ControlSequence()
@@ -44,9 +41,9 @@ class ControlSequenceTest {
         assertNull(mapper.messages("\ud800", 1))
         assertEquals(1L, sequence.next())
 
-        val nearEnd = ControlSequence(PointerClickCodec.MAX_SEQUENCE - 1)
+        val nearEnd = ControlSequence(MAX_CONTROL_SEQUENCE - 1)
         assertNull(CommittedTextMapper(nearEnd).messages("a".repeat(513), 1))
-        assertEquals(PointerClickCodec.MAX_SEQUENCE, nearEnd.next())
+        assertEquals(MAX_CONTROL_SEQUENCE, nearEnd.next())
     }
 
     @Test fun acceptsMaximumLengthText() {
@@ -67,8 +64,8 @@ class ControlSequenceTest {
     }
 
     @Test fun refusesSequenceOverflow() {
-        val sequence = ControlSequence(PointerClickCodec.MAX_SEQUENCE - 1)
-        assertEquals(PointerClickCodec.MAX_SEQUENCE, sequence.next())
+        val sequence = ControlSequence(MAX_CONTROL_SEQUENCE - 1)
+        assertEquals(MAX_CONTROL_SEQUENCE, sequence.next())
         assertNull(sequence.next())
     }
 }

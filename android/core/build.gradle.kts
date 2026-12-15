@@ -14,6 +14,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.code.gson:gson:2.15.0")
     testImplementation(kotlin("test-junit"))
 }
 

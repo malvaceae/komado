@@ -1,8 +1,5 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonWriter
-import java.io.StringWriter
-
 sealed interface ClipboardOperation {
     data object Get : ClipboardOperation
     data object Prepare : ClipboardOperation
@@ -39,8 +36,8 @@ object ClipboardCodec {
 
     fun decodeRequest(data: ByteArray): ClipboardRequest {
         val f = fields(data)
-        val sequence = ControlFields.sequence(f[2]) ?: throw MessageException()
-        val revision = ControlFields.sequence(f[3]) ?: throw MessageException()
+        val sequence = MessageFields.sequence(f[2]) ?: throw MessageException()
+        val revision = MessageFields.sequence(f[3]) ?: throw MessageException()
         return when {
             f[1] == "clipboard.get" && f.size == 4 -> ClipboardRequest(sequence, revision, ClipboardOperation.Get)
             f[1] == "clipboard.prepare" && f.size == 4 -> ClipboardRequest(sequence, revision, ClipboardOperation.Prepare)
@@ -54,7 +51,7 @@ object ClipboardCodec {
     }
 
     fun encodeRequest(value: ClipboardRequest): ByteArray {
-        if (value.sequence !in 1..PointerClickCodec.MAX_SEQUENCE || value.captureRevision !in 1..PointerClickCodec.MAX_SEQUENCE ||
+        if (value.sequence !in 1..MAX_CONTROL_SEQUENCE || value.captureRevision !in 1..MAX_CONTROL_SEQUENCE ||
             (value.operation is ClipboardOperation.Set && !validText(value.operation.text)) ||
             (value.operation is ClipboardOperation.AutoSet && !validText(value.operation.text))) throw MessageException()
         val fields = mutableListOf("1", "", value.sequence.toString(), value.captureRevision.toString())
@@ -67,13 +64,13 @@ object ClipboardCodec {
             ClipboardOperation.AutoPrepare -> fields[1] = "clipboard.auto.prepare"
             is ClipboardOperation.AutoSet -> { fields[1] = "clipboard.auto.set"; fields.add(operation.text) }
         }
-        return encode(fields).also { if (decodeRequest(it) != value) throw MessageException() }
+        return MessageFields.encode(fields).also { if (it.size > MAX_MESSAGE_BYTES) throw MessageException() }
     }
 
     fun decodeResponse(data: ByteArray): ClipboardResponse {
         val f = fields(data)
         if (f[1] != "clipboard.result") throw MessageException()
-        val sequence = ControlFields.sequence(f[2]) ?: throw MessageException()
+        val sequence = MessageFields.sequence(f[2]) ?: throw MessageException()
         val result = when {
             f[3] == "ok" && f.size == 4 -> ClipboardResult.Ok
             f[3] == "ready" && f.size == 4 -> ClipboardResult.Ready
@@ -89,7 +86,7 @@ object ClipboardCodec {
     }
 
     fun encodeResponse(value: ClipboardResponse): ByteArray {
-        if (value.sequence !in 1..PointerClickCodec.MAX_SEQUENCE ||
+        if (value.sequence !in 1..MAX_CONTROL_SEQUENCE ||
             (value.result is ClipboardResult.Text && !validText(value.result.value))) throw MessageException()
         val fields = mutableListOf("1", "clipboard.result", value.sequence.toString())
         when (val result = value.result) {
@@ -102,15 +99,9 @@ object ClipboardCodec {
             ClipboardResult.Changed -> fields.add("changed")
             is ClipboardResult.Text -> { fields.add("text"); fields.add(result.value) }
         }
-        return encode(fields).also { if (decodeResponse(it) != value) throw MessageException() }
+        return MessageFields.encode(fields).also { if (it.size > MAX_MESSAGE_BYTES) throw MessageException() }
     }
 
     private fun fields(data: ByteArray): List<String> =
-        ControlFields.decode(data, null, 4..5, MAX_MESSAGE_BYTES) ?: throw MessageException()
-
-    private fun encode(fields: List<String>): ByteArray {
-        val output = StringWriter()
-        JsonWriter(output).use { writer -> writer.beginArray(); fields.forEach(writer::value); writer.endArray() }
-        return output.toString().toByteArray(Charsets.UTF_8).also { if (it.size > MAX_MESSAGE_BYTES) throw MessageException() }
-    }
+        MessageFields.decode(data, null, 4..5, MAX_MESSAGE_BYTES) ?: throw MessageException()
 }

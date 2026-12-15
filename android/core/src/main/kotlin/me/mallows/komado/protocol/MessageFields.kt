@@ -1,15 +1,30 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonReader
-import android.util.JsonToken
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
 import java.io.StringReader
+import java.io.StringWriter
 
-internal object ControlFields {
+const val MAX_CONTROL_SEQUENCE = 9_007_199_254_740_991L
+
+internal object MessageFields {
+    fun encode(fields: List<String>): ByteArray {
+        val output = StringWriter()
+        JsonWriter(output).use { writer ->
+            writer.beginArray()
+            fields.forEach(writer::value)
+            writer.endArray()
+        }
+        return output.toString().encodeToByteArray()
+    }
+
     fun decode(data: ByteArray, type: String?, count: IntRange, limit: Int): List<String>? {
         if (data.size !in 1..limit) return null
         return try {
             JsonReader(StringReader(data.decodeToString(throwOnInvalidSequence = true))).use { reader ->
-                reader.isLenient = false
+                reader.strictness = Strictness.STRICT
                 reader.beginArray()
                 val fields = ArrayList<String>(count.last)
                 while (reader.hasNext()) {
@@ -23,7 +38,7 @@ internal object ControlFields {
         } catch (_: Exception) { null }
     }
 
-    fun sequence(value: String): Long? = integer(value, 1..PointerClickCodec.MAX_SEQUENCE)
+    fun sequence(value: String): Long? = integer(value, 1..MAX_CONTROL_SEQUENCE)
 
     fun integer(value: String, range: LongRange): Long? {
         if (value.length > 16) return null
