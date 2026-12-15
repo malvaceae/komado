@@ -27,7 +27,7 @@ KomadoはMacをホスト、Android端末をクライアントとして使うア�
 開発環境で変更箇所に合うテストを実行する。Macのテストには `swift test --package-path macos`、Androidの単体テストとlintには次のコマンドを使う。
 
 ```sh
-./android/gradlew -p android :core:test :app:lintDebug :security:lintDebug
+./android/gradlew -p android :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug
 ```
 
 Macの前面を切り替えたりウインドウを操作したりするテストは、利用者の操作を妨げないときに `KOMADO_GUI_TESTS=1 swift test --package-path macos` で実行する。

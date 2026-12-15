@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +14,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
@@ -27,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Lifecycle
+import me.mallows.komado.protocol.PairingInvitationCodec
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -157,11 +160,12 @@ class PairingScannerActivity : ComponentActivity() {
 
     @Composable
     private fun CameraPreview(modifier: Modifier) {
-        Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
-            AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-            if (status == R.string.scan_pairing_instruction) {
-                Box(Modifier.padding(12.dp).sizeIn(maxWidth = 220.dp, maxHeight = 220.dp)
-                    .aspectRatio(1f).border(2.dp, Color.White, RoundedCornerShape(16.dp)))
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(12.dp).aspectRatio(1f).clipToBounds()) {
+                AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                if (status == R.string.scan_pairing_instruction) {
+                    Box(Modifier.matchParentSize().border(2.dp, Color.White, RoundedCornerShape(16.dp)))
+                }
             }
         }
     }
@@ -204,7 +208,11 @@ class PairingScannerActivity : ComponentActivity() {
                     try {
                         if (!delivered.get() && image.planes.isNotEmpty()) {
                             val plane = image.planes[0]
-                            val invitation = PairingQrDecoder.decode(image.width, image.height, plane.rowStride, plane.pixelStride, plane.buffer)
+                            val crop = image.cropRect
+                            val invitation = PairingQrDecoder.decode(crop.width(), crop.height(), plane.rowStride,
+                                plane.pixelStride, plane.buffer, crop.left, crop.top)?.let {
+                                PairingInvitationCodec.decode(it.toByteArray(Charsets.UTF_8))
+                            }
                             if (invitation != null && delivered.compareAndSet(false, true)) {
                                 main.post {
                                     if (!isFinishing && !isDestroyed) {
@@ -215,6 +223,8 @@ class PairingScannerActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    } catch (_: PairingInvitationCodec.MessageException) {
+                        return@setAnalyzer
                     } catch (_: Exception) {
                         // カメラの停止中は、受け取ったフレームを読み出せないことがある。
                     } finally { image.close() }
@@ -222,7 +232,12 @@ class PairingScannerActivity : ComponentActivity() {
                 provider = current
                 cameraPreview = camera
                 analysis = frames
-                val states = current.bindToLifecycle(this, selector, camera, frames).cameraInfo.cameraState
+                val group = UseCaseGroup.Builder()
+                    .setViewPort(ViewPort.Builder(Rational(1, 1), camera.targetRotation).setScaleType(ViewPort.FILL_CENTER).build())
+                    .addUseCase(camera)
+                    .addUseCase(frames)
+                    .build()
+                val states = current.bindToLifecycle(this, selector, group).cameraInfo.cameraState
                 cameraState = states
                 var receivedState = false
                 states.observe(this) { state ->

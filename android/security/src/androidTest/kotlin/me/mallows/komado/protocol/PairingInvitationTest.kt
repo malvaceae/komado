@@ -2,6 +2,7 @@ package me.mallows.komado.protocol
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -19,7 +20,9 @@ class PairingInvitationTest {
         assertTrue(valid.length() > 0 && invalid.length() > 0)
         for (i in 0 until valid.length()) {
             val invitation = PairingInvitationCodec.decode(valid.getString(i).toByteArray(Charsets.UTF_8))
-            assertEquals(invitation, PairingInvitationCodec.decode(PairingInvitationCodec.encode(invitation)))
+            val fields = JSONArray(valid.getString(i))
+            assertEquals(PairingInvitation(fields.getString(2), fields.getString(3), fields.getInt(4),
+                fields.getString(5), fields.getString(6)), invitation)
         }
         for (i in 0 until invalid.length()) assertThrows(PairingInvitationCodec.MessageException::class.java) {
             PairingInvitationCodec.decode(invalid.getString(i).toByteArray(Charsets.UTF_8))

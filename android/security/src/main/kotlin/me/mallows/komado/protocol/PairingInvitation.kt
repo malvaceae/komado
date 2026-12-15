@@ -2,9 +2,7 @@ package me.mallows.komado.protocol
 
 import android.util.JsonReader
 import android.util.JsonToken
-import android.util.JsonWriter
 import java.io.StringReader
-import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -39,14 +37,6 @@ object PairingInvitationCodec {
                 return PairingInvitation(name, host, port, fingerprint, token)
             }
         } catch (_: Exception) { throw MessageException() }
-    }
-
-    fun encode(value: PairingInvitation): ByteArray {
-        if (!validName(value.name) || !validHost(value.host) || value.port !in 1..65535 || !validHex(value.fingerprint) || !validHex(value.token)) throw MessageException()
-        val output = StringWriter()
-        JsonWriter(output).use { it.beginArray().value("1").value("pairing").value(value.name).value(value.host).value(value.port.toString())
-            .value(value.fingerprint).value(value.token).endArray() }
-        return output.toString().toByteArray(Charsets.UTF_8).also { if (it.size > 1024) throw MessageException() }
     }
 
     private fun validName(value: String) = value.isNotBlank() && value.toByteArray(Charsets.UTF_8).size <= 256 &&
