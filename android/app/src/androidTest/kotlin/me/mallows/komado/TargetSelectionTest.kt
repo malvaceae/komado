@@ -69,7 +69,7 @@ class TargetSelectionTest {
     private enum class Removal { BEFORE_LIST, BEFORE_OFFER, AFTER_ANSWER }
     private enum class PickerEntry { APPLICATIONS, TOOLBAR_BACK, SYSTEM_BACK, CAPTURE_TIMEOUT }
     private enum class UnavailableWindow { OFFSCREEN, OFFSCREEN_AFTER_RELOAD, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, MOVED_OFFSCREEN, CLOSED, VISIBLE_AGAIN }
-    private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE }
+    private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE, BEFORE_FIRST_OFFER }
 
     @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
@@ -543,6 +543,8 @@ class TargetSelectionTest {
     @Test fun reconnectWhileChoosingAWindowStopsWhenTheHostDeclines() = reconnectWhileChoosingAWindow(allowed = false)
     @Test fun reconnectBeforeTheFirstWindowListResponse() =
         reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.BEFORE_FIRST_RESPONSE)
+    @Test fun reconnectAfterTheFirstWindowDisappearsBeforeTheOffer() =
+        reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.BEFORE_FIRST_OFFER)
     @Test fun reconnectAfterTheFirstWindowListResponse() =
         reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.AFTER_FIRST_RESPONSE)
 
@@ -937,6 +939,7 @@ class TargetSelectionTest {
     private fun reconnectWhileChoosingAWindow(allowed: Boolean, start: WindowListStart = WindowListStart.AFTER_SHARING) {
         val afterSharing = start == WindowListStart.AFTER_SHARING
         val beforeResponse = start == WindowListStart.BEFORE_FIRST_RESPONSE
+        val beforeOffer = start == WindowListStart.BEFORE_FIRST_OFFER
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -974,7 +977,14 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                         } else {
                             startWatching(socket, original)
-                            assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                            if (beforeOffer) {
+                                assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                                sendWindow(socket, original)
+                                assertEquals(SignalMessage.StartWindowControl(original.id), receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.TargetUnavailable)
+                                assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            } else assertTrue(disconnect.await(15, TimeUnit.SECONDS))
                         }
                     }
                     server.acceptAuthenticated(device).use { socket ->
@@ -1010,7 +1020,7 @@ class TargetSelectionTest {
                     val before = hasText(original.title)
                     if (!beforeResponse) {
                         compose.waitUntil(15_000) { compose.onAllNodes(before).fetchSemanticsNodes().isNotEmpty() }
-                        disconnect.countDown()
+                        if (beforeOffer) compose.onNode(before).performClick() else disconnect.countDown()
                     }
                     if (allowed) {
                         assertTrue("The window list was not fetched after reconnecting", watchingAgain.await(15, TimeUnit.SECONDS))
@@ -2100,7 +2110,12 @@ class TargetSelectionTest {
     @Test fun canReopenOriginalWindowToCheckUnconfirmedText() =
         recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed)
 
-    private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int, reloadCatalog: Boolean = false) {
+    @Test fun recreatingThePickerAfterCaptureFailureKeepsTheUnconfirmedTextWarning() =
+        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, recreatePicker = true)
+
+    private fun recoverAfterUnconfirmedText(
+        failure: SignalMessage?, notice: Int, reloadCatalog: Boolean = false, recreatePicker: Boolean = false,
+    ) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -2144,7 +2159,12 @@ class TargetSelectionTest {
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        if (failure != null) {
+                        if (recreatePicker) {
+                            socket.listWindow(replacement)
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertTrue(resumeRequested.await(15, TimeUnit.SECONDS))
+                        } else if (failure != null) {
                             if (reloadCatalog) {
                                 assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                                 sendSignal(socket, SignalMessage.CatalogUnavailable)
@@ -2197,7 +2217,12 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(status)).fetchSemanticsNodes().isNotEmpty()
                     }
-                    if (failure == null) {
+                    if (recreatePicker) {
+                        scenario.recreate()
+                        compose.onNodeWithText(context.getString(R.string.text_delivery_unconfirmed)).assertIsDisplayed()
+                        compose.onNodeWithText(context.getString(R.string.retry_application_selection)).assertIsDisplayed()
+                        resumeRequested.countDown()
+                    } else if (failure == null) {
                         scenario.recreate()
                         compose.onNodeWithText(context.getString(notice)).assertIsDisplayed()
                         resumeRequested.countDown()

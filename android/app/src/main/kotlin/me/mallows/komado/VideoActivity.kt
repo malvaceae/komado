@@ -558,6 +558,7 @@ class VideoActivity : ComponentActivity() {
             viewport?.resetZoom()
             trackpadEnabled = false
         }
+        remote.textDeliveryUnconfirmed = false
         showRemoteView()
         remote.windowSelected = selection is Selection.Window
         val size = when {
@@ -1009,7 +1010,11 @@ class VideoActivity : ComponentActivity() {
                 applicationId = (selection as? Selection.Application)?.info?.id,
             )
             established.cancelPendingOffer { isCurrent(established) && returningToApps }
-            val offer = established.receiveOffer() ?: return targetUnavailable(established)
+            val offer = established.receiveOffer()
+            if (offer == null) {
+                mediaRequested = previousMediaRequest
+                return targetUnavailable(established)
+            }
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
                 try {
@@ -1042,7 +1047,8 @@ class VideoActivity : ComponentActivity() {
                                                 remote.displayPicker = null
                                                 // 終了した収録にドラッグ終了を送らず、手元の操作だけ取り消す。
                                                 captureRevision = null
-                                                val textUnconfirmed = owner?.endCapture() == true
+                                                val textUnconfirmed = owner?.endCapture() == true || remote.textDeliveryUnconfirmed
+                                                remote.textDeliveryUnconfirmed = textUnconfirmed
                                                 clipboardAction = null
                                                 removeClipboardListener()
                                                 val picker = when {
@@ -1186,7 +1192,7 @@ class VideoActivity : ComponentActivity() {
             val current = targetState
             val openApplicationList = streamingApplicationPicker?.target
             val target = openApplicationList ?: pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
-            if (target == null || hasUnconfirmedText) {
+            if (target == null || (target is Selection && hasUnconfirmedText)) {
                 stopAfterMediaFailure()
                 return@runOnUiThread
             }
