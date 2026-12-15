@@ -1,12 +1,7 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonReader
-import android.util.JsonToken
 import android.util.JsonWriter
-import java.io.StringReader
 import java.io.StringWriter
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 sealed interface ClipboardOperation {
     data object Get : ClipboardOperation
@@ -44,8 +39,8 @@ object ClipboardCodec {
 
     fun decodeRequest(data: ByteArray): ClipboardRequest {
         val f = fields(data)
-        if (f.size < 4) throw MessageException()
-        val sequence = integer(f[2]); val revision = integer(f[3])
+        val sequence = ControlFields.sequence(f[2]) ?: throw MessageException()
+        val revision = ControlFields.sequence(f[3]) ?: throw MessageException()
         return when {
             f[1] == "clipboard.get" && f.size == 4 -> ClipboardRequest(sequence, revision, ClipboardOperation.Get)
             f[1] == "clipboard.prepare" && f.size == 4 -> ClipboardRequest(sequence, revision, ClipboardOperation.Prepare)
@@ -77,8 +72,8 @@ object ClipboardCodec {
 
     fun decodeResponse(data: ByteArray): ClipboardResponse {
         val f = fields(data)
-        if (f.size < 4 || f[1] != "clipboard.result") throw MessageException()
-        val sequence = integer(f[2])
+        if (f[1] != "clipboard.result") throw MessageException()
+        val sequence = ControlFields.sequence(f[2]) ?: throw MessageException()
         val result = when {
             f[3] == "ok" && f.size == 4 -> ClipboardResult.Ok
             f[3] == "ready" && f.size == 4 -> ClipboardResult.Ready
@@ -110,29 +105,8 @@ object ClipboardCodec {
         return encode(fields).also { if (decodeResponse(it) != value) throw MessageException() }
     }
 
-    private fun integer(value: String): Long {
-        if (value.isEmpty() || value.length > 16 || value.startsWith('0') || value.any { it !in '0'..'9' }) throw MessageException()
-        return value.toLongOrNull()?.takeIf { it in 1..PointerClickCodec.MAX_SEQUENCE } ?: throw MessageException()
-    }
-
-    private fun fields(data: ByteArray): List<String> {
-        if (data.size !in 1..MAX_MESSAGE_BYTES) throw MessageException()
-        try {
-            val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString()
-            JsonReader(StringReader(text)).use { reader ->
-                reader.isLenient = false; reader.beginArray()
-                val values = mutableListOf<String>()
-                while (reader.hasNext()) {
-                    if (values.size == 5 || reader.peek() != JsonToken.STRING) throw MessageException()
-                    values.add(reader.nextString())
-                }
-                reader.endArray()
-                if (reader.peek() != JsonToken.END_DOCUMENT || values.size < 2 || values[0] != "1") throw MessageException()
-                return values
-            }
-        } catch (_: Exception) { throw MessageException() }
-    }
+    private fun fields(data: ByteArray): List<String> =
+        ControlFields.decode(data, null, 4..5, MAX_MESSAGE_BYTES) ?: throw MessageException()
 
     private fun encode(fields: List<String>): ByteArray {
         val output = StringWriter()

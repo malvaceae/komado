@@ -1,12 +1,7 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonReader
-import android.util.JsonToken
 import android.util.JsonWriter
-import java.io.StringReader
 import java.io.StringWriter
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 // 座標は収録画像の左上を原点とし、縦横の長さをそれぞれ100万として表す。
 data class PointerClick(val sequence: Long, val captureRevision: Long, val x: Int, val y: Int, val button: Button, val count: Int = 1) {
@@ -18,39 +13,14 @@ object PointerClickCodec {
     class MessageException : Exception("Invalid pointer message")
 
     fun decode(data: ByteArray): PointerClick {
-        if (data.size !in 1..1024) throw MessageException()
-        try {
-            val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString()
-            JsonReader(StringReader(text)).use { reader ->
-                reader.isLenient = false
-                reader.beginArray()
-                if (reader.peek() != JsonToken.STRING || reader.nextString() != "1" ||
-                    reader.peek() != JsonToken.STRING || reader.nextString() != "pointer.click") throw MessageException()
-                fun integer(max: Long): Long {
-                    if (reader.peek() != JsonToken.STRING) throw MessageException()
-                    val value = reader.nextString()
-                    if (value.isEmpty() || value.length > 16 || value.any { it !in '0'..'9' } ||
-                        (value.length > 1 && value.startsWith('0'))) throw MessageException()
-                    return value.toLongOrNull()?.takeIf { it <= max } ?: throw MessageException()
-                }
-                val sequence = integer(MAX_SEQUENCE)
-                val revision = integer(MAX_SEQUENCE)
-                val x = integer(1_000_000).toInt()
-                val y = integer(1_000_000).toInt()
-                if (sequence == 0L || revision == 0L || reader.peek() != JsonToken.STRING) throw MessageException()
-                val rawButton = reader.nextString()
-                val button = PointerClick.Button.entries.firstOrNull { it.wireValue == rawButton } ?: throw MessageException()
-                val count = if (reader.hasNext()) {
-                    if (reader.peek() != JsonToken.STRING || reader.nextString() != "2" || button != PointerClick.Button.LEFT) throw MessageException()
-                    2
-                } else 1
-                if (reader.hasNext()) throw MessageException()
-                reader.endArray()
-                if (reader.peek() != JsonToken.END_DOCUMENT) throw MessageException()
-                return PointerClick(sequence, revision, x, y, button, count)
-            }
-        } catch (_: Exception) { throw MessageException() }
+        val fields = ControlFields.decode(data, "pointer.click", 7..8, 1024) ?: throw MessageException()
+        val sequence = ControlFields.sequence(fields[2]) ?: throw MessageException()
+        val revision = ControlFields.sequence(fields[3]) ?: throw MessageException()
+        val x = ControlFields.integer(fields[4], 0L..1_000_000L)?.toInt() ?: throw MessageException()
+        val y = ControlFields.integer(fields[5], 0L..1_000_000L)?.toInt() ?: throw MessageException()
+        val button = PointerClick.Button.entries.firstOrNull { it.wireValue == fields[6] } ?: throw MessageException()
+        if (fields.size == 8 && (fields[7] != "2" || button != PointerClick.Button.LEFT)) throw MessageException()
+        return PointerClick(sequence, revision, x, y, button, if (fields.size == 8) 2 else 1)
     }
 
     fun encode(click: PointerClick): ByteArray {

@@ -23,13 +23,10 @@ public struct KeyboardKey: Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) throws -> KeyboardKey {
-        guard (1...1024).contains(data.count), !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String], fields.count == 6,
-              fields[0] == "1", fields[1] == "keyboard.key",
-              let sequence = integer(fields[2], maximum: PointerClick.maximumSequence), sequence > 0,
-              let revision = integer(fields[3], maximum: PointerClick.maximumSequence), revision > 0,
+        guard let fields = ControlFields.decode(data, type: "keyboard.key", count: 6...6, limit: 1024),
+              let sequence = ControlFields.sequence(fields[2]), let revision = ControlFields.sequence(fields[3]),
               let key = Key(rawValue: fields[4]),
-              let modifiers = integer(fields[5], maximum: 15) else { throw MessageError.invalid }
+              let modifiers = ControlFields.integer(fields[5], max: 15) else { throw MessageError.invalid }
         return KeyboardKey(sequence: sequence, captureRevision: revision, key: key, modifiers: UInt8(modifiers))
     }
 
@@ -39,13 +36,5 @@ public struct KeyboardKey: Equatable, Sendable {
         let data = try JSONSerialization.data(withJSONObject: ["1", "keyboard.key", String(sequence), String(captureRevision), key.rawValue, String(modifiers)])
         guard try Self.decode(data) == self else { throw MessageError.invalid }
         return data
-    }
-
-    private static func integer(_ text: String, maximum: UInt64) -> UInt64? {
-        guard !text.isEmpty, text.utf8.count <= 16,
-              text.utf8.allSatisfy({ (48...57).contains($0) }),
-              (text.count == 1 || !text.hasPrefix("0")),
-              let value = UInt64(text), value <= maximum else { return nil }
-        return value
     }
 }

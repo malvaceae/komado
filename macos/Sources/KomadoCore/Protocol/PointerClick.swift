@@ -22,14 +22,11 @@ public struct PointerClick: Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) throws -> PointerClick {
-        guard (1...1024).contains(data.count), !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [Any], (7...8).contains(fields.count),
-              fields[0] as? String == "1", fields[1] as? String == "pointer.click",
-              let sequence = integer(fields[2], max: maximumSequence), sequence > 0,
-              let revision = integer(fields[3], max: maximumSequence), revision > 0,
-              let x = integer(fields[4], max: 1_000_000), let y = integer(fields[5], max: 1_000_000),
-              let rawButton = fields[6] as? String, let button = Button(rawValue: rawButton) else { throw MessageError.invalid }
-        if fields.count == 8 && (fields[7] as? String != "2" || button != .left) { throw MessageError.invalid }
+        guard let fields = ControlFields.decode(data, type: "pointer.click", count: 7...8, limit: 1024),
+              let sequence = ControlFields.sequence(fields[2]), let revision = ControlFields.sequence(fields[3]),
+              let x = ControlFields.integer(fields[4], max: 1_000_000), let y = ControlFields.integer(fields[5], max: 1_000_000),
+              let button = Button(rawValue: fields[6]) else { throw MessageError.invalid }
+        if fields.count == 8 && (fields[7] != "2" || button != .left) { throw MessageError.invalid }
         return PointerClick(sequence: sequence, captureRevision: revision, x: UInt32(x), y: UInt32(y), button: button,
                             count: fields.count == 8 ? 2 : 1)
     }
@@ -42,12 +39,5 @@ public struct PointerClick: Equatable, Sendable {
         let data = try JSONSerialization.data(withJSONObject: fields)
         guard try Self.decode(data) == self else { throw MessageError.invalid }
         return data
-    }
-
-    private static func integer(_ field: Any, max: UInt64) -> UInt64? {
-        guard let text = field as? String, !text.isEmpty, text.utf8.count <= 16,
-              text.utf8.allSatisfy({ (48...57).contains($0) }),
-              (text.count == 1 || !text.hasPrefix("0")), let value = UInt64(text), value <= max else { return nil }
-        return value
     }
 }

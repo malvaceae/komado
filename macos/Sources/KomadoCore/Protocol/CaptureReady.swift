@@ -6,12 +6,8 @@ public struct CaptureReady: Equatable, Sendable {
     public init(revision: UInt64) { self.revision = revision }
 
     public static func decode(_ data: Data) throws -> CaptureReady {
-        guard (1...256).contains(data.count), !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String],
-              fields.count == 3, fields[0] == "1", fields[1] == "capture.ready",
-              !fields[2].isEmpty, fields[2].utf8.count <= 16,
-              fields[2].utf8.allSatisfy({ (48...57).contains($0) }), !fields[2].hasPrefix("0"),
-              let revision = UInt64(fields[2]), (1...PointerClick.maximumSequence).contains(revision) else { throw MessageError.invalid }
+        guard let fields = ControlFields.decode(data, type: "capture.ready", count: 3...3, limit: 256),
+              let revision = ControlFields.sequence(fields[2]) else { throw MessageError.invalid }
         return CaptureReady(revision: revision)
     }
 

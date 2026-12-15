@@ -15,12 +15,9 @@ public struct PointerScroll: Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) throws -> PointerScroll {
-        guard (1...1024).contains(data.count), !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [Any], fields.count == 8,
-              fields[0] as? String == "1", fields[1] as? String == "pointer.scroll",
-              let sequence = unsigned(fields[2], max: PointerClick.maximumSequence), sequence > 0,
-              let revision = unsigned(fields[3], max: PointerClick.maximumSequence), revision > 0,
-              let x = unsigned(fields[4], max: 1_000_000), let y = unsigned(fields[5], max: 1_000_000),
+        guard let fields = ControlFields.decode(data, type: "pointer.scroll", count: 8...8, limit: 1024),
+              let sequence = ControlFields.sequence(fields[2]), let revision = ControlFields.sequence(fields[3]),
+              let x = ControlFields.integer(fields[4], max: 1_000_000), let y = ControlFields.integer(fields[5], max: 1_000_000),
               let horizontal = delta(fields[6]), let vertical = delta(fields[7]), horizontal != 0 || vertical != 0 else { throw MessageError.invalid }
         return PointerScroll(sequence: sequence, captureRevision: revision, x: UInt32(x), y: UInt32(y), horizontal: horizontal, vertical: vertical)
     }
@@ -31,15 +28,8 @@ public struct PointerScroll: Equatable, Sendable {
         return data
     }
 
-    private static func unsigned(_ value: Any, max: UInt64) -> UInt64? {
-        guard let text = value as? String, !text.isEmpty, text.utf8.count <= 16,
-              text.utf8.allSatisfy({ (48...57).contains($0) }),
-              (text.count == 1 || !text.hasPrefix("0")), let number = UInt64(text), number <= max else { return nil }
-        return number
-    }
-
-    private static func delta(_ value: Any) -> Int32? {
-        guard let text = value as? String, !text.isEmpty, text.utf8.count <= 4,
+    private static func delta(_ text: String) -> Int32? {
+        guard text.utf8.count <= 4,
               let number = Int32(text), (-120...120).contains(number), String(number) == text else { return nil }
         return number
     }

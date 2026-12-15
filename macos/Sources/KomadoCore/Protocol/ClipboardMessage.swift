@@ -11,8 +11,8 @@ public struct ClipboardRequest: Equatable, Sendable {
 
     public static func decode(_ data: Data) throws -> ClipboardRequest {
         let fields = try ClipboardCodec.fields(data)
-        guard fields.count >= 4, let sequence = ClipboardCodec.integer(fields[2]),
-              let revision = ClipboardCodec.integer(fields[3]) else { throw ClipboardCodec.MessageError.invalid }
+        guard let sequence = ControlFields.sequence(fields[2]),
+              let revision = ControlFields.sequence(fields[3]) else { throw ClipboardCodec.MessageError.invalid }
         let operation: Operation
         switch fields[1] {
         case "clipboard.get" where fields.count == 4: operation = .get
@@ -59,7 +59,7 @@ public struct ClipboardResponse: Equatable, Sendable {
 
     public static func decode(_ data: Data) throws -> ClipboardResponse {
         let fields = try ClipboardCodec.fields(data)
-        guard fields.count >= 4, fields[1] == "clipboard.result", let sequence = ClipboardCodec.integer(fields[2]) else { throw ClipboardCodec.MessageError.invalid }
+        guard fields[1] == "clipboard.result", let sequence = ControlFields.sequence(fields[2]) else { throw ClipboardCodec.MessageError.invalid }
         let result: Result
         switch fields[3] {
         case "ok" where fields.count == 4: result = .ok
@@ -106,18 +106,8 @@ public enum ClipboardCodec {
         }
     }
 
-    fileprivate static func integer(_ value: String) -> UInt64? {
-        guard !value.isEmpty, value.utf8.count <= 16, !value.hasPrefix("0"),
-              value.utf8.allSatisfy({ (48...57).contains($0) }), let number = UInt64(value),
-              (1...PointerClick.maximumSequence).contains(number) else { return nil }
-        return number
-    }
-
     fileprivate static func fields(_ data: Data) throws -> [String] {
-        guard (1...maximumMessageBytes).contains(data.count), String(data: data, encoding: .utf8) != nil,
-              !SignalMessage.hasTrailingComma(data),
-              let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String],
-              fields.count >= 2, fields[0] == "1" else { throw MessageError.invalid }
+        guard let fields = ControlFields.decode(data, count: 4...5, limit: maximumMessageBytes) else { throw MessageError.invalid }
         return fields
     }
 

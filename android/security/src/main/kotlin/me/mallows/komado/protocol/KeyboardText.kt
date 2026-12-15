@@ -1,12 +1,7 @@
 package me.mallows.komado.protocol
 
-import android.util.JsonReader
-import android.util.JsonToken
 import android.util.JsonWriter
-import java.io.StringReader
 import java.io.StringWriter
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 data class KeyboardText(val sequence: Long, val captureRevision: Long, val text: String, val isLastChunk: Boolean = true)
 
@@ -14,31 +9,11 @@ object KeyboardTextCodec {
     const val MAX_TEXT_BYTES = 512
     class MessageException : Exception("Invalid keyboard message")
     fun decode(data: ByteArray): KeyboardText {
-        if (data.size !in 1..2048) throw MessageException()
-        try {
-            val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString()
-            JsonReader(StringReader(text)).use { reader ->
-                reader.isLenient = false
-                reader.beginArray()
-                fun string(): String {
-                    if (reader.peek() != JsonToken.STRING) throw MessageException()
-                    return reader.nextString()
-                }
-                if (string() != "1") throw MessageException()
-                val type = string()
-                if (type != "keyboard.text") throw MessageException()
-                val sequence = positiveInteger(string())
-                val revision = positiveInteger(string())
-                val value = string()
-                val boundary = string()
-                if (boundary != "last" && boundary != "more") throw MessageException()
-                if (!validText(value) || reader.hasNext()) throw MessageException()
-                reader.endArray()
-                if (reader.peek() != JsonToken.END_DOCUMENT) throw MessageException()
-                return KeyboardText(sequence, revision, value, isLastChunk = boundary == "last")
-            }
-        } catch (_: Exception) { throw MessageException() }
+        val fields = ControlFields.decode(data, "keyboard.text", 6..6, 2048) ?: throw MessageException()
+        val sequence = ControlFields.sequence(fields[2]) ?: throw MessageException()
+        val revision = ControlFields.sequence(fields[3]) ?: throw MessageException()
+        if (!validText(fields[4]) || fields[5] != "last" && fields[5] != "more") throw MessageException()
+        return KeyboardText(sequence, revision, fields[4], isLastChunk = fields[5] == "last")
     }
 
     fun encode(message: KeyboardText): ByteArray {
@@ -58,9 +33,4 @@ object KeyboardTextCodec {
     }
 
     fun hasUnsupportedCharacters(value: String): Boolean = value.any { it.isISOControl() && it != '\t' && it != '\n' }
-
-    private fun positiveInteger(value: String): Long {
-        if (value.isEmpty() || value.length > 16 || value.startsWith('0') || value.any { it !in '0'..'9' }) throw MessageException()
-        return value.toLongOrNull()?.takeIf { it in 1..PointerClickCodec.MAX_SEQUENCE } ?: throw MessageException()
-    }
 }
