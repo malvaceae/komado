@@ -14,10 +14,10 @@ Android端末からMacの画面を見たり操作したりするためのアプ�
 
 ## ビルド
 
-Mac版のビルドにはXcode、Android版にはJDKとAndroid SDK Platform 37.0・37.2が必要です。最低対象はmacOS 13とAndroid 8.0 (API 26) です。
+対象はmacOS 13以降とAndroid 8.0 (API 26) 以降です。Mac版はXcodeの設定でコマンドラインツールを選択します。Android版にはJDKとAndroid SDK Platform 37.0・37.2が必要です。
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./macos/build-app.sh
+./macos/build-app.sh
 open macos/.build/Komado.app
 ```
 
@@ -25,4 +25,11 @@ open macos/.build/Komado.app
 ./android/gradlew -p android :app:assembleDebug
 ```
 
-AndroidのAPKは `android/app/build/outputs/apk/debug/app-debug.apk` に生成されます。Macとの接続とウインドウ操作はAndroidエミュレーターで確認しています。Android実機と別端末間のLAN・VPN接続は未検証です。
+Androidのデバッグ用APKは `android/app/build/outputs/apk/debug/app-debug.apk` に生成されます。
+
+### リリースビルド
+
+- `./macos/build-app.sh --dmg` でApple SiliconとIntelに対応した `macos/.build/Komado-release.app` と `macos/.build/Komado.dmg` を作成します。標準はローカル用のアドホック署名です。`--sign` に署名用の証明書名を指定できます。公証は別途必要です。
+- `./android/gradlew -p android :app:assembleRelease` でARM64・ARM32・x86_64を含む `android/app/build/outputs/apk/release/app-release-unsigned.apk` を作成します。インストールには署名が必要です。
+
+Android実機と別端末間のLAN・VPN接続は未検証です。
