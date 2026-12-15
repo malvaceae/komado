@@ -203,20 +203,32 @@ internal class VideoViewportState(context: Context) {
 
     fun handle(event: PointerEvent) {
         val first = event.changes.firstOrNull() ?: return
-        if (first.type == PointerType.Mouse) handleMouse(event) else handleTouch(event)
+        if (first.type == PointerType.Mouse) {
+            if (primary != null || twoFingerMode != TwoFingerMode.NONE) {
+                if (event.type != PointerEventType.Press && event.type != PointerEventType.Scroll) return
+                cancelGesture()
+            }
+            handleMouse(event)
+        } else {
+            if (mouseButton != null) {
+                if (event.changes.none { it.pressed && !it.previousPressed }) return
+                cancelGesture()
+            }
+            handleTouch(event)
+        }
     }
 
     private fun handleTouch(event: PointerEvent) {
         val pressed = event.changes.filter { it.pressed }
         val newlyPressed = event.changes.filter { it.pressed && !it.previousPressed }
         if (newlyPressed.isNotEmpty() && pressed.size == 1) {
-            if (trackpadMode) cancelHover()
+            finishDrag(dragPosition)
+            cancelHover()
             val change = newlyPressed.first()
             primary = change.id
             downTime = change.uptimeMillis
             last = change.position
             moved = false
-            dragging = false
             dragAttempted = false
         }
         if (newlyPressed.isNotEmpty() && pressed.size >= 2) {
@@ -383,7 +395,6 @@ internal class VideoViewportState(context: Context) {
             }
             last = point
             moved = false
-            dragging = false
             dragAttempted = false
             if (mouseButton != PointerClick.Button.LEFT) previousTapTime = 0
         } else if (event.type == PointerEventType.Move) {

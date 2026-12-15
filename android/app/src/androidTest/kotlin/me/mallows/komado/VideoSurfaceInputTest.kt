@@ -481,6 +481,30 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun switchingBetweenMouseAndTouchReleasesThePreviousDragOnce() = withSurface { viewport ->
+        val phases = mutableListOf<PointerDrag.Phase>()
+        compose.runOnIdle {
+            viewport.onVideoDrag = { phase, _, _ -> phases.add(phase); true }
+        }
+        val video = compose.onNodeWithContentDescription(label)
+        video.performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(80f, 0f))
+        }
+        video.performMouseInput {
+            moveTo(center)
+            press(MouseButton.Primary)
+            moveTo(center + Offset(80f, 0f))
+        }
+        video.performTouchInput { up(); down(center); up() }
+        video.performMouseInput { release(MouseButton.Primary) }
+        compose.runOnIdle {
+            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.END, PointerDrag.Phase.BEGIN,
+                PointerDrag.Phase.END), phases.filter { it != PointerDrag.Phase.MOVE })
+        }
+    }
+
     @Test fun mouseButtonsDragHoverAndWheel() = withSurface { viewport ->
         val clicks = mutableListOf<PointerClick.Button>()
         val phases = mutableListOf<PointerDrag.Phase>()
