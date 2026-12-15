@@ -3,6 +3,8 @@ package me.mallows.komado
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -53,12 +55,10 @@ internal fun WindowSelectionScreen(
     val configuration = LocalConfiguration.current
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
     val compact = shortLandscape || maxHeight < 480.dp
-    val limitedHeight = shortLandscape && maxHeight < 160.dp
-    val condensed = limitedHeight || (!shortLandscape && maxHeight < 320.dp)
+    val condensed = if (shortLandscape) maxHeight < 240.dp else maxHeight < 320.dp
     val density = LocalDensity.current
     val compactResults = condensed || (compact && WindowInsets.ime.getBottom(density) > 0)
     val largeText = density.fontScale >= 1.5f
-    val compactActions = compactResults && largeText
     val cardHeight = when {
         compactResults -> 72.dp
         compact -> 92.dp
@@ -74,13 +74,18 @@ internal fun WindowSelectionScreen(
         compact -> 40.dp
         else -> 50.dp
     }
-    var menu by remember { mutableStateOf(false) }
+    val inlineActions = condensed || (compactResults && largeText)
+    var menuExpanded by remember { mutableStateOf(false) }
+    val menu: @Composable () -> Unit = {
+        SelectionMenu(enabled = !loading, expanded = menuExpanded, onExpandedChange = { menuExpanded = it }, onLaunch = onLaunch.takeIf { canControl },
+            onDesktop = onDesktop.takeIf { inlineActions })
+    }
     val numbers = remember(windows) { duplicateWindowNumbers(windows) }
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
     }
     Scaffold(topBar = {
-        if (!condensed && !compactActions) TopAppBar(title = {
+        if (!inlineActions) TopAppBar(title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(hostName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (compact) ConnectedStatus()
@@ -89,37 +94,27 @@ internal fun WindowSelectionScreen(
             IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
             }
-        }, actions = {
-            if (canControl) Box {
-                IconButton(onClick = { menu = true }, enabled = !loading) {
-                    Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.connection_menu))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.launch_application)) }, onClick = {
-                        menu = false
-                        onLaunch()
-                    })
-                }
-            }
-        })
+        }, actions = { menu() })
     }, bottomBar = {
-        if (!limitedHeight) TextButton(onClick = onDesktop, enabled = !loading,
+        if (!inlineActions) TextButton(onClick = onDesktop, enabled = !loading,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth()
-                .padding(horizontal = if (compactActions) 8.dp else 24.dp)) {
+                .padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!compactActions) Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
+                Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
                 Text(stringResource(R.string.open_desktop))
             }
         }
     }) { padding ->
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (shortLandscape && onRetry == null) {
-                Column(Modifier.fillMaxWidth(if (largeText) 0.30f else 0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.widthIn(min = 120.dp).fillMaxWidth(if (largeText) 0.30f else 0.36f)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
                     if (!compactResults) {
                         Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(bottom = 8.dp))
                     }
                     ApplicationSearch(query, onChange = onQueryChange, modifier = Modifier.fillMaxWidth(), compact = true)
+                    if (inlineActions) SelectionNavigation(onBack, menu)
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
@@ -128,6 +123,9 @@ internal fun WindowSelectionScreen(
                 contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp, vertical = if (compact) 4.dp else 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactResults) 2.dp else 7.dp)) {
+                if (inlineActions && (!shortLandscape || onRetry != null)) item(key = "navigation", span = { GridItemSpan(maxLineSpan) }) {
+                    SelectionNavigation(onBack, menu)
+                }
                 if (notice != null || onRetry != null) item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -175,17 +173,16 @@ internal fun WindowSelectionScreen(
                     val select = Modifier.fillMaxWidth().clickable(enabled = !loading) { onWindow(window) }
                     if (largeText) {
                         ListItem(
-                            headlineContent = {
-                                Column {
-                                    Text(window.title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                                    if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium)
-                                }
-                            },
                             supportingContent = { Text(window.application, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { ApplicationIcon(icon, Modifier.size(24.dp)) },
                             trailingContent = actions,
                             modifier = select,
-                        )
+                        ) {
+                            Column {
+                                Text(window.title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     } else {
                         Box(Modifier.fillMaxWidth()) {
                             Column(select.heightIn(min = cardHeight).padding(horizontal = 4.dp, vertical = cardPadding),

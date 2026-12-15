@@ -1,0 +1,76 @@
+package me.mallows.komado
+
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CompactSelectionTest {
+    @get:Rule val compose = createComposeRule()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun bothListsKeepTheirActionsWithALargeFontAndLittleHeight() {
+        val applications = mutableStateOf(false)
+        val selected = mutableListOf<Int>()
+        val launch: () -> Unit = { selected.add(R.string.launch_application) }
+        val desktop: () -> Unit = { selected.add(R.string.open_desktop) }
+        compose.setContent {
+            val configuration = Configuration(LocalConfiguration.current).apply {
+                screenWidthDp = 640
+                screenHeightDp = 144
+            }
+            CompositionLocalProvider(LocalConfiguration provides configuration,
+                LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                KomadoTheme {
+                    Box(Modifier.fillMaxWidth().height(144.dp)) {
+                        if (applications.value) {
+                            ApplicationSelectionScreen("Mac", emptyList(), emptyMap(), loading = false, launchable = false,
+                                canLaunch = true, query = "", onQueryChange = {}, onBack = {},
+                                onRefresh = { selected.add(R.string.refresh) }, onLaunch = launch, onDesktop = desktop,
+                                onApplication = {}, onIcon = {})
+                        } else {
+                            WindowSelectionScreen("Mac", emptyList(), emptyMap(), loading = false, canControl = true,
+                                notice = null, onViewWindow = null, onRetry = null, query = "", onQueryChange = {},
+                                onBack = {}, onLaunch = launch, onDesktop = desktop, onWindow = {}, onWindowAction = { _, _ -> })
+                        }
+                    }
+                }
+            }
+        }
+        fun choose(action: Int) {
+            compose.onNodeWithContentDescription(context.getString(R.string.connection_menu))
+                .performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText(context.getString(action)).performScrollTo().assertIsDisplayed().performClick()
+        }
+        choose(R.string.launch_application)
+        choose(R.string.open_desktop)
+        compose.runOnIdle { applications.value = true }
+        choose(R.string.refresh)
+        choose(R.string.launch_application)
+        choose(R.string.open_desktop)
+        compose.runOnIdle {
+            assertEquals(listOf(R.string.launch_application, R.string.open_desktop, R.string.refresh,
+                R.string.launch_application, R.string.open_desktop), selected)
+        }
+    }
+}

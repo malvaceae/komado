@@ -2,6 +2,8 @@ package me.mallows.komado
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -93,10 +96,14 @@ internal fun ApplicationSelectionScreen(
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
     val configuration = LocalConfiguration.current
     val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
-    val condensed = if (shortLandscape) maxHeight < 160.dp else maxHeight < 320.dp
+    val condensed = if (shortLandscape) maxHeight < 240.dp else maxHeight < 320.dp
     val largeText = LocalDensity.current.fontScale >= 1.5f
     val keyboard = LocalSoftwareKeyboardController.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val menu: @Composable () -> Unit = {
+        SelectionMenu(enabled = !loading, expanded = menuExpanded, onExpandedChange = { menuExpanded = it }, onRefresh = onRefresh, onLaunch = onLaunch.takeIf { canLaunch && !launchable },
+            onDesktop = onDesktop.takeIf { condensed && !launchable })
+    }
     val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
     Scaffold(topBar = {
         if (!condensed) TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
@@ -105,30 +112,18 @@ internal fun ApplicationSelectionScreen(
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
                 }
             },
-            actions = {
-                Box {
-                    IconButton(onClick = { menuExpanded = true }, enabled = !loading) {
-                        Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.connection_menu))
-                    }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.refresh)) }, onClick = {
-                            menuExpanded = false
-                            onRefresh()
-                        })
-                        if (canLaunch && !launchable) DropdownMenuItem(text = { Text(stringResource(R.string.launch_application)) }, onClick = {
-                            menuExpanded = false
-                            onLaunch()
-                        })
-                    }
-                }
-            })
+            actions = { menu() })
     }) { padding ->
         val search: @Composable () -> Unit = {
             ApplicationSearch(query, onQueryChange, Modifier.fillMaxWidth(), compact = shortLandscape)
         }
         Row(Modifier.fillMaxSize().padding(padding)) {
             if (shortLandscape) {
-                Column(Modifier.fillMaxWidth(if (largeText) 0.30f else 0.36f).padding(horizontal = 12.dp, vertical = 4.dp)) { search() }
+                Column(Modifier.widthIn(min = 120.dp).fillMaxWidth(if (largeText) 0.30f else 0.36f)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    search()
+                    if (condensed) SelectionNavigation(onBack, menu)
+                }
             }
             LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (largeText) 240.dp else 104.dp),
                 modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -136,6 +131,9 @@ internal fun ApplicationSelectionScreen(
                 verticalArrangement = Arrangement.spacedBy(if (condensed) 2.dp else 12.dp),
                 contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp,
                     vertical = if (shortLandscape || condensed) 4.dp else 16.dp)) {
+                if (condensed && !shortLandscape) item(key = "navigation", span = { GridItemSpan(maxLineSpan) }) {
+                    SelectionNavigation(onBack, menu)
+                }
                 if (!launchable && !shortLandscape && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
@@ -167,10 +165,9 @@ internal fun ApplicationSelectionScreen(
                     val icon = icons[application.id]
                     if (largeText) {
                         ListItem(
-                            headlineContent = { Text(application.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { ApplicationIcon(icon, Modifier.size(24.dp)) },
                             modifier = Modifier.fillMaxWidth().clickable(enabled = !loading, onClick = select),
-                        )
+                        ) { Text(application.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     } else {
                         val (height, padding, iconSize) = when {
                             condensed -> Triple(64.dp, 4.dp, 24.dp)
@@ -187,7 +184,7 @@ internal fun ApplicationSelectionScreen(
                         }
                     }
                 }
-                if (!launchable) item(span = { GridItemSpan(maxLineSpan) }) {
+                if (!launchable && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         TextButton(onClick = onDesktop, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -199,6 +196,41 @@ internal fun ApplicationSelectionScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun SelectionNavigation(onBack: () -> Unit, menu: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+        }
+        menu()
+    }
+}
+
+@Composable
+internal fun SelectionMenu(enabled: Boolean, expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
+                           onLaunch: (() -> Unit)?, onDesktop: (() -> Unit)?, onRefresh: (() -> Unit)? = null) {
+    if (onLaunch == null && onDesktop == null && onRefresh == null) return
+    Box {
+        IconButton(onClick = { onExpandedChange(true) }, enabled = enabled) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.connection_menu))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            if (onRefresh != null) DropdownMenuItem(text = { Text(stringResource(R.string.refresh)) }, onClick = {
+                onExpandedChange(false)
+                onRefresh()
+            })
+            if (onLaunch != null) DropdownMenuItem(text = { Text(stringResource(R.string.launch_application)) }, onClick = {
+                onExpandedChange(false)
+                onLaunch()
+            })
+            if (onDesktop != null) DropdownMenuItem(text = { Text(stringResource(R.string.open_desktop)) }, onClick = {
+                onExpandedChange(false)
+                onDesktop()
+            })
         }
     }
 }
