@@ -132,7 +132,7 @@ class VideoActivity : ComponentActivity() {
     private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (!active && remote.status == R.string.local_network_connection_failed && !needsLocalNetworkPermission()) {
+        if (!active && remote.recoveryAction == RecoveryAction.NETWORK_SETTINGS && !needsLocalNetworkPermission()) {
             reopenConnection(controlMode)
         }
     }
@@ -184,15 +184,16 @@ class VideoActivity : ComponentActivity() {
                 records.damagedFile -> R.string.storage_damaged
                 else -> R.string.registration_unavailable
             }
-            showRecovery(status, null)
+            showRecovery(status, RecoveryAction.RETURN_TO_MACS)
             return
         }
         remote.hostName = host.name
         if (savedInstanceState != null) {
             recoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET),
                 savedInstanceState.getBoolean(RECOVERY_VIEW_ONLY))
-            showRecovery(savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed),
-                savedInstanceState.getInt(RECOVERY_ACTION, R.string.retry_application_selection).takeUnless { it == 0 })
+            val actionName = savedInstanceState.getString(RECOVERY_ACTION)
+            val action = RecoveryAction.entries.firstOrNull { it.name == actionName } ?: retryActionFor(recoveryTarget)
+            showRecovery(savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed), action)
             return
         }
         val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
@@ -231,11 +232,11 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun showRecovery(message: Int, retry: Int?) {
+    private fun showRecovery(message: Int, action: RecoveryAction) {
         active = false
         remote.ended = true
         remote.status = message
-        remote.retryLabel = retry
+        remote.recoveryAction = action
         renderRemoteScreen()
     }
 
@@ -854,24 +855,7 @@ class VideoActivity : ComponentActivity() {
         val actions = RemoteScreenActions(
             back = ::backFromRemote,
             close = { finish() },
-            retry = {
-                when {
-                    remote.retryLabel == null -> Unit
-                    reconnecting -> {
-                        mainHandler.removeCallbacks(retryConnection)
-                        reconnect()
-                    }
-                    remote.retryLabel == R.string.reregister_mac -> {
-                        sessionHost?.let { host ->
-                            setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
-                            finish()
-                        }
-                    }
-                    else -> reopenConnection(controlMode)
-                }
-            },
-            retryViewing = { reopenConnection(control = false) },
-            openNetworkSettings = { networkSettings.launch(appSettingsIntent()) },
+            recover = ::recover,
             applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
@@ -932,6 +916,25 @@ class VideoActivity : ComponentActivity() {
                 if (picker == null) RemoteScreen(remote, renderer, viewport, keyboard.takeIf { remote.controlMode }, actions)
                 else StreamingApplications(picker)
             }
+        }
+    }
+
+    private fun recover(action: RecoveryAction) {
+        val current = remote.recoveryAction ?: return
+        if (isFinishing || (action != current && action != current.alternative)) return
+        when (action) {
+            RecoveryAction.RETURN_TO_MACS -> finish()
+            RecoveryAction.REREGISTER -> sessionHost?.let { host ->
+                setResult(RESULT_OK, Intent().putExtra(HOST_ID, host.id))
+                finish()
+            }
+            RecoveryAction.NETWORK_SETTINGS -> networkSettings.launch(appSettingsIntent())
+            RecoveryAction.VIEW_ONLY -> reopenConnection(control = false)
+            RecoveryAction.RECONNECT -> if (reconnecting) {
+                mainHandler.removeCallbacks(retryConnection)
+                reconnect()
+            } else reopenConnection(controlMode)
+            RecoveryAction.SELECT_APP, RecoveryAction.RESUME, RecoveryAction.RETRY_CONTROL -> reopenConnection(controlMode)
         }
     }
 
@@ -1173,7 +1176,12 @@ class VideoActivity : ComponentActivity() {
         if (error is HostPermissionException || error is HostSessionInactiveException || reason == HostSessionEndReason.CAPTURE_FAILED) {
             recoveryTarget = resumableSelection
         }
-        stopSession(failed = !stoppedByHost, retryAction = if (stoppedByHost) null else retryActionFor(recoveryTarget))
+        val action = when {
+            stoppedByHost -> RecoveryAction.RETURN_TO_MACS
+            remote.controlMode && error is HostPermissionException && error.permission == HostPermission.ACCESSIBILITY -> RecoveryAction.VIEW_ONLY
+            else -> retryActionFor(recoveryTarget)
+        }
+        stopSession(failed = !stoppedByHost, retryAction = action)
         remote.status = failureStatus(error, fallback?.takeUnless { remote.textDeliveryUnconfirmed } ?: remote.status)
     }
 
@@ -1231,7 +1239,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun scheduleReconnect(afterFailure: Boolean) {
         remote.status = if (afterFailure) R.string.reconnect_waiting else R.string.screen_reconnecting
-        remote.retryLabel = R.string.retry_connection.takeIf { afterFailure }
+        remote.recoveryAction = RecoveryAction.RECONNECT.takeIf { afterFailure }
         mainHandler.removeCallbacks(retryConnection)
         mainHandler.postDelayed(retryConnection, if (afterFailure) 8_000L else 1_000L)
     }
@@ -1240,7 +1248,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || !reconnecting) return
         val host = sessionHost ?: return stopSession(failed = true)
         remote.status = R.string.screen_reconnecting
-        remote.retryLabel = null
+        remote.recoveryAction = null
         executor.execute {
             try {
                 val (established, endpoint) = hostConnector.connect(host)
@@ -1314,9 +1322,9 @@ class VideoActivity : ComponentActivity() {
             else -> R.string.screen_closed
         }
         val target = if (active) resumableSelection else recoveryTarget
-        val action = if (active) retryActionFor(target) else remote.retryLabel
+        val action = if (active) retryActionFor(target) else remote.recoveryAction
         outState.putInt(RECOVERY_STATUS, status)
-        outState.putInt(RECOVERY_ACTION, action ?: 0)
+        outState.putString(RECOVERY_ACTION, action?.name)
         outState.putBoolean(TEXT_DELIVERY_UNCONFIRMED, textUnconfirmed)
         outState.putByteArray(RECOVERY_TARGET, target?.encodeRecoveryTarget())
         outState.putBoolean(RECOVERY_VIEW_ONLY, (target as? Selection.Window)?.viewOnly == true)
@@ -1325,7 +1333,7 @@ class VideoActivity : ComponentActivity() {
     override fun onStop() {
         if (active) {
             recoveryTarget = resumableSelection
-            stopSession(failed = false, retryAction = retryActionFor(recoveryTarget).takeUnless { isFinishing })
+            stopSession(failed = false, retryAction = if (isFinishing) RecoveryAction.RETURN_TO_MACS else retryActionFor(recoveryTarget))
         }
         super.onStop()
     }
@@ -1351,18 +1359,18 @@ class VideoActivity : ComponentActivity() {
         }
         val registration = registrationError(error)
         if (registration != null) {
-            stopSession(failed = true, retryAction = R.string.reregister_mac)
+            stopSession(failed = true, retryAction = RecoveryAction.REREGISTER)
             remote.status = registration
             return
         }
-        val message = when {
-            !error.isConnectionFailure() -> R.string.mac_authentication_failed
-            needsLocalNetworkPermission() -> R.string.local_network_connection_failed
+        val (message, action) = when {
+            !error.isConnectionFailure() -> R.string.mac_authentication_failed to RecoveryAction.RECONNECT
+            needsLocalNetworkPermission() -> R.string.local_network_connection_failed to RecoveryAction.NETWORK_SETTINGS
             reconnecting -> return scheduleReconnect(afterFailure = true)
-            else -> R.string.mac_connection_failed
+            else -> R.string.mac_connection_failed to RecoveryAction.RECONNECT
         }
         recoveryTarget = resumableSelection
-        stopSession(failed = true, retryAction = R.string.retry_connection)
+        stopSession(failed = true, retryAction = action)
         remote.status = message
     }
 
@@ -1536,9 +1544,9 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun retryActionFor(target: Selection?) =
-        if (target == null) R.string.retry_application_selection else R.string.resume_sharing
+        if (target == null) RecoveryAction.SELECT_APP else RecoveryAction.RESUME
 
-    private fun stopSession(failed: Boolean, retryAction: Int? = if (failed) R.string.retry_application_selection else null) {
+    private fun stopSession(failed: Boolean, retryAction: RecoveryAction = if (failed) RecoveryAction.SELECT_APP else RecoveryAction.RETURN_TO_MACS) {
         val wasSharing = firstFrameShown
         showRemoteView()
         clearSelection()
@@ -1567,7 +1575,7 @@ class VideoActivity : ComponentActivity() {
         keyboard?.close()
         keyboard = null
         remote.zoomAvailable = false
-        remote.retryLabel = retryAction.takeIf { sessionHost != null }
+        remote.recoveryAction = if (sessionHost != null) retryAction else RecoveryAction.RETURN_TO_MACS
         remote.ended = true
         runCatching { renderer?.close() }
         renderer = null

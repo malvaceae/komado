@@ -34,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -99,7 +98,7 @@ internal class RemoteScreenState {
     var available by mutableStateOf(false)
     var videoReady by mutableStateOf(false)
     var ended by mutableStateOf(false)
-    var retryLabel by mutableStateOf<Int?>(null)
+    var recoveryAction by mutableStateOf<RecoveryAction?>(null)
     var zoomAvailable by mutableStateOf(false)
     var trackpadAvailable by mutableStateOf(false)
     var trackpadEnabled by mutableStateOf(false)
@@ -119,9 +118,7 @@ internal enum class TargetOption { DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLIC
 internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
-    val retry: () -> Unit,
-    val retryViewing: () -> Unit,
-    val openNetworkSettings: () -> Unit,
+    val recover: (RecoveryAction) -> Unit,
     val applications: () -> Unit,
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
@@ -154,7 +151,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val canSendInput = state.controlMode && state.available
     val shortcutOpen = canSendInput && modifiers != 0
     val showRecovery = state.ended
-    val showReturnToMacs = showRecovery && state.retryLabel == null
+    val showReturnToMacs = state.recoveryAction == RecoveryAction.RETURN_TO_MACS
     val size = LocalWindowInfo.current.containerDpSize
     val landscape = size.width > size.height
     val shortLandscape = size.isShortLandscape
@@ -264,41 +261,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
                 if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
-                if (!state.videoReady) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    val statusColor = if (showRecovery) MaterialTheme.colorScheme.onSurface else Color.White
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = statusColor)
-                        if (state.textDeliveryUnconfirmed && state.status != R.string.text_delivery_unconfirmed) {
-                            Text(stringResource(R.string.text_delivery_unconfirmed), style = MaterialTheme.typography.bodyMedium, color = statusColor)
-                        }
-                    }
-                    state.retryLabel?.let { label ->
-                        if (state.controlMode && state.status == R.string.mac_accessibility_required) {
-                            Button(onClick = actions.retryViewing, modifier = Modifier.padding(top = 8.dp)) {
-                                Text(stringResource(R.string.retry_view_only))
-                            }
-                            TextButton(onClick = actions.retry) {
-                                Text(stringResource(R.string.retry_control))
-                            }
-                        } else if (state.status == R.string.local_network_connection_failed) {
-                            Button(onClick = actions.openNetworkSettings, modifier = Modifier.padding(top = 8.dp)) {
-                                Text(stringResource(R.string.open_app_settings))
-                            }
-                            TextButton(onClick = actions.retry) {
-                                Text(stringResource(label))
-                            }
-                        } else {
-                            Button(onClick = actions.retry, modifier = Modifier.padding(top = 8.dp)) {
-                                Text(stringResource(label))
-                            }
-                        }
-                    }
-                    if (showReturnToMacs) Button(onClick = actions.close, modifier = Modifier.padding(top = 8.dp)) {
-                        Text(stringResource(R.string.return_to_macs))
-                    }
-                }
+                if (!state.videoReady) ConnectionStatus(state, actions.recover, Modifier.align(Alignment.Center))
                 if (canSendInput && keyboardOpen && !shortcutOpen) keyboard?.previewText?.let { text ->
                     Text(
                         text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.inverseOnSurface,

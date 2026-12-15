@@ -30,6 +30,41 @@ class CompactSelectionTest {
     @get:Rule val compose = createComposeRule()
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun recoveryShowsTheReasonWarningAndBothActionsWithLittleHeight() {
+        val state = RemoteScreenState().apply {
+            ended = true
+            status = R.string.mac_accessibility_required
+            textDeliveryUnconfirmed = true
+            recoveryAction = RecoveryAction.VIEW_ONLY
+        }
+        val actions = mutableListOf<RecoveryAction>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                KomadoTheme {
+                    Box(Modifier.fillMaxWidth().height(144.dp)) {
+                        ConnectionStatus(state, { actions.add(it) })
+                    }
+                }
+            }
+        }
+        fun show(label: Int) = compose.onNodeWithText(context.getString(label)).performScrollTo().assertIsDisplayed()
+        show(R.string.mac_accessibility_required)
+        show(R.string.text_delivery_unconfirmed)
+        show(R.string.retry_view_only).performClick()
+        show(R.string.retry_control).performClick()
+        compose.runOnIdle {
+            state.status = R.string.local_network_connection_failed
+            state.recoveryAction = RecoveryAction.NETWORK_SETTINGS
+        }
+        show(R.string.local_network_connection_failed)
+        show(R.string.open_app_settings).performClick()
+        show(R.string.retry_connection).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(RecoveryAction.VIEW_ONLY, RecoveryAction.RETRY_CONTROL,
+                RecoveryAction.NETWORK_SETTINGS, RecoveryAction.RECONNECT), actions)
+        }
+    }
+
     @Test fun bothListsKeepTheirActionsWithALargeFontAndLittleHeight() {
         val applications = mutableStateOf(false)
         val selected = mutableListOf<Int>()
