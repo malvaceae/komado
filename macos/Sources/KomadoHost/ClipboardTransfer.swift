@@ -6,7 +6,6 @@ final class ClipboardTransfer {
     private enum Preparation { case manual, automatic }
     private let pasteboard: NSPasteboard
     private var prepared: (until: TimeInterval, mode: Preparation, changeCount: Int)?
-    private var lastRequest: TimeInterval?
     private var automatic = false
     private var automaticChangeCount: Int?
     private static let excludedTypes: Set<NSPasteboard.PasteboardType> = [
@@ -22,7 +21,7 @@ final class ClipboardTransfer {
         if prepared?.mode == .automatic { prepared = nil }
     }
 
-    func reset() { prepared = nil; lastRequest = nil; stopAutomatic() }
+    func reset() { prepared = nil; stopAutomatic() }
 
     func execute(_ operation: ClipboardRequest.Operation, allowed: Bool, busy: Bool,
                  automaticAllowed: Bool = false,
@@ -53,9 +52,7 @@ final class ClipboardTransfer {
         } else {
             prepared = nil
         }
-        let rateLimited = !isSet && (lastRequest.map { now - $0 < 0.2 } ?? false)
-        lastRequest = now
-        guard !busy, !rateLimited else { return .busy }
+        guard !busy else { return .busy }
         switch operation {
         case .prepare:
             prepared = (now + 10, .manual, pasteboard.changeCount)

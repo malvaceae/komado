@@ -24,6 +24,13 @@ internal class AutomaticClipboardState(initialTimestamp: Long?) {
         }
     }
 
+    fun canReceive(requested: Long?, current: Long?): Boolean {
+        if (!dirty && timestamp == requested && requested == current) return true
+        // 両端でコピーしたときはどちらも上書きせず、次の変更から同期する。
+        reset(current)
+        return false
+    }
+
     fun matches(value: Long?): Boolean = timestamp != null && value == timestamp
     fun delivered(value: Long?) { if (matches(value)) dirty = false }
 }

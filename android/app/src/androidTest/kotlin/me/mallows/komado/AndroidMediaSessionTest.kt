@@ -325,7 +325,7 @@ class AndroidMediaSessionTest {
                     override fun onCaptureReady(revision: Long) { if (revision == 1L) captureReady.countDown() }
                     override fun onTextRejected(partial: Boolean) { textRejected.add(partial) }
                     override fun onInputBlocked(input: InputBlocked) { inputBlocked.add(input) }
-                    override fun onClipboardResponse(response: ClipboardResponse) {
+                    override fun onClipboardResponse(action: ClipboardAction, response: ClipboardResponse) {
                         if (response.sequence == 9L) clipboardGetReply.complete(response)
                         if (response.sequence == 10L) clipboardPrepareReply.complete(response)
                         if (response.sequence == 11L) clipboardSetReply.complete(response)

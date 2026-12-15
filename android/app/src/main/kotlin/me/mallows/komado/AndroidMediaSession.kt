@@ -20,7 +20,6 @@ import me.mallows.komado.protocol.ClipboardCodec
 import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
-import me.mallows.komado.protocol.ClipboardOperation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -60,7 +59,7 @@ internal class AndroidMediaSession(
         fun onTextRejected(partial: Boolean) = Unit
         fun onPreviewConfirmed(sequence: Long) = Unit
         fun onInputBlocked(input: InputBlocked) = Unit
-        fun onClipboardResponse(response: ClipboardResponse) = Unit
+        fun onClipboardResponse(action: ClipboardAction, response: ClipboardResponse) = Unit
     }
 
     private enum class State { IDLE, NEGOTIATING, ANSWER_READY, CLOSED }
@@ -83,13 +82,13 @@ internal class AndroidMediaSession(
     }
     private data class PendingMove(val sequence: Long, val frame: ByteArray)
     @Volatile private var pendingMove: PendingMove? = null
-    private enum class ClipboardExpected { GET, PREPARE, SET, AUTO_START, AUTO_POLL, AUTO_PREPARE, AUTO_SET }
-    private data class PendingClipboard(val sequence: Long, val expected: ClipboardExpected)
+    private data class PendingClipboard(val sequence: Long, val action: ClipboardAction)
     private var pendingClipboard: PendingClipboard? = null
+    val pendingClipboardAction get() = pendingClipboard?.action
     private val clipboardTimeout = Runnable {
         val pending = pendingClipboard
         pendingClipboard = null
-        if (pending != null) listener.onClipboardResponse(ClipboardResponse(pending.sequence, ClipboardResult.Unavailable))
+        if (pending != null) listener.onClipboardResponse(pending.action, ClipboardResponse(pending.sequence, ClipboardResult.Unavailable))
     }
     enum class TextSubmission { ACCEPTED, INVALID, BUSY, UNAVAILABLE }
     private data class PendingText(val sequence: Long, val bytes: Int, val isLastChunk: Boolean)
@@ -318,16 +317,7 @@ internal class AndroidMediaSession(
         checkMainThread()
         if (pendingClipboard != null) return false
         if (!sendInput(request.sequence, request.captureRevision) { ClipboardCodec.encodeRequest(request) }) return false
-        val expected = when (request.operation) {
-            ClipboardOperation.Get -> ClipboardExpected.GET
-            ClipboardOperation.Prepare -> ClipboardExpected.PREPARE
-            is ClipboardOperation.Set -> ClipboardExpected.SET
-            ClipboardOperation.AutoStart -> ClipboardExpected.AUTO_START
-            ClipboardOperation.AutoPoll -> ClipboardExpected.AUTO_POLL
-            ClipboardOperation.AutoPrepare -> ClipboardExpected.AUTO_PREPARE
-            is ClipboardOperation.AutoSet -> ClipboardExpected.AUTO_SET
-        }
-        pendingClipboard = PendingClipboard(request.sequence, expected)
+        pendingClipboard = PendingClipboard(request.sequence, ClipboardAction.of(request.operation))
         handler.postDelayed(clipboardTimeout, 10_000)
         return true
     }
@@ -335,19 +325,9 @@ internal class AndroidMediaSession(
     private fun receiveClipboard(response: ClipboardResponse) {
         val pending = pendingClipboard ?: return
         if (response.sequence != pending.sequence) return
-        val valid = when (response.result) {
-            ClipboardResult.Unavailable, ClipboardResult.Busy -> true
-            ClipboardResult.Changed -> pending.expected == ClipboardExpected.SET ||
-                pending.expected == ClipboardExpected.AUTO_PREPARE || pending.expected == ClipboardExpected.AUTO_SET
-            ClipboardResult.Ok -> pending.expected == ClipboardExpected.SET || pending.expected == ClipboardExpected.AUTO_SET
-            ClipboardResult.Ready -> pending.expected == ClipboardExpected.PREPARE || pending.expected == ClipboardExpected.AUTO_PREPARE
-            ClipboardResult.Started -> pending.expected == ClipboardExpected.AUTO_START
-            ClipboardResult.Unchanged -> pending.expected == ClipboardExpected.AUTO_POLL
-            is ClipboardResult.Text -> pending.expected == ClipboardExpected.GET || pending.expected == ClipboardExpected.AUTO_POLL
-        }
-        if (!valid) { fail(); return }
+        if (!pending.action.accepts(response.result)) { fail(); return }
         clearPendingClipboard()
-        listener.onClipboardResponse(response)
+        listener.onClipboardResponse(pending.action, response)
     }
 
     private fun clearPendingClipboard() {
