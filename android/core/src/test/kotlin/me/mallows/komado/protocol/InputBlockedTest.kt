@@ -11,9 +11,9 @@ class InputBlockedTest {
         val valid = fixture.getAsJsonArray("valid")
         val invalid = fixture.getAsJsonArray("invalid")
         assertEquals(InputBlocked.entries.toList(), (0 until valid.size()).map {
-            InputBlocked.decode(valid[it].asString.toByteArray())
+            ControlResponse.decode(valid[it].asString.toByteArray())
         })
         assertTrue(invalid.size() > 0)
-        for (i in 0 until invalid.size()) assertNull(InputBlocked.decode(invalid[i].asString.toByteArray()))
+        for (i in 0 until invalid.size()) assertNull(ControlResponse.decode(invalid[i].asString.toByteArray()))
     }
 }

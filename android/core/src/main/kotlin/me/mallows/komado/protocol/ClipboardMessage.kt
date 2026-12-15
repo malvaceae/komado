@@ -20,7 +20,7 @@ sealed interface ClipboardResult {
     data object Changed : ClipboardResult
     data class Text(val value: String) : ClipboardResult
 }
-data class ClipboardResponse(val sequence: Long, val result: ClipboardResult)
+data class ClipboardResponse(val sequence: Long, val result: ClipboardResult) : ControlResponse
 
 object ClipboardCodec {
     const val MAX_TEXT_BYTES = 16_384
@@ -67,10 +67,8 @@ object ClipboardCodec {
         return MessageFields.encode(fields).also { if (it.size > MAX_MESSAGE_BYTES) throw MessageException() }
     }
 
-    fun decodeResponse(data: ByteArray): ClipboardResponse {
-        val f = fields(data)
-        if (f[1] != "clipboard.result") throw MessageException()
-        val sequence = MessageFields.sequence(f[2]) ?: throw MessageException()
+    internal fun response(sequence: Long, f: List<String>): ClipboardResponse? {
+        if (f.size !in 4..5) return null
         val result = when {
             f[3] == "ok" && f.size == 4 -> ClipboardResult.Ok
             f[3] == "ready" && f.size == 4 -> ClipboardResult.Ready
@@ -80,7 +78,7 @@ object ClipboardCodec {
             f[3] == "busy" && f.size == 4 -> ClipboardResult.Busy
             f[3] == "changed" && f.size == 4 -> ClipboardResult.Changed
             f[3] == "text" && f.size == 5 && validText(f[4]) -> ClipboardResult.Text(f[4])
-            else -> throw MessageException()
+            else -> return null
         }
         return ClipboardResponse(sequence, result)
     }

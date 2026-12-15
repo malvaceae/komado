@@ -35,6 +35,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardKeyCodec
@@ -185,7 +186,7 @@ class VideoActivityFullscreenTest {
                 input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
                 assertTrue(input.setComposingText("にほん", 1))
             }
-            val preview = requireNotNull(KeyboardPreview.decode(request.get(5, TimeUnit.SECONDS)))
+            val preview = ControlResponse.decode(request.get(5, TimeUnit.SECONDS)) as KeyboardPreview
             compose.onNodeWithText("にほん").assertDoesNotExist()
             compose.onNodeWithText("••••").assertIsDisplayed()
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(preview.encode()), false)))

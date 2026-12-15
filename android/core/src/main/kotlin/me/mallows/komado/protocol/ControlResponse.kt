@@ -1,0 +1,36 @@
+package me.mallows.komado.protocol
+
+data class CaptureReady(val revision: Long) : ControlResponse
+
+enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
+
+sealed interface ControlResponse {
+    companion object {
+        fun decode(data: ByteArray): ControlResponse? {
+            val fields = MessageFields.decode(data, null, 2..5, ClipboardCodec.MAX_MESSAGE_BYTES) ?: return null
+            val command = fields[1]
+            if (fields.size == 2 && data.size <= 128) {
+                return when (command) {
+                    "pointer.click.blocked" -> InputBlocked.POINTER_CLICK
+                    "keyboard.key.blocked" -> InputBlocked.KEYBOARD_KEY
+                    else -> null
+                }
+            }
+            if (fields.size < 3) return null
+            val sequence = MessageFields.sequence(fields[2]) ?: return null
+            if (command == "clipboard.result") return ClipboardCodec.response(sequence, fields)
+            if (data.size > 256) return null
+            if (command == "capture.ready" && fields.size == 3) return CaptureReady(sequence)
+            if (fields.size != 4) return null
+            return when (command) {
+                "keyboard.preview" -> KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null)
+                "keyboard.text.result" -> when (fields[3]) {
+                    "posted" -> KeyboardTextResult(sequence, posted = true)
+                    "rejected" -> KeyboardTextResult(sequence, posted = false)
+                    else -> null
+                }
+                else -> null
+            }
+        }
+    }
+}

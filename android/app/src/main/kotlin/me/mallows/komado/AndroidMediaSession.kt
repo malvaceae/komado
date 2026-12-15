@@ -3,7 +3,8 @@ package me.mallows.komado
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import me.mallows.komado.protocol.CaptureReadyCodec
+import me.mallows.komado.protocol.CaptureReady
+import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerClickCodec
@@ -12,7 +13,7 @@ import me.mallows.komado.protocol.PointerMoveCodec
 import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
-import me.mallows.komado.protocol.KeyboardTextResultCodec
+import me.mallows.komado.protocol.KeyboardTextResult
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.ClipboardCodec
@@ -256,11 +257,27 @@ internal class AndroidMediaSession(
         textBatchRejected = false
     }
 
-    private fun receiveTextResult(data: ByteArray): Boolean {
-        val result = try { KeyboardTextResultCodec.decode(data) } catch (_: KeyboardTextResultCodec.MessageException) { return false }
-        // 映像の終了通知より遅れて、同じ共有の文字入力結果が届くことがある。
-        if (captureEnded) return true
-        if (pendingText.peekFirst()?.sequence != result.sequence) { fail(); return true }
+    private fun receiveControl(data: ByteArray) {
+        // 映像の終了通知より遅れて、同じ共有の応答が届くことがある。
+        if (captureEnded) return
+        val response = ControlResponse.decode(data) ?: return fail()
+        if (captureRevision == null && response !is CaptureReady) return fail()
+        when (response) {
+            is CaptureReady -> {
+                if (captureRevision != null) return fail()
+                captureRevision = response.revision
+                handler.removeCallbacks(timeout)
+                listener.onCaptureReady(response.revision)
+            }
+            is InputBlocked -> listener.onInputBlocked(response)
+            is KeyboardPreview -> if (response.captureRevision == captureRevision) listener.onPreviewConfirmed(response.sequence)
+            is KeyboardTextResult -> receiveTextResult(response)
+            is ClipboardResponse -> receiveClipboard(response)
+        }
+    }
+
+    private fun receiveTextResult(result: KeyboardTextResult) {
+        if (pendingText.peekFirst()?.sequence != result.sequence) return fail()
         val pending = pendingText.removeFirst()
         pendingTextBytes -= pending.bytes
         if (result.posted) textBatchPosted = true else textBatchRejected = true
@@ -273,7 +290,6 @@ internal class AndroidMediaSession(
             textBatchRejected = false
             if (rejected) listener.onTextRejected(partial = posted)
         }
-        return true
     }
 
     fun requestPreview(preview: KeyboardPreview): Boolean =
@@ -309,8 +325,7 @@ internal class AndroidMediaSession(
         return true
     }
 
-    private fun receiveClipboard(data: ByteArray) {
-        val response = try { ClipboardCodec.decodeResponse(data) } catch (_: Exception) { fail(); return }
+    private fun receiveClipboard(response: ClipboardResponse) {
         val pending = pendingClipboard ?: return
         if (response.sequence != pending.sequence) return
         val valid = when (response.result) {
@@ -459,26 +474,7 @@ internal class AndroidMediaSession(
                         }
                         val data = ByteArray(buffer.data.remaining())
                         buffer.data.get(data)
-                        postIfOpen {
-                            if (captureRevision == null) {
-                                val revision = try { CaptureReadyCodec.decode(data) } catch (_: Exception) { fail(); return@postIfOpen }
-                                captureRevision = revision
-                                handler.removeCallbacks(timeout)
-                                listener.onCaptureReady(revision)
-                            } else {
-                                val blocked = InputBlocked.decode(data)
-                                if (blocked != null) {
-                                    if (!captureEnded) listener.onInputBlocked(blocked)
-                                } else {
-                                    val preview = KeyboardPreview.decode(data)
-                                    if (preview != null) {
-                                        if (!captureEnded && preview.captureRevision == captureRevision) {
-                                            listener.onPreviewConfirmed(preview.sequence)
-                                        }
-                                    } else if (!receiveTextResult(data)) receiveClipboard(data)
-                                }
-                            }
-                        }
+                        postIfOpen { receiveControl(data) }
                     }
                 })
                 checkChannelState()

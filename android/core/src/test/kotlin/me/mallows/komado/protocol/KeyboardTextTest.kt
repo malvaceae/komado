@@ -27,14 +27,14 @@ class KeyboardTextTest {
     @Test fun previewContainsOnlySequenceAndCaptureRevision() {
         val fixture = readFixture("keyboard-preview.json")
         for (value in fixture.getAsJsonArray("valid")) {
-            val message = requireNotNull(KeyboardPreview.decode(value.asString.encodeToByteArray()))
+            val message = ControlResponse.decode(value.asString.encodeToByteArray()) as KeyboardPreview
             assertEquals(value.asString, message.encode().decodeToString())
         }
         for (value in fixture.getAsJsonArray("invalid")) {
-            assertNull(KeyboardPreview.decode(value.asString.encodeToByteArray()))
+            assertNull(ControlResponse.decode(value.asString.encodeToByteArray()))
         }
         assertThrows(IllegalArgumentException::class.java) { KeyboardPreview(0, 2).encode() }
-        assertNull(KeyboardPreview.decode(ByteArray(257)))
+        assertNull(ControlResponse.decode(ByteArray(257)))
     }
 
     @Test fun sharedPostingResults() {
@@ -43,13 +43,11 @@ class KeyboardTextTest {
         val invalid = fixture.getAsJsonArray("invalid")
         assertTrue(valid.size() > 0 && invalid.size() > 0)
         for (i in 0 until valid.size()) {
-            val result = KeyboardTextResultCodec.decode(valid[i].asString.toByteArray(Charsets.UTF_8))
-            assertEquals(result, KeyboardTextResultCodec.decode(KeyboardTextResultCodec.encode(result)))
+            val result = ControlResponse.decode(valid[i].asString.encodeToByteArray()) as KeyboardTextResult
+            assertEquals(result, ControlResponse.decode(KeyboardTextResultCodec.encode(result)))
         }
-        for (i in 0 until invalid.size()) assertThrows(KeyboardTextResultCodec.MessageException::class.java) {
-            KeyboardTextResultCodec.decode(invalid[i].asString.toByteArray(Charsets.UTF_8))
-        }
+        for (sample in invalid) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
         assertThrows(KeyboardTextResultCodec.MessageException::class.java) { KeyboardTextResultCodec.encode(KeyboardTextResult(0, posted = true)) }
-        assertThrows(KeyboardTextResultCodec.MessageException::class.java) { KeyboardTextResultCodec.decode(ByteArray(257)) }
+        assertNull(ControlResponse.decode(ByteArray(257)))
     }
 }
