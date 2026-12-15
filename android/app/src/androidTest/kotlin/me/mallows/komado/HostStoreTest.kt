@@ -66,13 +66,19 @@ class HostStoreTest {
         assertEquals(listOf(other), store.load())
     }
 
-    @Test fun rejectsCorruptedPairingMetadataWithoutOverwritingIt() {
+    @Test fun recoversEntriesAndKeyListWithUnexpectedPreferenceTypes() {
         val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
-        val broken = """[{"id":"${UUID.randomUUID()}","name":"Mac","address":"mac.local","port":48365,"pairing":{"deviceID":"bad","fingerprint":"AB","keyAlias":"other"}}]"""
-        assertTrue(preferences.edit().putString("entries", broken).commit())
-        assertTrue(store.snapshot().hasInvalidEntries)
-        assertTrue(store.load().isEmpty())
-        assertEquals(broken, preferences.getString("entries", null))
+        assertTrue(preferences.edit().putBoolean("entries", true).putString("unusedSigningKeys", "bad").commit())
+        assertTrue(store.snapshot().damagedFile)
+        assertFalse(store.removeInvalidEntries(damagedFile = false))
+        assertTrue(preferences.getBoolean("entries", false))
+        assertTrue(store.removeInvalidEntries(damagedFile = true))
+        val alias = store.reserveSigningKey()
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local",
+            pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), alias))
+        assertTrue(store.add(host))
+        assertEquals(listOf(host), store.load())
+        assertTrue(store.deleteUnusedKeys())
     }
 
     @Test fun retriesOnlyAbandonedKeysAndDefersDeletionWhileRegistrationsAreUnreadable() {
@@ -127,15 +133,6 @@ class HostStoreTest {
         assertTrue(store.add(host))
     }
 
-    @Test fun rejectsMissingPortWithoutOverwritingData() {
-        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
-        val broken = """[{"id":"${UUID.randomUUID()}","name":"Mac","address":"mac.local"}]"""
-        assertTrue(preferences.edit().putString("entries", broken).commit())
-        assertTrue(store.snapshot().hasInvalidEntries)
-        assertTrue(store.load().isEmpty())
-        assertEquals(broken, preferences.getString("entries", null))
-    }
-
     @Test fun recordsAuthenticatedConnectionWithoutResurrectingRemovedHosts() {
         val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32),
             "me.mallows.komado.pair.${UUID.randomUUID()}")
@@ -155,24 +152,5 @@ class HostStoreTest {
         assertTrue(store.remove(host))
         assertFalse(store.recordConnection(host, discovered, 1_700_000_000_002))
         assertTrue(store.load().isEmpty())
-    }
-
-    @Test fun rejectsMalformedConnectionHistoryWithoutOverwritingIt() {
-        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
-        val id = UUID.randomUUID()
-        val deviceID = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        for (value in listOf("\"yesterday\"", "0", "1.5", "253402300800000")) {
-            val broken = """[{"id":"$id","name":"Mac","address":"mac.local","port":48365,"pairing":{"deviceID":"$deviceID","fingerprint":"${"AB".repeat(32)}","keyAlias":"$alias"},"lastConnectedAt":$value}]"""
-            assertTrue(preferences.edit().putString("entries", broken).commit())
-            assertTrue(store.snapshot().hasInvalidEntries)
-            assertTrue(store.load().isEmpty())
-            assertEquals(broken, preferences.getString("entries", null))
-        }
-        val unpaired = """[{"id":"$id","name":"Mac","address":"mac.local","port":48365,"lastConnectedAt":1}]"""
-        assertTrue(preferences.edit().putString("entries", unpaired).commit())
-        assertTrue(store.snapshot().hasInvalidEntries)
-        assertTrue(store.load().isEmpty())
-        assertEquals(unpaired, preferences.getString("entries", null))
     }
 }

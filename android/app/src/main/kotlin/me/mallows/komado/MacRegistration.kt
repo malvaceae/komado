@@ -148,7 +148,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         var staged: Host? = null
         try {
             val model = Build.MODEL
-            val deviceName = if (HostStore.validName(model)) model else "Android"
+            val deviceName = if (Host.validName(model)) model else "Android"
             val initial = HostEndpoint(invitation.host, invitation.port)
             HostConnector(app).use { connector ->
                 connector.pair(invitation, deviceName, token, key) { deviceID, endpoint ->

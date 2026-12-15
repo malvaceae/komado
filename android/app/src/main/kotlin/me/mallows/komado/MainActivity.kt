@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
     }
     private val store by lazy { HostStore(applicationContext) }
     private val registration by viewModels<MacRegistration>()
-    private var records by mutableStateOf<HostStore.Snapshot?>(null)
+    private var records by mutableStateOf<HostRecords?>(null)
     private val hosts get() = records?.hosts.orEmpty()
     private val readable get() = records != null
     private val busy get() = registration.state == MacRegistration.State.REGISTERING
