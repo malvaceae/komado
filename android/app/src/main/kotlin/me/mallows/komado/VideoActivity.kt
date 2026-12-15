@@ -12,6 +12,10 @@ import android.os.Looper
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,9 +102,7 @@ class VideoActivity : ComponentActivity() {
     private var windowQuery by mutableStateOf("")
     private var showingApplicationPicker = false
     private var windowWatch: AuthenticatedHostConnection.WindowWatch? = null
-    private var statisticsGeneration = 0
-    private var statisticsTimeout: Runnable? = null
-    private var statisticsRefresh: Runnable? = null
+    private var statisticsUpdates: Job? = null
     private var viewport: VideoViewportState? = null
     private var captureRevision: Long? = null
     private val controlSequence = ControlSequence()
@@ -1684,76 +1686,36 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun startVideoStatistics() {
-        stopVideoStatisticsUpdates()
-        val generation = statisticsGeneration
+        statisticsUpdates?.cancel()
         remote.statisticsMessage = getString(R.string.statistics_loading)
-        val current = media
-        var previous: VideoStatistics? = null
-        var expired = false
-        lateinit var refresh: Runnable
-        val timeout = Runnable {
-            if (statisticsGeneration == generation && remote.statisticsMessage != null) {
-                expired = true
-                remote.statisticsMessage = getString(R.string.statistics_unavailable)
+        val current = media ?: run {
+            remote.statisticsMessage = getString(R.string.statistics_unavailable)
+            return
+        }
+        statisticsUpdates = lifecycleScope.launch {
+            var previous: VideoStatistics? = null
+            while (active && media === current) {
+                val snapshot = current.videoStatistics()
+                if (snapshot == null) {
+                    remote.statisticsMessage = getString(R.string.statistics_unavailable)
+                    break
+                }
+                remote.statisticsMessage = snapshot.message(this@VideoActivity, previous)
+                previous = snapshot
+                delay(1_000)
             }
         }
-        refresh = Runnable {
-            if (active && statisticsGeneration == generation && remote.statisticsMessage != null && !expired) {
-                val requested = if (current != null && media === current) current.requestVideoStatistics { snapshot ->
-                    if (active && statisticsGeneration == generation && remote.statisticsMessage != null && !expired && media === current) {
-                        mainHandler.removeCallbacks(timeout)
-                        val unknown = getString(R.string.statistics_unknown)
-                        val size = if (snapshot.width != null && snapshot.height != null)
-                            getString(R.string.statistics_size_value, snapshot.width, snapshot.height) else unknown
-                        val fps = snapshot.framesPerSecond?.let { getString(R.string.statistics_fps_value, it) } ?: unknown
-                        val rtt = snapshot.roundTripSeconds?.let { getString(R.string.statistics_rtt_value, it * 1000) } ?: unknown
-                        val intervalUnavailable = if (previous == null) getString(R.string.statistics_measuring) else unknown
-                        val packetLoss = previous?.let { snapshot.packetLossPercentSince(it) }
-                            ?.let { getString(R.string.statistics_percent_value, it) } ?: intervalUnavailable
-                        val dropped = snapshot.framesDropped?.let { getString(R.string.statistics_count_value, it) } ?: unknown
-                        val bitrate = previous?.let { snapshot.receiveBitsPerSecond(it) }
-                            ?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: intervalUnavailable
-                        val connection = getString(when (snapshot.iceState) {
-                            "new" -> R.string.statistics_connection_new
-                            "checking" -> R.string.statistics_connection_checking
-                            "connected", "completed" -> R.string.statistics_connection_connected
-                            "disconnected" -> R.string.statistics_connection_disconnected
-                            "failed" -> R.string.statistics_connection_failed
-                            "closed" -> R.string.statistics_connection_closed
-                            else -> R.string.statistics_unknown
-                        })
-                        remote.statisticsMessage = getString(R.string.statistics_message, size, fps, rtt,
-                            snapshot.codec ?: unknown, snapshot.decoder ?: unknown, packetLoss, dropped, bitrate,
-                            connection)
-                        previous = snapshot
-                        mainHandler.postDelayed(refresh, 1_000)
-                    }
-                } else false
-                if (requested) mainHandler.postDelayed(timeout, 5_000)
-                else remote.statisticsMessage = getString(R.string.statistics_unavailable)
-            }
-        }
-        statisticsTimeout = timeout
-        statisticsRefresh = refresh
-        refresh.run()
     }
 
     private fun pauseVideoStatistics() {
         if (remote.statisticsMessage == null) return
-        stopVideoStatisticsUpdates()
+        statisticsUpdates?.cancel()
         remote.statisticsMessage = getString(R.string.statistics_loading)
     }
 
-    private fun stopVideoStatisticsUpdates() {
-        statisticsGeneration++
-        statisticsTimeout?.let { mainHandler.removeCallbacks(it) }
-        statisticsRefresh?.let { mainHandler.removeCallbacks(it) }
-        statisticsTimeout = null
-        statisticsRefresh = null
-    }
-
     private fun dismissVideoStatistics() {
-        stopVideoStatisticsUpdates()
+        statisticsUpdates?.cancel()
+        statisticsUpdates = null
         remote.statisticsMessage = null
     }
 

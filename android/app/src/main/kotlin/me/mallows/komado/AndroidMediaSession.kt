@@ -21,6 +21,9 @@ import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.ClipboardOperation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
 import org.webrtc.EglBase
@@ -173,16 +176,20 @@ internal class AndroidMediaSession(
         }
     }
 
-    fun requestVideoStatistics(callback: (VideoStatistics) -> Unit): Boolean {
+    suspend fun videoStatistics(): VideoStatistics? {
         checkMainThread()
-        if (state != State.ANSWER_READY || !connected) return false
-        return try {
-            peer.getStats { report ->
-                val snapshot = VideoStatistics.from(report.statsMap)
-                postIfOpen { callback(snapshot) }
+        if (state != State.ANSWER_READY || !connected || captureEnded) return null
+        return withTimeoutOrNull(5_000) {
+            suspendCancellableCoroutine { reply ->
+                try {
+                    peer.getStats { report ->
+                        if (reply.isActive) reply.resume(VideoStatistics.from(report.statsMap))
+                    }
+                } catch (_: RuntimeException) {
+                    if (reply.isActive) reply.resume(null)
+                }
             }
-            true
-        } catch (_: RuntimeException) { false }
+        }
     }
 
     fun sendClick(click: PointerClick): Boolean {

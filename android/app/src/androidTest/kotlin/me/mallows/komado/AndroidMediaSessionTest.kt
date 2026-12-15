@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.KeyboardText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
 import me.mallows.komado.protocol.KeyboardTextResultCodec
@@ -472,11 +474,8 @@ class AndroidMediaSessionTest {
                 fun awaitStatistics(ready: (VideoStatistics) -> Boolean): VideoStatistics {
                     val deadline = SystemClock.elapsedRealtime() + 10_000
                     do {
-                        val statistics = CompletableFuture<VideoStatistics>()
-                        instrumentation.runOnMainSync {
-                            assertTrue(requireNotNull(receiver).requestVideoStatistics { statistics.complete(it) })
-                        }
-                        val snapshot = statistics.get(10, TimeUnit.SECONDS)
+                        val session = requireNotNull(receiver)
+                        val snapshot = runBlocking(Dispatchers.Main) { requireNotNull(session.videoStatistics()) }
                         if (ready(snapshot)) return snapshot
                         Thread.sleep(100)
                     } while (SystemClock.elapsedRealtime() < deadline)
@@ -500,11 +499,11 @@ class AndroidMediaSessionTest {
                         if (moreFrames.await(100, TimeUnit.MILLISECONDS)) break
                     }
                     assertTrue("More frames should arrive", moreFrames.await(5, TimeUnit.SECONDS))
-                    val laterStatistics = awaitStatistics { (it.receiveBitsPerSecond(snapshot) ?: 0.0) > 0 }
-                    val bitrate = laterStatistics.receiveBitsPerSecond(snapshot)
+                    val laterStatistics = awaitStatistics { (it.since(snapshot)?.bitsPerSecond ?: 0.0) > 0 }
+                    val bitrate = laterStatistics.since(snapshot)?.bitsPerSecond
                     assertTrue("Video bitrate should be positive", bitrate != null && bitrate > 0)
                     assertEquals("The local video stream should report no recent packet loss",
-                        0.0, laterStatistics.packetLossPercentSince(snapshot))
+                        0.0, laterStatistics.since(snapshot)?.packetLossPercent)
                 } finally {
                     instrumentation.runOnMainSync { attached?.removeSink(additionalSink) }
                 }

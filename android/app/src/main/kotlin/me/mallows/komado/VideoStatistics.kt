@@ -1,36 +1,43 @@
 package me.mallows.komado
 
+import android.content.Context
 import org.webrtc.RTCStats
 
-internal data class VideoStatistics(val width: Int?, val height: Int?, val framesPerSecond: Double?,
-                                    val roundTripSeconds: Double?, val codec: String?, val decoder: String?,
-                                    val framesDropped: Double?, val iceState: String?) {
-    private data class ReceiveSample(val stream: String, val timestampUs: Double, val bytes: Double?,
-                                     val packetsReceived: Double?, val packetsLost: Double?) {
-        fun elapsedSince(previous: ReceiveSample): Double? = (timestampUs - previous.timestampUs)
-            .takeIf { stream == previous.stream && it.isFinite() && it > 0 }
-    }
-    private var receiveSample: ReceiveSample? = null
+internal class VideoStatistics private constructor(
+    val width: Int?, val height: Int?, val framesPerSecond: Double?,
+    val roundTripSeconds: Double?, val jitterSeconds: Double?,
+    val codec: String?, val decoder: String?, val framesDropped: Double?, val iceState: String?,
+    private val sample: ReceiveSample?,
+) {
+    private data class ReceiveSample(
+        val stream: String, val timestampUs: Double, val bytes: Double?,
+        val packetsReceived: Double?, val packetsLost: Double?,
+        val totalDecodeSeconds: Double?, val framesDecoded: Double?,
+    )
 
-    fun receiveBitsPerSecond(previous: VideoStatistics): Double? {
-        val current = receiveSample ?: return null
-        val old = previous.receiveSample ?: return null
-        val elapsed = current.elapsedSince(old) ?: return null
-        val bytes = (current.bytes ?: return null) - (old.bytes ?: return null)
-        if (bytes < 0) return null
-        return (bytes * 8_000_000 / elapsed).takeIf { it.isFinite() }
-    }
+    data class Interval(val bitsPerSecond: Double?, val packetLossPercent: Double?, val decodeSecondsPerFrame: Double?)
 
-    fun packetLossPercentSince(previous: VideoStatistics): Double? {
-        val current = receiveSample ?: return null
-        val old = previous.receiveSample ?: return null
-        if (current.elapsedSince(old) == null) return null
-        val received = (current.packetsReceived ?: return null) - (old.packetsReceived ?: return null)
-        val lost = (current.packetsLost ?: return null) - (old.packetsLost ?: return null)
-        val expected = received + lost
-        if (received < 0 || !expected.isFinite() || expected <= 0) return null
+    fun since(previous: VideoStatistics): Interval? {
+        val current = sample ?: return null
+        val old = previous.sample ?: return null
+        val elapsed = current.timestampUs - old.timestampUs
+        if (current.stream != old.stream || !elapsed.isFinite() || elapsed <= 0) return null
+
+        fun delta(now: Double?, before: Double?): Double? =
+            if (now == null || before == null) null else (now - before).takeIf { it.isFinite() && it >= 0 }
+
+        val bitsPerSecond = delta(current.bytes, old.bytes)?.let { it * 8_000_000 / elapsed }?.takeIf { it.isFinite() }
+        val received = delta(current.packetsReceived, old.packetsReceived)
         // 遅れて届いたパケットや重複により、WebRTCの損失数は減ることがある。
-        return lost.coerceAtLeast(0.0) / expected * 100
+        val loss = if (received != null && current.packetsLost != null && old.packetsLost != null) {
+            val lost = current.packetsLost - old.packetsLost
+            val expected = received + lost
+            if (expected.isFinite() && expected > 0) lost.coerceAtLeast(0.0) / expected * 100 else null
+        } else null
+        val frames = delta(current.framesDecoded, old.framesDecoded)
+        val decode = delta(current.totalDecodeSeconds, old.totalDecodeSeconds)
+        val average = if (frames != null && frames > 0 && decode != null) decode / frames else null
+        return Interval(bitsPerSecond, loss, average)
     }
 
     companion object {
@@ -59,13 +66,40 @@ internal data class VideoStatistics(val width: Int?, val height: Int?, val frame
             val decoder = (members["decoderImplementation"] as? String)?.takeIf { it.isNotBlank() }
             fun count(name: String, allowNegative: Boolean = false): Double? = (members[name] as? Number)?.toDouble()
                 ?.takeIf { it.isFinite() && (allowNegative || it >= 0) && it % 1.0 == 0.0 }
-            val iceState = transport?.members?.get("iceState") as? String
-            return VideoStatistics(width, height, fps, rtt, codec, decoder, count("framesDropped"), iceState).also { result ->
-                if (inbound != null && inbound.timestampUs.isFinite()) {
-                    result.receiveSample = ReceiveSample(inbound.id, inbound.timestampUs, count("bytesReceived"),
-                        count("packetsReceived"), count("packetsLost", allowNegative = true))
-                }
+            fun seconds(name: String): Double? = (members[name] as? Number)?.toDouble()?.takeIf {
+                it.isFinite() && it >= 0 && (it * 1000).isFinite()
             }
+            val sample = if (inbound != null && inbound.timestampUs.isFinite()) {
+                ReceiveSample(inbound.id, inbound.timestampUs, count("bytesReceived"), count("packetsReceived"),
+                    count("packetsLost", allowNegative = true), seconds("totalDecodeTime"), count("framesDecoded"))
+            } else null
+            return VideoStatistics(width, height, fps, rtt, seconds("jitter"), codec, decoder, count("framesDropped"),
+                transport?.members?.get("iceState") as? String, sample)
         }
     }
+}
+
+internal fun VideoStatistics.message(context: Context, previous: VideoStatistics?): String = with(context) {
+    val unknown = getString(R.string.statistics_unknown)
+    val size = if (width != null && height != null) getString(R.string.statistics_size_value, width, height) else unknown
+    val fps = framesPerSecond?.let { getString(R.string.statistics_fps_value, it) } ?: unknown
+    val rtt = roundTripSeconds?.let { getString(R.string.statistics_rtt_value, it * 1000) } ?: unknown
+    val jitter = jitterSeconds?.let { getString(R.string.statistics_duration_value, it * 1000) } ?: unknown
+    val dropped = framesDropped?.let { getString(R.string.statistics_count_value, it) } ?: unknown
+    val interval = previous?.let { since(it) }
+    val unavailable = if (previous == null) getString(R.string.statistics_measuring) else unknown
+    val loss = interval?.packetLossPercent?.let { getString(R.string.statistics_percent_value, it) } ?: unavailable
+    val bitrate = interval?.bitsPerSecond?.let { getString(R.string.statistics_bitrate_value, it / 1_000_000) } ?: unavailable
+    val decode = interval?.decodeSecondsPerFrame?.let { getString(R.string.statistics_duration_value, it * 1000) } ?: unavailable
+    val connection = getString(when (iceState) {
+        "new" -> R.string.statistics_connection_new
+        "checking" -> R.string.statistics_connection_checking
+        "connected", "completed" -> R.string.statistics_connection_connected
+        "disconnected" -> R.string.statistics_connection_disconnected
+        "failed" -> R.string.statistics_connection_failed
+        "closed" -> R.string.statistics_connection_closed
+        else -> R.string.statistics_unknown
+    })
+    getString(R.string.statistics_message, size, fps, rtt, codec ?: unknown, decoder ?: unknown, loss, dropped, bitrate,
+        connection, jitter, decode)
 }
