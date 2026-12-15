@@ -15,7 +15,6 @@ import me.mallows.komado.security.HostCertificateTrustManager
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
-import java.io.InputStream
 import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -494,7 +493,7 @@ class AuthenticatedHostConnection private constructor(
         while (true) {
             val first = socket.inputStream.read()
             if (first == -1) return false
-            when (val message = receiveFrame(socket, first)) {
+            when (val message = receive(socket, first)) {
                 is SignalMessage.Displays, is SignalMessage.Applications,
                 is SignalMessage.ApplicationIconResult, SignalMessage.CatalogUnavailable -> {
                     val request = synchronized(mediaLock) { receiveStreamingCatalog(message) } ?: continue
@@ -692,33 +691,13 @@ class AuthenticatedHostConnection private constructor(
             socket.outputStream.flush()
         }
 
-        private fun receive(socket: SSLSocket): SignalMessage {
-            val first = socket.inputStream.read()
-            if (first == -1) throw EOFException("Signaling connection closed")
-            return receiveFrame(socket, first)
-        }
-
-        private fun receiveFrame(socket: SSLSocket, first: Int): SignalMessage {
-            val header = byteArrayOf(first.toByte()) + readExact(socket.inputStream, 3)
-            val length = header.fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
-            if (length !in 1..SignalFrame.MAXIMUM_PAYLOAD.toLong()) throw IOException("Invalid signaling frame")
-            val payload = readExact(socket.inputStream, length.toInt())
+        private fun receive(socket: SSLSocket, first: Int = socket.inputStream.read()): SignalMessage {
+            val payload = SignalFrame.read(socket.inputStream, first)
             return SignalMessageCodec.decode(payload).also {
                 if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
                 if (it == SignalMessage.SessionInactive) throw HostSessionInactiveException()
                 if (it is SignalMessage.SessionEnded) throw HostSessionEndedException(it.reason)
             }
-        }
-
-        private fun readExact(input: InputStream, count: Int): ByteArray {
-            val bytes = ByteArray(count)
-            var offset = 0
-            while (offset < bytes.size) {
-                val received = input.read(bytes, offset, bytes.size - offset)
-                if (received <= 0) throw EOFException("Signaling connection closed")
-                offset += received
-            }
-            return bytes
         }
     }
 }

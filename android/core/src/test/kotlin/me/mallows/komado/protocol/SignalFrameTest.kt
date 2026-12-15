@@ -1,7 +1,9 @@
 package me.mallows.komado.protocol
 
 import org.junit.Test
+import java.io.EOFException
 import java.io.File
+import java.io.SequenceInputStream
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -20,11 +22,9 @@ class SignalFrameTest {
             val payload = decodeHex(payloadHex)
             assertContentEquals(frame, SignalFrame.encode(payload))
             for (split in 0..frame.size) {
-                val decoder = SignalFrame.Decoder()
-                val frames = decoder.append(frame.copyOfRange(0, split)) + decoder.append(frame.copyOfRange(split, frame.size))
-                assertEquals(1, frames.size)
-                assertContentEquals(payload, frames[0])
-                decoder.finish()
+                val input = SequenceInputStream(frame.inputStream(0, split), frame.inputStream(split, frame.size - split))
+                assertContentEquals(payload, SignalFrame.read(input))
+                assertEquals(-1, input.read())
             }
         }
     }
@@ -33,28 +33,21 @@ class SignalFrameTest {
         val first = byteArrayOf(1, 2)
         val second = ByteArray(SignalFrame.MAXIMUM_PAYLOAD) { 9 }
         val framed = SignalFrame.encode(first) + SignalFrame.encode(second)
-        val decoder = SignalFrame.Decoder()
-        val firstBatch = decoder.append(framed.copyOfRange(0, SignalFrame.MAXIMUM_CHUNK))
-        assertEquals(1, firstBatch.size)
-        assertContentEquals(first, firstBatch[0])
-        val secondBatch = decoder.append(framed.copyOfRange(SignalFrame.MAXIMUM_CHUNK, framed.size))
-        assertEquals(1, secondBatch.size)
-        assertContentEquals(second, secondBatch[0])
-        decoder.finish()
+        val input = framed.inputStream()
+        assertContentEquals(first, SignalFrame.read(input, input.read()))
+        assertContentEquals(second, SignalFrame.read(input))
+        assertEquals(-1, input.read())
         assertFailsWith<SignalFrame.FrameException> { SignalFrame.encode(byteArrayOf()) }
         assertFailsWith<SignalFrame.FrameException> { SignalFrame.encode(ByteArray(SignalFrame.MAXIMUM_PAYLOAD + 1)) }
     }
 
-    @Test fun invalidAndTruncatedFramesCloseDecoder() {
+    @Test fun invalidLengthsAndTruncationAtEveryByteAreRejected() {
         for (header in listOf(byteArrayOf(0, 0, 0, 0), byteArrayOf(0, 0, 0x40, 1), ByteArray(4) { -1 })) {
-            val decoder = SignalFrame.Decoder()
-            assertFailsWith<SignalFrame.FrameException> { decoder.append(header) }
-            assertFailsWith<SignalFrame.FrameException> { decoder.append(byteArrayOf()) }
+            assertFailsWith<SignalFrame.FrameException> { SignalFrame.read(header.inputStream()) }
         }
-        val incomplete = SignalFrame.Decoder()
-        incomplete.append(byteArrayOf(0, 0, 0, 2, 1))
-        assertFailsWith<SignalFrame.FrameException> { incomplete.finish() }
-        val oversized = SignalFrame.Decoder()
-        assertFailsWith<SignalFrame.FrameException> { oversized.append(ByteArray(SignalFrame.MAXIMUM_CHUNK + 1)) }
+        val frame = SignalFrame.encode(byteArrayOf(42, 43, 44))
+        for (end in frame.indices) {
+            assertFailsWith<EOFException> { SignalFrame.read(frame.inputStream(0, end)) }
+        }
     }
 }
