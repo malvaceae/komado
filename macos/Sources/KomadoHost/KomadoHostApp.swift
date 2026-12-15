@@ -19,6 +19,9 @@ struct KomadoHostApp: App {
                 openWindow(id: "host")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            if model.hasPendingRestores {
+                Button("ウインドウを元のサイズに戻す") { model.retryWindowRestoration() }
+            }
             if model.canRetryListening {
                 Button("接続の受付を再試行") { Task { await model.start() } }.disabled(model.busy)
             }
@@ -104,6 +107,13 @@ private struct HostView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 360)
+            if model.hasPendingRestores {
+                HStack {
+                    Text("共有したウインドウを元のサイズに戻せませんでした。ウインドウを表示してから再試行してください。")
+                    Button("再試行") { model.retryWindowRestoration() }
+                        .accessibilityLabel("ウインドウを元のサイズに戻す")
+                }
+            }
             if let error = model.error {
                 Text(error.rawValue).foregroundStyle(.red)
             }

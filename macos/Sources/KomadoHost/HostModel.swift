@@ -131,6 +131,15 @@ final class HostModel: ObservableObject {
     private var mediaConnection: UUID?
     private var mediaTarget: MediaTarget?
     private var windowResize: WindowResize?
+    @Published private var pendingRestores: [CGWindowID: WindowResize] = [:]
+    var hasPendingRestores: Bool { !pendingRestores.isEmpty }
+
+    func retryWindowRestoration() {
+        guard sessionActive, accessibilityStatus() else { return }
+        for (id, resize) in pendingRestores where id != controlWindow?.target.id {
+            if resize.restore() != .retry { pendingRestores.removeValue(forKey: id) }
+        }
+    }
     private var manuallyResizedWindow: ControlWindowSnapshot?
     private var mediaSession: HostMediaSession?
     private var mediaGate: MediaSessionGate? {
@@ -334,6 +343,7 @@ final class HostModel: ObservableObject {
     func shutdown() async {
         monitor.cancel()
         await stopListening()
+        retryWindowRestoration()
     }
 
     private func stopListening() async {
@@ -824,7 +834,7 @@ final class HostModel: ObservableObject {
                         }
                         guard self.mediaID == id, !Task.isCancelled else { return }
                         window = visible
-                        if case let .windowControl(_, _, size?) = target,
+                        if case let .windowControl(_, _, size?) = target, self.pendingRestores[info.id] == nil,
                            let resize = WindowResize.start(target: ControlWindowSnapshot(id: info.id, processID: processID, bounds: visible.frame),
                                                           desired: size) {
                             self.windowResize = resize
@@ -1463,8 +1473,13 @@ final class HostModel: ObservableObject {
                 // 映像と入力は停止済みなので、収録の終了エラーが出ても接続を続けられる。
                 try? await current?.stop()
                 if let resize {
-                    let changed = resize.restore()
-                    if rememberManualResize && mediaID == stoppedID { manuallyResizedWindow = changed }
+                    switch resize.restore() {
+                    case .finished: break
+                    case let .changed(window):
+                        if rememberManualResize && mediaID == stoppedID { manuallyResizedWindow = window }
+                    case .retry:
+                        pendingRestores[resize.target.id] = resize
+                    }
                 }
             }
             mediaCleanup = cleanup
