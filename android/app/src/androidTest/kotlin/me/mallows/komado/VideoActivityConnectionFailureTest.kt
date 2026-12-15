@@ -23,7 +23,6 @@ import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
@@ -426,8 +425,8 @@ class VideoActivityConnectionFailureTest {
         }
     }
 
-    @Test fun unreachableMacDuringReconnectOffersNetworkPermissionRecovery() {
-        assumeTrue(context.needsLocalNetworkPermission())
+    @Test fun unreachableMacDuringReconnectOffersTheApplicableRecovery() {
+        val needsPermission = context.needsLocalNetworkPermission()
         val executor = Executors.newSingleThreadExecutor()
         val disconnect = CountDownLatch(1)
         TestTlsServer().use { server ->
@@ -453,12 +452,14 @@ class VideoActivityConnectionFailureTest {
                     val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
-                    val notice = hasText(context.getString(R.string.local_network_connection_failed))
+                    val notice = hasText(context.getString(if (needsPermission) R.string.local_network_connection_failed else R.string.reconnect_waiting))
                     compose.waitUntil(18_000) {
                         runCatching { compose.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
                     }
                     compose.onNode(notice).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.open_app_settings)).assertIsDisplayed()
+                    val settings = compose.onNodeWithText(context.getString(R.string.open_app_settings))
+                    if (needsPermission) settings.assertIsDisplayed() else settings.assertDoesNotExist()
+                    compose.onNodeWithText(context.getString(R.string.retry_connection)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.screen_reconnecting)).assertDoesNotExist()
                     request.get(10, TimeUnit.SECONDS)
                 }
@@ -472,7 +473,7 @@ class VideoActivityConnectionFailureTest {
     }
 
     @Test fun retryAfterLosingConnectionInApplicationPickerResumesSharing() {
-        assumeTrue(context.needsLocalNetworkPermission())
+        val needsPermission = context.needsLocalNetworkPermission()
         val executor = Executors.newSingleThreadExecutor()
         val disconnect = CountDownLatch(1)
         TestTlsServer().use { server ->
@@ -497,6 +498,12 @@ class VideoActivityConnectionFailureTest {
                         assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
                     }
                     server.acceptAuthenticated(device).use { socket ->
+                        if (!needsPermission) {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.ResumeAllowed)
+                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
+                        }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
@@ -518,8 +525,12 @@ class VideoActivityConnectionFailureTest {
                     click(R.string.select_whole_application)
                     waitFor(hasText(context.getString(R.string.application_search)))
                     disconnect.countDown()
-                    waitFor(hasText(context.getString(R.string.local_network_connection_failed)))
+                    waitFor(hasText(context.getString(if (needsPermission) R.string.local_network_connection_failed else R.string.reconnect_waiting)))
                     click(R.string.retry_connection)
+                    if (!needsPermission) {
+                        waitFor(hasText(context.getString(R.string.application_search)))
+                        compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
+                    }
                     waitFor(keyboard)
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }

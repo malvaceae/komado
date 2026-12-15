@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
@@ -37,7 +36,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.net.SocketTimeoutException
@@ -54,13 +52,6 @@ import javax.net.ssl.SSLSocket
 class MainActivityComposeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val createdHosts = mutableListOf<String>()
-
-    @Before fun grantLocalNetworkPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-                compose.activity.packageName, Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }
-    }
 
     @After fun cleanup() {
         val hosts = HostStore(compose.activity)
@@ -267,8 +258,7 @@ class MainActivityComposeTest {
                 val invitation = PairingInvitation(name, "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), token.hex())
                 compose.withRestoredOrientation(scenario) {
                     scenario.onActivity {
-                        it.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
-                            .apply { isAccessible = true }.invoke(it, invitation)
+                        androidx.lifecycle.ViewModelProvider(it)[MacRegistration::class.java].start(invitation)
                     }
                     assertTrue(authenticated.await(8, TimeUnit.SECONDS))
                     val add = compose.onNodeWithText(activity.getString(R.string.add_host))
@@ -308,20 +298,23 @@ class MainActivityComposeTest {
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             scenario.onActivity {
-                it.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
-                    .apply { isAccessible = true }.invoke(it, invitation)
+                androidx.lifecycle.ViewModelProvider(it)[MacRegistration::class.java].start(invitation)
             }
-            val retry = activity.getString(R.string.retry_connection)
+            val needsPermission = activity.needsLocalNetworkPermission()
+            val retry = activity.getString(if (needsPermission) R.string.open_app_settings else R.string.retry_connection)
+            val failure = if (needsPermission) R.string.pairing_network_failed_message else R.string.pairing_connection_unavailable
             fun awaitFailure() {
                 compose.waitUntil(20_000) { compose.onAllNodes(hasText(retry) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-                val message = compose.onNodeWithText(activity.getString(R.string.pairing_connection_unavailable)).assertIsDisplayed()
+                val message = compose.onNodeWithText(activity.getString(failure)).assertIsDisplayed()
                 val layouts = mutableListOf<TextLayoutResult>()
                 message.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertFalse(layouts.single().hasVisualOverflow)
             }
             awaitFailure()
-            compose.onNodeWithText(retry).assertIsDisplayed().performTouchInput { click() }
-            awaitFailure()
+            if (!needsPermission) {
+                compose.onNodeWithText(retry).assertIsDisplayed().performTouchInput { click() }
+                awaitFailure()
+            }
             compose.onNodeWithText(activity.getString(R.string.cancel)).assertIsDisplayed().performTouchInput { click() }
             compose.onNodeWithText(retry).assertDoesNotExist()
             compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
@@ -369,8 +362,7 @@ class MainActivityComposeTest {
             compose.activityRule.scenario.recreate()
 
             compose.activityRule.scenario.onActivity { activity ->
-                activity.javaClass.getDeclaredMethod("confirmScannedPairing", PairingInvitation::class.java)
-                    .apply { isAccessible = true }.invoke(activity, invitation)
+                androidx.lifecycle.ViewModelProvider(activity)[MacRegistration::class.java].start(invitation)
             }
 
             server.listener.soTimeout = 2_000

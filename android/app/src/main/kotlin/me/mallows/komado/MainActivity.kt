@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -51,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import me.mallows.komado.protocol.PairingInvitation
 
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
@@ -67,37 +65,36 @@ class MainActivity : ComponentActivity() {
     private val readable get() = records != null
     private val busy get() = registration.state == MacRegistration.State.REGISTERING
     private var dialog by mutableStateOf<HomeDialog?>(null)
-    private var pendingHostId: String? = null
-    private var replacingHostId: String? = null
+    private lateinit var network: HomeNetworkPermission
     private val connection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(VideoActivity.HOST_ID)
         if (result.resultCode == Activity.RESULT_OK && id != null && records?.pending == null && !busy && hosts.any { it.id == id }) {
             openScanner(replacing = id)
         }
     }
-    private val connectPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val hostId = pendingHostId
-        pendingHostId = null
-        if (hostId != null) connect(hostId)
-    }
-    private val pairingPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { pairScannedMac() }
     private val pairingSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         registration.continueAfterPermissionGranted()
     }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            if (needsLocalNetworkPermission()) pairingPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-            else pairScannedMac()
+            network.pair(localNetworkPermissionRequest())
         } else {
             ScannedPairing.clear()
-            replacingHostId = null
+            network.replacingHostId = null
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingHostId = savedInstanceState?.getString(PENDING_HOST_ID)
-        replacingHostId = savedInstanceState?.getString(REPLACING_HOST_ID)
+        network = HomeNetworkPermission(this, activityResultRegistry, ::connect) { invitation ->
+            val replacing = network.replacingHostId?.let { id ->
+                hosts.firstOrNull { it.id == id } ?: run {
+                    toast(R.string.save_error)
+                    return@HomeNetworkPermission
+                }
+            }
+            if (invitation == null) toast(R.string.scan_expired) else registration.start(invitation, replacing)
+        }
         enableEdgeToEdge()
         refresh()
         if (readable && savedInstanceState?.getBoolean(MANAGING_HOSTS) == true) {
@@ -116,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     } else if (result == MacRegistration.State.FAILED) {
                         refresh()
                     } else if (result == MacRegistration.State.REGISTERED || result == MacRegistration.State.ALREADY_REGISTERED) {
-                        replacingHostId = null
+                        network.replacingHostId = null
                         refresh()
                         toast(if (result == MacRegistration.State.REGISTERED) R.string.pair_success else R.string.pair_already_registered)
                         registration.acknowledgeResult()
@@ -134,8 +131,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(PENDING_HOST_ID, pendingHostId)
-        outState.putString(REPLACING_HOST_ID, replacingHostId)
         val current = dialog
         outState.putBoolean(MANAGING_HOSTS, current != null)
         outState.putString(DELETE_HOST_ID, (current as? HomeDialog.Delete)?.host?.id)
@@ -185,7 +180,7 @@ class MainActivity : ComponentActivity() {
                             Text(stringResource(R.string.registration_unconfirmed, unfinished.name, unfinished.displayAddress))
                             Row {
                                 TextButton(onClick = {
-                                    replacingHostId = hosts.find { it.id == unfinished.id }?.id
+                                    network.replacingHostId = hosts.find { it.id == unfinished.id }?.id
                                     registration.verify(unfinished)
                                 }) { Text(stringResource(R.string.check_registration)) }
                                 TextButton(onClick = { dialog = HomeDialog.Discard(unfinished) }) {
@@ -215,7 +210,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     items(hosts, key = { it.id }) { host ->
-                        Card(onClick = { openHost(host) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Card(onClick = { network.connect(host.id, localNetworkPermissionRequest()) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -254,7 +249,7 @@ class MainActivity : ComponentActivity() {
         if (registrationState == MacRegistration.State.CONFIRM_REPLACEMENT) {
             val original = requireNotNull(registration.replacingHost)
             val cancel = {
-                replacingHostId = null
+                network.replacingHostId = null
                 registration.acknowledgeResult()
             }
             AlertDialog(
@@ -293,7 +288,7 @@ class MainActivity : ComponentActivity() {
                         MacRegistration.State.CONNECTION_UNAVAILABLE -> registration.retry()
                         else -> {
                             registration.acknowledgeResult()
-                            openScanner(replacingHostId)
+                            openScanner(network.replacingHostId)
                         }
                     }
                 }) {
@@ -357,7 +352,7 @@ class MainActivity : ComponentActivity() {
                         if (!runCatching { store.finishRegistration(current.host, accepted = false) }.getOrDefault(false)) {
                             toast(R.string.remove_registration_error)
                         }
-                        replacingHostId = null
+                        network.replacingHostId = null
                         refresh()
                         registration.retryKeyCleanup()
                         dialog = null
@@ -412,33 +407,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openScanner(replacing: String? = null) {
-        replacingHostId = replacing
+        network.replacingHostId = replacing
         ScannedPairing.clear()
         scanner.launch(Intent(this, PairingScannerActivity::class.java))
-    }
-
-    private fun openHost(host: Host) {
-        if (needsLocalNetworkPermission()) {
-            pendingHostId = host.id
-            connectPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        } else connect(host.id)
     }
 
     private fun connect(hostId: String) {
         connection.launch(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
             .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
-    }
-
-    private fun pairScannedMac() {
-        val invitation = ScannedPairing.take()
-        if (invitation == null) toast(R.string.scan_expired) else confirmScannedPairing(invitation)
-    }
-
-    private fun confirmScannedPairing(invitation: PairingInvitation) {
-        val replacing = replacingHostId?.let { id ->
-            hosts.firstOrNull { it.id == id } ?: run { toast(R.string.save_error); return }
-        }
-        registration.start(invitation, replacing)
     }
 
     private fun removeHost(host: Host) {
@@ -451,8 +427,6 @@ class MainActivity : ComponentActivity() {
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
-        const val PENDING_HOST_ID = "pendingHostId"
-        const val REPLACING_HOST_ID = "replacingHostId"
         const val MANAGING_HOSTS = "managingHosts"
         const val DELETE_HOST_ID = "deleteHostId"
     }
