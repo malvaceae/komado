@@ -61,6 +61,40 @@ class AuthenticatedHostConnectionTest {
         store.deleteEntry(serverAlias)
     }
 
+    private fun acceptPairing(socket: SSLSocket, id: UUID = UUID.randomUUID()) {
+        receive(socket) as SignalMessage.Pair
+        send(socket, SignalMessage.PairingChallenge(id, ByteArray(32)))
+        receive(socket) as SignalMessage.Proof
+        send(socket, SignalMessage.Accepted(id))
+    }
+
+    @Test fun failedLocalRegistrationDoesNotSendProof() {
+        withServer { server, fingerprint ->
+            val executor = Executors.newSingleThreadExecutor()
+            val id = UUID.randomUUID()
+            val task = executor.submit {
+                (server.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 10_000
+                    receive(socket) as SignalMessage.Pair
+                    send(socket, SignalMessage.PairingChallenge(id, ByteArray(32)))
+                    assertEquals(-1, socket.inputStream.read())
+                }
+            }
+            try {
+                assertThrows(IllegalStateException::class.java) {
+                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {
+                        assertEquals(id, it)
+                        error("Registration could not be saved")
+                    }
+                }
+                task.get(15, TimeUnit.SECONDS)
+            } finally {
+                server.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun listsAndLaunchesOnlyAfterACompleteSnapshot() {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
@@ -70,10 +104,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.ListLaunchableApplications(0), receive(socket))
                     send(socket, SignalMessage.CatalogUnavailable)
                     repeat(2) { attempt ->
@@ -91,7 +122,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
                     assertThrows(IOException::class.java) { connection.launchApplication(33) }
                     assertThrows(HostCatalogUnavailableException::class.java) { connection.listLaunchableApplications() }
                     assertThrows(IOException::class.java) { connection.launchApplication(33) }
@@ -121,10 +152,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     for (offset in windows.indices step 32) {
                         assertEquals(SignalMessage.ListWindows(offset), receive(socket))
                         val end = minOf(offset + 32, windows.size)
@@ -134,7 +162,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
                     assertEquals(windows, connection.listWindows())
                     connection.requestMedia(windowId = 513)
                 }
@@ -163,10 +191,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     send(socket, SignalMessage.Windows(0, first))
                     assertEquals(SignalMessage.WatchWindows, receive(socket))
@@ -193,7 +218,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
                     assertEquals(first, connection.listWindows())
                     val watch = connection.watchWindows({ received.set(it); update.countDown() }, { id, _ -> icons.add(id) }, { failure.set(true) })
                     allowChange.countDown()
@@ -229,10 +254,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     send(socket, SignalMessage.Windows(0, windows))
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
@@ -243,7 +265,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
                     assertEquals(windows, connection.listWindows())
                     val list = clientExecutor.submit<List<WindowInfo>> { connection.listWindows() }
                     assertTrue(requestStarted.await(10, TimeUnit.SECONDS))
@@ -274,10 +296,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
                     send(socket, SignalMessage.Windows(0, windows.take(1)))
                     assertEquals(SignalMessage.ListWindows(0), receive(socket))
@@ -293,7 +312,7 @@ class AuthenticatedHostConnectionTest {
                 }
             }
             try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).use { connection ->
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
                     assertThrows(IOException::class.java) { connection.performWindowAction(1, WindowAction.CLOSE) }
                     assertEquals(windows.take(1), connection.listWindows())
                     assertEquals(windows, connection.listWindows())
@@ -324,13 +343,13 @@ class AuthenticatedHostConnectionTest {
                     socket.soTimeout = 10_000
                     val request = receive(socket) as SignalMessage.Pair
                     assertTrue(invitation.contentEquals(request.invitation))
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
+                    send(socket, SignalMessage.PairingChallenge(device, ByteArray(32)))
                     receive(socket) as SignalMessage.Proof
                     send(socket, SignalMessage.Accepted(device))
                 }
             }
             try {
-                fun pair() = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", invitation, key)
+                fun pair() = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", invitation, key) {}
                 assertThrows(PairingConnectionUnavailable::class.java) { pair().close() }
                 assertFalse(store.containsAlias(deviceAlias))
                 pair().use { assertEquals(device, it.deviceID) }
@@ -353,7 +372,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 val failure = assertThrows(IOException::class.java) {
-                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key).close()
+                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.close()
                 }
                 assertFalse(failure is PairingConnectionUnavailable)
                 task.get(15, TimeUnit.SECONDS)
@@ -395,7 +414,7 @@ class AuthenticatedHostConnectionTest {
                             assertEquals(id, (request as SignalMessage.Authenticate).deviceID)
                         }
                         val challenge = ByteArray(32) { (it + index).toByte() }
-                        send(socket, SignalMessage.Challenge(challenge))
+                        send(socket, if (index == 0) SignalMessage.PairingChallenge(id, challenge) else SignalMessage.Challenge(challenge))
                         val proof = receive(socket) as SignalMessage.Proof
                         val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(registeredKey!!))
                         val verified = Signature.getInstance("SHA256withECDSA").run {
@@ -435,7 +454,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 val paired = AuthenticatedHostConnection.pair(host, server.localPort, fingerprint,
-                    "Android test", token, key)
+                    "Android test", token, key) {}
                 assertEquals(id, paired.deviceID)
                 assertThrows(IOException::class.java) { paired.sendAnswer("v=0\r\ns=answer\r\n") }
                 assertThrows(IOException::class.java) { paired.receiveOffer() }
@@ -489,10 +508,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.StartMedia, receive(socket))
                     send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
                     receive(socket) as SignalMessage.Answer
@@ -505,7 +521,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key)
+                    "Android test", ByteArray(32), key) {}
                 connection.requestMedia()
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
@@ -532,10 +548,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(id))
+                    acceptPairing(socket, id)
                     assertEquals(SignalMessage.ListApplications(0), receive(socket))
                     send(socket, SignalMessage.Applications(32, applications.take(32)))
                     assertEquals(SignalMessage.ListApplications(32), receive(socket))
@@ -566,7 +579,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key)
+                    "Android test", ByteArray(32), key) {}
                 assertEquals(applications, connection.listApplications())
                 assertTrue(icon.contentEquals(connection.applicationIcon(33)))
                 assertEquals(refreshed, connection.listApplications())
@@ -614,10 +627,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 40_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(UUID.randomUUID()))
+                    acceptPairing(socket)
                     assertEquals(SignalMessage.StartMedia, receive(socket))
                     send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
                     receive(socket) as SignalMessage.Answer
@@ -627,7 +637,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key).use { connection ->
+                    "Android test", ByteArray(32), key) {}.use { connection ->
                     connection.requestMedia()
                     connection.receiveOffer()
                     connection.sendAnswer("v=0\r\ns=answer\r\n")
@@ -654,10 +664,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(id))
+                    acceptPairing(socket, id)
                     assertEquals(SignalMessage.ResumeCheck, receive(socket))
                     send(socket, SignalMessage.ResumeDenied)
                     assertThrows(java.io.EOFException::class.java) { receive(socket) }
@@ -665,7 +672,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key).use { assertFalse(it.canResume()) }
+                    "Android test", ByteArray(32), key) {}.use { assertFalse(it.canResume()) }
                 task.get(20, TimeUnit.SECONDS)
             } finally {
                 server.close()
@@ -683,16 +690,13 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(id))
+                    acceptPairing(socket, id)
                     assertEquals(SignalMessage.StartWindowControl(123, WindowSize(1080, 1920)), receive(socket))
                 }
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key)
+                    "Android test", ByteArray(32), key) {}
                 connection.requestMedia(windowId = 123, control = true, windowSize = WindowSize(1080, 1920))
                 connection.close()
                 task.get(20, TimeUnit.SECONDS)
@@ -713,10 +717,7 @@ class AuthenticatedHostConnectionTest {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
                     socket.startHandshake()
-                    receive(socket) as SignalMessage.Pair
-                    send(socket, SignalMessage.Challenge(ByteArray(32)))
-                    receive(socket) as SignalMessage.Proof
-                    send(socket, SignalMessage.Accepted(id))
+                    acceptPairing(socket, id)
                     assertEquals(SignalMessage.ListDisplays, receive(socket))
                     send(socket, SignalMessage.CatalogUnavailable)
                     assertEquals(SignalMessage.ListDisplays, receive(socket))
@@ -726,7 +727,7 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key)
+                    "Android test", ByteArray(32), key) {}
                 assertThrows(HostCatalogUnavailableException::class.java) { connection.listDisplays() }
                 assertEquals(listOf(display), connection.listDisplays())
                 connection.requestMedia(displayId = display.id, control = true)
@@ -781,7 +782,7 @@ class AuthenticatedHostConnectionTest {
             val wrong = fingerprint.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
             try {
                 assertThrows(SSLHandshakeException::class.java) {
-                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, wrong, "Android test", ByteArray(32), key)
+                    AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, wrong, "Android test", ByteArray(32), key) {}
                 }
                 assertFalse(store.containsAlias(deviceAlias))
                 task.get(20, TimeUnit.SECONDS)

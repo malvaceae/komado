@@ -189,6 +189,49 @@ class MainActivityComposeTest {
         assertTrue(otherKey.signChallenge(ByteArray(32)).isNotEmpty())
     }
 
+    @Test fun verifiesAnInterruptedRegistrationWithoutRepeatingTheInvitation() {
+        val activity = compose.activity
+        val store = HostStore(activity)
+        val id = UUID.randomUUID()
+        val scenario = compose.activityRule.scenario
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            try {
+                val task = executor.submit {
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        receiveSignal(socket) as SignalMessage.Pair
+                        sendSignal(socket, SignalMessage.PairingChallenge(id, ByteArray(32)))
+                        receiveSignal(socket) as SignalMessage.Proof
+                        assertEquals(id.toString(), store.snapshot().pending?.pairing?.deviceID)
+                        assertTrue(store.load().none { it.pairing.deviceID == id.toString() })
+                    }
+                    server.acceptAuthenticated(id).use { assertEquals(-1, it.inputStream.read()) }
+                }
+                val invitation = PairingInvitation("Test Mac", "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), "AB".repeat(32))
+                scenario.onActivity {
+                    androidx.lifecycle.ViewModelProvider(it)[MacRegistration::class.java].start(invitation)
+                }
+                val check = hasText(activity.getString(R.string.check_registration))
+                compose.waitUntil(15_000) { compose.onAllNodes(check).fetchSemanticsNodes().isNotEmpty() }
+                val staged = requireNotNull(store.snapshot().pending)
+                createdHosts.add(staged.id)
+                scenario.recreate()
+                compose.onNode(check).performClick()
+                task.get(10, TimeUnit.SECONDS)
+                compose.waitUntil(10_000) { store.load().any { it.id == staged.id } }
+                assertEquals(staged.pairing, store.load().single { it.id == staged.id }.pairing)
+                assertEquals(null, store.snapshot().pending)
+            } finally {
+                store.snapshot().pending?.takeIf { it.pairing.deviceID == id.toString() }?.let {
+                    store.finishRegistration(it, accepted = false)
+                    DeviceSigningKey(it.pairing.keyAlias).delete()
+                }
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun completesAuthenticatedQrPairingAfterRotation() {
         val activity = compose.activity
         val scenario = compose.activityRule.scenario
@@ -206,7 +249,7 @@ class MainActivityComposeTest {
                     socket.startHandshake()
                     val request = receiveSignal(socket) as SignalMessage.Pair
                     assertArrayEquals(token, request.invitation)
-                    sendSignal(socket, SignalMessage.Challenge(challenge))
+                    sendSignal(socket, SignalMessage.PairingChallenge(deviceID, challenge))
                     val proof = receiveSignal(socket) as SignalMessage.Proof
                     val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(request.publicKeyDER))
                     val valid = Signature.getInstance("SHA256withECDSA").apply {

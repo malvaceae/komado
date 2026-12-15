@@ -24,6 +24,7 @@ public actor PairingCoordinator {
     private var attempts: [UUID: Attempt] = [:]
     private var generation = UUID()
     private var isIssuing = false
+    private var onConsumed: (@Sendable (UUID?) async -> Void)?
     private static let lifetime: Duration = .seconds(30)
     private static let capacity = 32
 
@@ -44,7 +45,7 @@ public actor PairingCoordinator {
         self.now = now
     }
 
-    public func issueInvitation() async throws -> Data {
+    public func issueInvitation(onConsumed: (@Sendable (UUID?) async -> Void)? = nil) async throws -> Data {
         guard !isIssuing else { throw PairingError.invitationBusy }
         isIssuing = true
         defer { isIssuing = false }
@@ -52,6 +53,7 @@ public actor PairingCoordinator {
         let previous = attempts.values.map(\.id)
         attempts.removeAll()
         for id in previous { await challenges.invalidate(sessionID: id) }
+        self.onConsumed = onConsumed
         return try await tokens.issue()
     }
 
@@ -62,11 +64,12 @@ public actor PairingCoordinator {
         generation = UUID()
         let previous = attempts.values.map(\.id)
         attempts.removeAll()
+        onConsumed = nil
         await tokens.invalidate()
         for id in previous { await challenges.invalidate(sessionID: id) }
     }
 
-    public func begin(sessionID: UUID, invitation: Data, name: String, publicKeyDER: Data) async throws -> Data? {
+    public func begin(sessionID: UUID, invitation: Data, name: String, publicKeyDER: Data) async throws -> (deviceID: UUID, challenge: Data)? {
         await expireAttempts()
         guard !isIssuing else { throw PairingError.invitationBusy }
         guard attempts[sessionID] == nil else { throw PairingError.sessionAlreadyPending }
@@ -77,6 +80,11 @@ public actor PairingCoordinator {
         attempts[sessionID] = Attempt(id: id, generation: currentGeneration, device: device,
                                       expiresAt: now() + Self.lifetime, phase: .checkingToken)
         let accepted = await tokens.consume(invitation)
+        if accepted && generation == currentGeneration {
+            let notify = onConsumed
+            onConsumed = nil
+            await notify?(isCurrent(sessionID: sessionID, attemptID: id, phase: .checkingToken) ? sessionID : nil)
+        }
         guard isCurrent(sessionID: sessionID, attemptID: id, phase: .checkingToken) else { return nil }
         guard accepted else { attempts.removeValue(forKey: sessionID); return nil }
         attempts[sessionID]?.phase = .issuingChallenge
@@ -93,7 +101,7 @@ public actor PairingCoordinator {
             return nil
         }
         attempts[sessionID]?.phase = .awaitingSignature
-        return challenge
+        return (device.id, challenge)
     }
 
     public func finish(sessionID: UUID, signatureDER: Data) async throws -> PairedDevice? {

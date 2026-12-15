@@ -183,6 +183,11 @@
     <string name="zoom_in">拡大</string>
     <string name="zoom_out">縮小</string>
     <string name="zoom_reset">表示倍率をリセット</string>
+    <string name="registration_unconfirmed">%1$s (%2$s) の登録結果を確認できません。Macに接続して登録を確認してください。</string>
+    <string name="check_registration">登録を確認</string>
+    <string name="discard_registration">登録を取り消す</string>
+    <string name="discard_registration_title">未確認の登録を取り消しますか？</string>
+    <string name="discard_registration_message">この端末に保存した未確認の登録を削除します。%1$sの端末一覧にこの端末 (ID %2$s) が残っている場合は、Macでも登録を解除してください。</string>
     <string name="pairing_in_progress">Macを登録しています…</string>
     <string name="pair_success">ペアリングしました。</string>
     <string name="pair_already_registered">このMacは登録済みです。</string>

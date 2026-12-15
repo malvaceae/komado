@@ -204,7 +204,11 @@ final class SignalingServerTests: XCTestCase {
                 defer { peer.connection.cancel() }
                 try await peer.start()
                 try await peer.send(request)
-                guard case let .challenge(challenge) = try await peer.receive() else { throw ServerTestPeer.PeerError.badFrame }
+                let challenge: Data
+                switch (request, try await peer.receive()) {
+                case let (.pair, .pairingChallenge(_, data)), let (.authenticate, .challenge(data)): challenge = data
+                default: throw ServerTestPeer.PeerError.badFrame
+                }
                 let signed = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
                 try await peer.send(.proof(signed))
                 guard case let .accepted(deviceID) = try await peer.receive() else { throw ServerTestPeer.PeerError.badFrame }
@@ -271,7 +275,7 @@ final class SignalingServerTests: XCTestCase {
         let key = P256.Signing.PrivateKey()
         try await peer.start()
         try await peer.send(.pair(name: "Android", invitation: invitation, publicKeyDER: key.publicKey.derRepresentation))
-        guard case let .challenge(challenge) = try await peer.receive() else { return XCTFail("Expected challenge") }
+        guard case let .pairingChallenge(_, challenge) = try await peer.receive() else { return XCTFail("Expected challenge") }
         let signature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
         try await peer.send(.proof(signature))
         guard case .accepted = try await peer.receive() else { return XCTFail("Expected acceptance") }
@@ -556,7 +560,7 @@ final class SignalingServerTests: XCTestCase {
         let first = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await first.start()
         try await first.send(.pair(name: "Android", invitation: invitation, publicKeyDER: key.publicKey.derRepresentation))
-        guard case let .challenge(challenge) = try await first.receive() else { return XCTFail("Expected challenge") }
+        guard case let .pairingChallenge(_, challenge) = try await first.receive() else { return XCTFail("Expected challenge") }
         let signature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
         try await first.send(.proof(signature))
         guard case let .accepted(deviceID) = try await first.receive() else { return XCTFail("Expected acceptance") }

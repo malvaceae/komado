@@ -22,9 +22,11 @@ final class ServerHandshakeTests: XCTestCase {
         let key = P256.Signing.PrivateKey(), token = try await pairing.issueInvitation()
         let first = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
         let initial = await first.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
-        guard case let .challenge(challenge) = initial else { return XCTFail("Expected challenge") }
+        guard case let .pairingChallenge(_, challenge) = initial else { return XCTFail("Expected challenge") }
+        XCTAssertTrue(try registry.load().isEmpty)
         let result = await first.receive(.proof(try sign(key, challenge)))
         guard case let .accepted(id) = result else { return XCTFail("Expected acceptance") }
+        XCTAssertEqual(initial, .pairingChallenge(deviceID: id, challenge))
         let registered = try XCTUnwrap(registry.find(id: id))
         XCTAssertEqual(registered.publicKeyDER, key.publicKey.derRepresentation)
         let firstDevice = await first.authenticatedDevice()
@@ -55,7 +57,7 @@ final class ServerHandshakeTests: XCTestCase {
 
         let second = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
         let begin = await second.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
-        guard case let .challenge(challenge) = begin else { return XCTFail("Expected challenge") }
+        guard case let .pairingChallenge(_, challenge) = begin else { return XCTFail("Expected challenge") }
         let bad = await second.receive(.proof(try sign(P256.Signing.PrivateKey(), challenge)))
         XCTAssertEqual(bad, .rejected)
         let retry = await second.receive(.proof(try sign(key, challenge)))
@@ -74,7 +76,7 @@ final class ServerHandshakeTests: XCTestCase {
         let key = P256.Signing.PrivateKey(), token = try await pairing.issueInvitation()
         let session = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
         let initial = await session.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
-        guard case let .challenge(challenge) = initial else { return XCTFail("Expected challenge") }
+        guard case let .pairingChallenge(_, challenge) = initial else { return XCTFail("Expected challenge") }
         await session.disconnect()
         let result = await session.receive(.proof(try sign(key, challenge)))
         XCTAssertNil(result)

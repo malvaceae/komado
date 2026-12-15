@@ -66,14 +66,17 @@ class HostConnectorTest {
                             val request = receiveSignal(socket) as SignalMessage.Pair
                             assertArrayEquals(token, request.invitation)
                             assertArrayEquals(publicKey, request.publicKeyDER)
-                            sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
+                            sendSignal(socket, SignalMessage.PairingChallenge(device, ByteArray(32)))
                             assertTrue(receiveSignal(socket) is SignalMessage.Proof)
                             sendSignal(socket, SignalMessage.Accepted(device))
                             assertEquals(-1, socket.inputStream.read())
                         }
                     }
                     HostConnector(context).use { connector ->
-                        val connection = connector.pair(invitation, "Android", token, key)
+                        val connection = connector.pair(invitation, "Android", token, key) { id, endpoint ->
+                            assertEquals(device, id)
+                            assertEquals(server.listener.localPort, endpoint.port)
+                        }
                         connection.session.use {
                             assertEquals(device, it.deviceID)
                             assertEquals(server.listener.localPort, connection.endpoint.port)

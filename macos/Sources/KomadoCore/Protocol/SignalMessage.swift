@@ -59,6 +59,7 @@ public enum WindowAction: String, Sendable {
 public enum SignalMessage: Equatable, Sendable {
     case pair(name: String, invitation: Data, publicKeyDER: Data)
     case authenticate(deviceID: UUID)
+    case pairingChallenge(deviceID: UUID, Data)
     case challenge(Data)
     case proof(Data)
     case accepted(deviceID: UUID)
@@ -119,6 +120,10 @@ public enum SignalMessage: Equatable, Sendable {
         case "auth":
             guard fields.count == 3, let id = parseUUID(fields[2]) else { throw MessageError.invalid }
             return .authenticate(deviceID: id)
+        case "pair.challenge":
+            guard fields.count == 4, let id = parseUUID(fields[2]),
+                  let data = decodeBase64(fields[3], range: 32...32) else { throw MessageError.invalid }
+            return .pairingChallenge(deviceID: id, data)
         case "challenge":
             guard fields.count == 3, let data = decodeBase64(fields[2], range: 32...32) else { throw MessageError.invalid }
             return .challenge(data)
@@ -290,6 +295,9 @@ public enum SignalMessage: Equatable, Sendable {
             guard Self.validName(name), invitation.count == 32, (1...128).contains(publicKey.count) else { throw MessageError.invalid }
             fields = ["1", "pair", name, invitation.base64EncodedString(), publicKey.base64EncodedString()]
         case let .authenticate(id): fields = ["1", "auth", id.uuidString.lowercased()]
+        case let .pairingChallenge(id, data):
+            guard data.count == 32 else { throw MessageError.invalid }
+            fields = ["1", "pair.challenge", id.uuidString.lowercased(), data.base64EncodedString()]
         case let .challenge(data):
             guard data.count == 32 else { throw MessageError.invalid }
             fields = ["1", "challenge", data.base64EncodedString()]

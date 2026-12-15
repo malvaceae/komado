@@ -11,6 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 
+internal fun HostStore.add(host: Host) = stageRegistration(host, null) && finishRegistration(host, accepted = true)
+
 @RunWith(AndroidJUnit4::class)
 class HostStoreTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -44,14 +46,23 @@ class HostStoreTest {
         val other = Host(UUID.randomUUID().toString(), "Other Mac", "other.local", pairing = paired.copy(
             fingerprint = "CD".repeat(32), deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}"))
         assertTrue(store.add(other))
-        assertFalse(store.replaceRegistration(other, other.copy(pairing = replacement.pairing)))
+        assertFalse(store.stageRegistration(other.copy(pairing = replacement.pairing), other))
         assertTrue(store.recordConnection(host, HostEndpoint("last-mac.local", host.port), 1_700_000_000_000))
-        assertFalse(store.replaceRegistration(host, replacement.copy(id = UUID.randomUUID().toString())))
-        assertTrue(store.replaceRegistration(host, replacement))
-        assertFalse(store.replaceRegistration(host, replacement.copy(address = "stale.local")))
+        assertFalse(store.stageRegistration(replacement.copy(id = UUID.randomUUID().toString()), host))
+        assertTrue(store.stageRegistration(replacement, host))
+        val reopened = HostStore(context, preferenceName)
+        assertEquals(replacement, reopened.snapshot().pending)
+        assertEquals(host.pairing, reopened.load().first().pairing)
+        assertFalse(reopened.remove(host))
+        assertFalse(reopened.finishRegistration(host, accepted = true))
+        assertTrue(reopened.finishRegistration(replacement, accepted = false))
+        assertEquals(host.pairing, reopened.load().first().pairing)
+        assertTrue(store.stageRegistration(replacement, host))
+        assertTrue(reopened.finishRegistration(replacement, accepted = true))
+        assertFalse(store.stageRegistration(replacement.copy(address = "stale.local"), host))
         assertEquals(listOf(replacement, other), store.load())
         assertTrue(store.remove(replacement))
-        assertFalse(store.replaceRegistration(replacement, host))
+        assertFalse(store.stageRegistration(host, replacement))
         assertEquals(listOf(other), store.load())
     }
 

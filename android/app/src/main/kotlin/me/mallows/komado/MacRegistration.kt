@@ -12,13 +12,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.mallows.komado.network.DeviceAuthenticationRejected
 import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 import java.util.UUID
 
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
-    enum class State { CONFIRM_REPLACEMENT, REGISTERING, REGISTERED, ALREADY_REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
+    enum class State { CONFIRM_REPLACEMENT, REGISTERING, UNCONFIRMED, REGISTERED, ALREADY_REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
 
     private data class Request(val invitation: PairingInvitation, val replacing: Host?)
     private var pending: Request? = null
@@ -53,10 +54,32 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
 
     private fun registerPending() {
         val request = pending ?: return
+        runRegistration { register(request) }
+    }
+
+    fun verify(host: Host) {
+        if (state != null) return
+        runRegistration {
+            val store = HostStore(app)
+            if (store.snapshot().pending != host) return@runRegistration State.FAILED
+            try {
+                HostConnector(app).use { it.connect(host) }.session.close()
+                complete(store, host, accepted = true)
+            } catch (_: DeviceAuthenticationRejected) {
+                complete(store, host, accepted = false)
+            } catch (_: Exception) {
+                State.UNCONFIRMED
+            }
+        }
+    }
+
+    private fun runRegistration(operation: () -> State) {
         state = State.REGISTERING
         viewModelScope.launch {
-            val result = registrationLock.withLock { withContext(Dispatchers.IO) { register(request) } }
-            pending = request.takeIf { result == State.NETWORK_PERMISSION_REQUIRED || result == State.CONNECTION_UNAVAILABLE }
+            val result = registrationLock.withLock {
+                withContext(Dispatchers.IO) { runCatching(operation).getOrDefault(State.FAILED) }
+            }
+            if (result != State.NETWORK_PERMISSION_REQUIRED && result != State.CONNECTION_UNAVAILABLE) pending = null
             state = result
             retryKeyCleanup()
         }
@@ -77,32 +100,44 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         state = null
     }
 
+    private fun complete(store: HostStore, host: Host, accepted: Boolean): State {
+        if (!runCatching { store.finishRegistration(host, accepted) }.getOrDefault(false)) return State.UNCONFIRMED
+        return if (accepted) State.REGISTERED else State.FAILED
+    }
+
     private fun register(request: Request): State {
         val (invitation, replacing) = request
         val store = HostStore(app)
-        if (replacing?.pairing?.fingerprint != invitation.fingerprint) {
-            val hosts = runCatching { store.load() }.getOrElse { return State.FAILED }
-            if (hosts.any { it.pairing.fingerprint == invitation.fingerprint }) return State.ALREADY_REGISTERED
+        val records = store.snapshot()
+        if (records.pending != null) return State.UNCONFIRMED
+        if (records.damagedFile) return State.FAILED
+        if (records.hosts.any { it.id != replacing?.id && it.pairing.fingerprint == invitation.fingerprint }) {
+            return State.ALREADY_REGISTERED
         }
         val alias = runCatching { store.reserveSigningKey() }.getOrElse { return State.FAILED }
         val key = DeviceSigningKey(alias)
         val token = hexBytes(invitation.token)
+        var staged: Host? = null
         try {
             val model = Build.MODEL
             val deviceName = if (HostStore.validName(model)) model else "Android"
-            val connection = HostConnector(app).use { it.pair(invitation, deviceName, token, key) }
-            val deviceId = connection.session.use { it.deviceID }
-            val pairing = Pairing(deviceId.toString(), invitation.fingerprint, alias)
             val initial = HostEndpoint(invitation.host, invitation.port)
-            val host = Host(replacing?.id ?: UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port,
-                pairing, lastConnectedAt = System.currentTimeMillis(),
-                lastConnectedEndpoint = connection.endpoint.takeUnless { it == initial })
-            val saved = if (replacing == null) store.add(host) else store.replaceRegistration(replacing, host)
-            return if (saved) State.REGISTERED else State.FAILED
+            HostConnector(app).use { connector ->
+                connector.pair(invitation, deviceName, token, key) { deviceID, endpoint ->
+                    val host = Host(replacing?.id ?: UUID.randomUUID().toString(), invitation.name, invitation.host, invitation.port,
+                        Pairing(deviceID.toString(), invitation.fingerprint, alias), lastConnectedAt = System.currentTimeMillis(),
+                        lastConnectedEndpoint = endpoint.takeUnless { it == initial })
+                    check(store.stageRegistration(host, replacing))
+                    staged = host
+                }.session.close()
+            }
+            return complete(store, checkNotNull(staged), accepted = true)
+        } catch (_: DeviceAuthenticationRejected) {
+            return complete(store, staged ?: return State.FAILED, accepted = false)
         } catch (_: PairingConnectionUnavailable) {
             return if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE
         } catch (_: Exception) {
-            return State.FAILED
+            return if (staged != null) State.UNCONFIRMED else State.FAILED
         } finally {
             token.fill(0)
         }

@@ -32,7 +32,7 @@ public actor ServerHandshake {
                 guard isProcessing(operation) else { await pairing.cancel(sessionID: sessionID); return nil }
                 guard let challenge else { await close(); return .rejected }
                 state = .awaitingProof(.pairing)
-                return .challenge(challenge)
+                return .pairingChallenge(deviceID: challenge.deviceID, challenge.challenge)
             } catch {
                 guard isProcessing(operation) else { await pairing.cancel(sessionID: sessionID); return nil }
                 await close()

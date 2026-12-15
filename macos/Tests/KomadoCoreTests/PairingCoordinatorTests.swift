@@ -19,7 +19,7 @@ final class PairingCoordinatorTests: XCTestCase {
     private func begin(_ pairing: PairingCoordinator, session: UUID, invitation: Data, key: P256.Signing.PrivateKey) async throws -> Data {
         let result = try await pairing.begin(sessionID: session, invitation: invitation,
                                              name: "Android", publicKeyDER: key.publicKey.derRepresentation)
-        return try XCTUnwrap(result)
+        return try XCTUnwrap(result).challenge
     }
 
     private func clean(_ service: String) {
@@ -100,7 +100,7 @@ final class PairingCoordinatorTests: XCTestCase {
         let results = try await [first, second]
         XCTAssertEqual(results.compactMap { $0 }.count, 1)
         let session = results[0] == nil ? secondSession : firstSession
-        let challenge = try XCTUnwrap(results.compactMap { $0 }.first)
+        let challenge = try XCTUnwrap(results.compactMap { $0 }.first).challenge
         let device = try await pairing.finish(sessionID: session, signatureDER: signature(key, challenge: challenge))
         XCTAssertNotNil(device)
         XCTAssertEqual(try registry.load().devices.count, 1)

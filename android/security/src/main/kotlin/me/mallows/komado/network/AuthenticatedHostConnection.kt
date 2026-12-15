@@ -595,7 +595,8 @@ class AuthenticatedHostConnection private constructor(
 
         // 証明書の指紋はMacのQRコードから取得する。登録完了前に失敗した場合は呼び出し側で端末の仮の鍵を削除する。
         fun pair(host: String, port: Int, fingerprint: ByteArray, name: String, invitation: ByteArray,
-                 signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection {
+                 signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() },
+                 saveRegistration: (UUID) -> Unit): AuthenticatedHostConnection {
             require(invitation.size == 32) { "Invalid invitation" }
             var sendingInvitation = false
             try {
@@ -603,7 +604,11 @@ class AuthenticatedHostConnection private constructor(
                     val publicKey = signingKey.getOrCreatePublicKeyDER()
                     sendingInvitation = true
                     send(socket, SignalMessage.Pair(name, invitation, publicKey))
-                    completeHandshake(socket, signingKey)
+                    val challenge = receiveAuthentication(socket) as? SignalMessage.PairingChallenge
+                        ?: throw IOException("Expected pairing challenge")
+                    val proof = signingKey.signChallenge(challenge.value)
+                    saveRegistration(challenge.deviceID)
+                    sendProof(socket, proof, challenge.deviceID)
                 }
             } catch (error: IOException) {
                 // 送信を始めた招待は、応答を受け取れなくてもMacで消費済みの場合がある。
@@ -620,9 +625,9 @@ class AuthenticatedHostConnection private constructor(
                       signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection =
             connect(host, port, fingerprint, createSocket) { socket ->
                 send(socket, SignalMessage.Authenticate(deviceID))
-                val acceptedID = completeHandshake(socket, signingKey)
-                if (acceptedID != deviceID) throw IOException("Host returned an unexpected device ID")
-                acceptedID
+                val challenge = receiveAuthentication(socket) as? SignalMessage.Challenge
+                    ?: throw IOException("Expected authentication challenge")
+                sendProof(socket, signingKey.signChallenge(challenge.value), deviceID)
             }
 
         private fun connect(host: String, port: Int, fingerprint: ByteArray,
@@ -703,10 +708,10 @@ class AuthenticatedHostConnection private constructor(
         private fun receiveAuthentication(socket: SSLSocket): SignalMessage =
             receive(socket).also { if (it == SignalMessage.Rejected) throw DeviceAuthenticationRejected() }
 
-        private fun completeHandshake(socket: SSLSocket, signingKey: DeviceSigningKey): UUID {
-            val challenge = receiveAuthentication(socket) as? SignalMessage.Challenge ?: throw IOException("Expected authentication challenge")
-            send(socket, SignalMessage.Proof(signingKey.signChallenge(challenge.value)))
+        private fun sendProof(socket: SSLSocket, proof: ByteArray, expectedID: UUID): UUID {
+            send(socket, SignalMessage.Proof(proof))
             val accepted = receiveAuthentication(socket) as? SignalMessage.Accepted ?: throw IOException("Authentication rejected")
+            if (accepted.deviceID != expectedID) throw IOException("Host returned an unexpected device ID")
             return accepted.deviceID
         }
 

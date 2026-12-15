@@ -27,6 +27,7 @@ enum class HostSessionEndReason(val wireName: String) {
 sealed interface SignalMessage {
     data class Pair(val name: String, val invitation: ByteArray, val publicKeyDER: ByteArray) : SignalMessage
     data class Authenticate(val deviceID: UUID) : SignalMessage
+    data class PairingChallenge(val deviceID: UUID, val value: ByteArray) : SignalMessage
     data class Challenge(val value: ByteArray) : SignalMessage
     data class Proof(val signatureDER: ByteArray) : SignalMessage
     data class Accepted(val deviceID: UUID) : SignalMessage
@@ -105,6 +106,10 @@ object SignalMessageCodec {
                 "auth" -> {
                     if (fields.size != 3) throw MessageException()
                     SignalMessage.Authenticate(parseUUID(fields[2]))
+                }
+                "pair.challenge" -> {
+                    if (fields.size != 4) throw MessageException()
+                    SignalMessage.PairingChallenge(parseUUID(fields[2]), decodeBase64(fields[3], 32..32))
                 }
                 "challenge" -> {
                     if (fields.size != 3) throw MessageException()
@@ -309,6 +314,10 @@ object SignalMessageCodec {
                 listOf("1", "pair", message.name, b64(message.invitation), b64(message.publicKeyDER))
             }
             is SignalMessage.Authenticate -> listOf("1", "auth", message.deviceID.toString())
+            is SignalMessage.PairingChallenge -> {
+                if (message.value.size != 32) throw MessageException()
+                listOf("1", "pair.challenge", message.deviceID.toString(), b64(message.value))
+            }
             is SignalMessage.Challenge -> {
                 if (message.value.size != 32) throw MessageException()
                 listOf("1", "challenge", b64(message.value))

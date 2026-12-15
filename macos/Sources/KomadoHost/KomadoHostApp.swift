@@ -384,7 +384,9 @@ private struct HostView: View {
     private var pairingSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("端末を追加").font(.title2.bold())
-            if !model.ready || model.connectionsThrottled {
+            if model.pairingSession != nil {
+                ProgressView("端末を登録しています…")
+            } else if !model.ready || model.connectionsThrottled {
                 Text(model.connectionDetail)
                     .foregroundStyle(.secondary)
             } else if let invitation = model.invitation, let image = pairingImage(invitation: invitation) {

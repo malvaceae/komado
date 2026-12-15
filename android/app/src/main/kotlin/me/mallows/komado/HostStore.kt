@@ -30,6 +30,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val hosts: List<Host>,
         internal val invalid: List<Any>,
         val damagedFile: Boolean = false,
+        val pending: Host? = null,
     ) {
         val hasInvalidEntries get() = damagedFile || invalid.isNotEmpty()
     }
@@ -41,9 +42,14 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val array = try { JSONArray(stored) } catch (_: JSONException) {
             return Snapshot(emptyList(), emptyList(), damagedFile = true)
         }
+        val pendingIndex = (0 until array.length()).filter { array.optJSONObject(it)?.has("pending") == true }.singleOrNull()
+        val pending = pendingIndex?.let { index ->
+            val item = array.getJSONObject(index)
+            if (item.opt("pending") == true) runCatching { decode(item) }.getOrNull() else null
+        }
         val decoded = List(array.length()) { index ->
             val item = array.optJSONObject(index) ?: return@List null
-            runCatching { decode(item) }.getOrNull()
+            if (item.has("pending")) null else runCatching { decode(item) }.getOrNull()
         }
         val valid = decoded.filterNotNull()
         val ids = valid.groupingBy { it.id }.eachCount()
@@ -52,22 +58,33 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val hosts = mutableListOf<Host>()
         val invalid = mutableListOf<Any>()
         decoded.forEachIndexed { index, host ->
+            if (pending != null && index == pendingIndex) return@forEachIndexed
             if (host == null || ids[host.id] != 1 || keys[host.pairing.keyAlias] != 1 || fingerprints[host.pairing.fingerprint] != 1) {
                 invalid.add(array.opt(index) ?: JSONObject.NULL)
             } else hosts.add(host)
         }
-        Snapshot(hosts, invalid)
+        Snapshot(hosts, invalid, pending = pending)
     }
 
-    fun add(host: Host): Boolean = synchronized(lock) {
+    fun stageRegistration(host: Host, replacing: Host?): Boolean = synchronized(lock) {
         val current = snapshot()
-        write(current, current.hosts + host)
+        if (current.pending != null || !host.valid()) return false
+        val original = current.hosts.firstOrNull { it.id == host.id }
+        if (replacing == null && original != null || replacing != null && original?.hasSameRegistration(replacing) != true) return false
+        if (current.hosts.any { it.pairing.keyAlias == host.pairing.keyAlias ||
+                it.id != host.id && it.pairing.fingerprint == host.pairing.fingerprint }) return false
+        write(current, current.hosts, pending = host)
     }
 
-    fun replaceRegistration(expected: Host, replacement: Host): Boolean = synchronized(lock) {
+    fun finishRegistration(host: Host, accepted: Boolean): Boolean = synchronized(lock) {
         val current = snapshot()
-        if (replacement.id != expected.id || current.hosts.none { it.hasSameRegistration(expected) }) return false
-        write(current, current.hosts.map { if (it.id == expected.id) replacement else it })
+        if (current.pending != host) return false
+        val hosts = when {
+            !accepted -> current.hosts
+            current.hosts.none { it.id == host.id } -> current.hosts + host
+            else -> current.hosts.map { if (it.id == host.id) host else it }
+        }
+        write(current, hosts, pending = null)
     }
 
     fun recordConnection(expected: Host, endpoint: HostEndpoint, at: Long): Boolean = synchronized(lock) {
@@ -79,7 +96,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
 
     fun remove(expected: Host): Boolean = synchronized(lock) {
         val current = snapshot()
-        if (current.hosts.none { it.hasSameRegistration(expected) }) return false
+        if (current.pending?.id == expected.id || current.hosts.none { it.hasSameRegistration(expected) }) return false
         write(current, current.hosts.filterNot { it.id == expected.id })
     }
 
@@ -126,17 +143,20 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
             .put("fingerprint", host.pairing.fingerprint).put("keyAlias", host.pairing.keyAlias))
     }
 
-    private fun write(current: Snapshot, hosts: List<Host>, removeInvalid: Boolean = false): Boolean {
+    private fun write(current: Snapshot, hosts: List<Host>, pending: Host? = current.pending, removeInvalid: Boolean = false): Boolean {
         if (current.damagedFile && !removeInvalid) return false
         if (hosts.any { !it.valid() } || hosts.distinctBy { it.id }.size != hosts.size ||
             hosts.distinctBy { it.pairing.keyAlias }.size != hosts.size ||
             hosts.distinctBy { it.pairing.fingerprint }.size != hosts.size) return false
         val array = JSONArray()
         hosts.forEach { array.put(encode(it)) }
+        if (pending != null) array.put(encode(pending).put("pending", true))
         if (!removeInvalid) current.invalid.forEach { array.put(it) }
         val previous = preferences.getString("entries", null)
         val before = pendingKeys()
-        val unused = (before + current.hosts.map { it.pairing.keyAlias }) - hosts.map { it.pairing.keyAlias }.toSet()
+        val previousKeys = (current.hosts + listOfNotNull(current.pending)).map { it.pairing.keyAlias }
+        val retained = (hosts + listOfNotNull(pending)).mapTo(mutableSetOf()) { it.pairing.keyAlias }
+        val unused = (before + previousKeys) - retained
         if (preferences.edit().putString("entries", array.toString()).putStringSet(UNUSED_KEYS, unused).commit()) return true
         // commitが失敗してもメモリ上の値は変わるため、登録と削除予定を一緒に戻す。
         preferences.edit().putString("entries", previous).putStringSet(UNUSED_KEYS, before).commit()
@@ -156,7 +176,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         if (pending.isEmpty()) return true
         val current = snapshot()
         if (current.hasInvalidEntries) return false
-        val used = current.hosts.mapTo(mutableSetOf()) { it.pairing.keyAlias }
+        val used = (current.hosts + listOfNotNull(current.pending)).mapTo(mutableSetOf()) { it.pairing.keyAlias }
         val failed = (pending - used).filterTo(mutableSetOf()) { alias ->
             validAlias(alias) && runCatching { DeviceSigningKey(alias).delete() }.isFailure
         }

@@ -37,10 +37,13 @@ internal class HostConnector(private val context: Context) : Closeable {
     private var closed = false
     private var pending: Closeable? = null
 
-    fun pair(invitation: PairingInvitation, name: String, token: ByteArray, key: DeviceSigningKey): Connection {
+    fun pair(invitation: PairingInvitation, name: String, token: ByteArray, key: DeviceSigningKey,
+             saveRegistration: (UUID, HostEndpoint) -> Unit): Connection {
         val fingerprint = fingerprintBytes(invitation.fingerprint)
         fun pair(endpoint: Endpoint) = open(endpoint) { createSocket ->
-            AuthenticatedHostConnection.pair(endpoint.host.address, endpoint.host.port, fingerprint, name, token, key, createSocket)
+            AuthenticatedHostConnection.pair(endpoint.host.address, endpoint.host.port, fingerprint, name, token, key, createSocket) {
+                saveRegistration(it, endpoint.host)
+            }
         }
 
         val initial = Endpoint(HostEndpoint(invitation.host, invitation.port))

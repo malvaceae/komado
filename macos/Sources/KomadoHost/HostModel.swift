@@ -68,6 +68,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var sharingDisplayName: String?
     @Published private(set) var networkReady = false
     @Published private(set) var invitation: String?
+    @Published private(set) var pairingSession: UUID?
     @Published private(set) var error: HostError?
     @Published private(set) var screenPermission = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityPermission: Bool
@@ -374,7 +375,7 @@ final class HostModel: ObservableObject {
     }
 
     var canIssueInvitation: Bool {
-        running && ready && !connectionsThrottled && !busy && connectedDevice == nil
+        running && ready && !connectionsThrottled && !busy && connectedDevice == nil && pairingSession == nil
     }
 
     func issueInvitation() async {
@@ -392,7 +393,12 @@ final class HostModel: ObservableObject {
         guard generation == current, invitationGeneration == invitationID,
               running && ready && !connectionsThrottled && connectedDevice == nil else { return }
         do {
-            let token = try await pairing.issueInvitation()
+            let token = try await pairing.issueInvitation { @MainActor [weak self] session in
+                guard let self, self.invitationGeneration == invitationID else { return }
+                self.invitationExpiry?.cancel()
+                self.invitation = nil
+                self.pairingSession = session
+            }
             guard generation == current, invitationGeneration == invitationID, running else {
                 try? await pairing.cancelInvitation()
                 return
@@ -409,11 +415,12 @@ final class HostModel: ObservableObject {
     }
 
     func cancelInvitation() async {
-        if invitation != nil || busy { invalidateInvitation() }
+        if invitation != nil || pairingSession != nil || busy { invalidateInvitation() }
         await invitationCleanup?.value
     }
 
     private func invalidateInvitation() {
+        pairingSession = nil
         invitation = nil
         invitationGeneration = UUID()
         invitationExpiry?.cancel()
@@ -538,6 +545,10 @@ final class HostModel: ObservableObject {
         case let .answer(id, _, sdp):
             if mediaConnection == id { applyAnswer(sdp) }
         case let .disconnected(id):
+            if pairingSession == id {
+                invalidateInvitation()
+                refresh()
+            }
             if mediaConnection == id { stopMedia(rememberManualResize: true) }
             if connectedSession == id {
                 mediaPreparationID = nil

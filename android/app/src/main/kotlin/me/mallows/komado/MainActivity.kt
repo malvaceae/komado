@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
         data object Manage : HomeDialog
         data class RemoveInvalid(val damagedFile: Boolean) : HomeDialog
+        data class Discard(val host: Host) : HomeDialog
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
@@ -70,7 +71,7 @@ class MainActivity : ComponentActivity() {
     private var replacingHostId: String? = null
     private val connection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(VideoActivity.HOST_ID)
-        if (result.resultCode == Activity.RESULT_OK && id != null && readable && !busy && hosts.any { it.id == id }) {
+        if (result.resultCode == Activity.RESULT_OK && id != null && records?.pending == null && !busy && hosts.any { it.id == id }) {
             openScanner(replacing = id)
         }
     }
@@ -109,7 +110,12 @@ class MainActivity : ComponentActivity() {
                 HomeDialogs()
                 val result = registration.state
                 LaunchedEffect(result) {
-                    if (result == MacRegistration.State.REGISTERED || result == MacRegistration.State.ALREADY_REGISTERED) {
+                    if (result == MacRegistration.State.UNCONFIRMED) {
+                        refresh()
+                        registration.acknowledgeResult()
+                    } else if (result == MacRegistration.State.FAILED) {
+                        refresh()
+                    } else if (result == MacRegistration.State.REGISTERED || result == MacRegistration.State.ALREADY_REGISTERED) {
                         replacingHostId = null
                         refresh()
                         toast(if (result == MacRegistration.State.REGISTERED) R.string.pair_success else R.string.pair_already_registered)
@@ -173,6 +179,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val unfinished = records?.pending
+                    if (unfinished != null && !busy) {
+                        item {
+                            Text(stringResource(R.string.registration_unconfirmed, unfinished.name, unfinished.displayAddress))
+                            Row {
+                                TextButton(onClick = {
+                                    replacingHostId = hosts.find { it.id == unfinished.id }?.id
+                                    registration.verify(unfinished)
+                                }) { Text(stringResource(R.string.check_registration)) }
+                                TextButton(onClick = { dialog = HomeDialog.Discard(unfinished) }) {
+                                    Text(stringResource(R.string.discard_registration))
+                                }
+                            }
+                        }
+                    }
                     if (registration.keyCleanupFailed && records?.hasInvalidEntries == false) {
                         item {
                             Text(stringResource(R.string.key_delete_error), color = MaterialTheme.colorScheme.error)
@@ -185,7 +206,7 @@ class MainActivity : ComponentActivity() {
                                 color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.host_settings)) }
                         }
-                    } else if (!readable || (hosts.isEmpty() && !busy)) {
+                    } else if (!readable || (hosts.isEmpty() && !busy && unfinished == null)) {
                         item {
                             if (!readable) TextButton(onClick = ::refresh) { Text(stringResource(R.string.reload_hosts)) }
                             Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error),
@@ -215,7 +236,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Button(onClick = { openScanner() }, enabled = records?.damagedFile == false && !busy,
+                Button(onClick = { openScanner() }, enabled = records?.damagedFile == false && records?.pending == null && !busy,
                     modifier = Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 0.dp, bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
@@ -312,7 +333,7 @@ class MainActivity : ComponentActivity() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 val removeLabel = stringResource(R.string.remove_named_registration, registrationLabel(host))
-                                TextButton(onClick = { dialog = HomeDialog.Delete(host) },
+                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, enabled = records?.pending?.id != host.id,
                                     modifier = Modifier.align(Alignment.End).semantics { contentDescription = removeLabel }) {
                                     Text(stringResource(R.string.remove_registration))
                                 }
@@ -321,6 +342,28 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close_dialog)) } },
+                modifier = dialogModifier,
+                properties = dialogProperties,
+            )
+            is HomeDialog.Discard -> AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text(stringResource(R.string.discard_registration_title)) },
+                text = {
+                    Text(stringResource(R.string.discard_registration_message, current.host.name, current.host.registrationCode),
+                        modifier = Modifier.verticalScroll(rememberScrollState()))
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (!runCatching { store.finishRegistration(current.host, accepted = false) }.getOrDefault(false)) {
+                            toast(R.string.remove_registration_error)
+                        }
+                        replacingHostId = null
+                        refresh()
+                        registration.retryKeyCleanup()
+                        dialog = null
+                    }) { Text(stringResource(R.string.discard_registration), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
                 modifier = dialogModifier,
                 properties = dialogProperties,
             )

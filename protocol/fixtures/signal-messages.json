@@ -2,6 +2,7 @@
   "valid": [
     "[\"1\",\"pair\",\"Android Test端末\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
     "[\"1\",\"auth\",\"550e8400-e29b-41d4-a716-446655440000\"]",
+    "[\"1\",\"pair.challenge\",\"550e8400-e29b-41d4-a716-446655440000\",\"Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=\"]",
     "[\"1\",\"challenge\",\"Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=\"]",
     "[\"1\",\"proof\",\"MAEB\"]",
     "[\"1\",\"accepted\",\"550e8400-e29b-41d4-a716-446655440000\"]",
@@ -67,6 +68,9 @@
     "[\"1\",\"answer\",\"v=0\\r\\no=- 1 1 IN IP4 0.0.0.0\\r\\ns=-\\r\\nt=0 0\\r\\n\"]"
   ],
   "invalid": [
+    "[\"1\",\"pair.challenge\",\"bad\",\"Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=\"]",
+    "[\"1\",\"pair.challenge\",\"550e8400-e29b-41d4-a716-446655440000\",\"AA==\"]",
+    "[\"1\",\"pair.challenge\",\"550e8400-e29b-41d4-a716-446655440000\"]",
     "[\"2\",\"rejected\"]",
     "[\"1\",\"auth\",\"550E8400-E29B-41D4-A716-446655440000\"]",
     "[\"1\",\"auth\",\"1-1-1-1-1\"]",
