@@ -137,7 +137,7 @@ final class WindowCatalogTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
-        XCTAssertEqual(try WindowCatalog.shareableWindow(for: pid, among: [standard])?.windowID, standardID)
+        XCTAssertEqual(try WindowCatalog.shareableWindows(for: pid, among: [standard]).map(\.windowID), [standardID])
     }
 
     @MainActor

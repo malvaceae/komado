@@ -123,6 +123,7 @@ final class HostModel: ObservableObject {
         didSet {
             guard oldValue != connectedSession else { return }
             windowElements.removeAll()
+            selectedAppWindow = nil
             observeScreenChanges()
         }
     }
@@ -147,6 +148,7 @@ final class HostModel: ObservableObject {
     private var audioSettingRevision: UInt64 = 0
     private var capture: DisplayCapture?
     private var captureDisplay: CaptureDisplay?
+    private var selectedAppWindow: ControlWindowSnapshot?
     private var captureInvalidated = false
     private var applicationWindowWatch: Task<Void, Never>?
     private var controlWindow: WindowControlSafety?
@@ -618,7 +620,7 @@ final class HostModel: ObservableObject {
                       NSRunningApplication(processIdentifier: processID)?.isTerminated == false,
                       let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
                 else { return }
-                if (try? WindowCatalog.shareableWindow(for: processID, among: content.windows)) != nil { return }
+                if (try? WindowCatalog.shareableWindows(for: processID, among: content.windows).isEmpty) == false { return }
             }
         }
         let deadline = Task {
@@ -757,6 +759,7 @@ final class HostModel: ObservableObject {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
                     self.captureDisplay = state
+                    self.selectedAppWindow = nil
                     let screen = NSScreen.screens.first {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
                     }
@@ -771,13 +774,20 @@ final class HostModel: ObservableObject {
                 case let .application(info, bundleIdentifier), let .applicationControl(info, bundleIdentifier):
                     guard let application = content.applications.first(where: {
                         $0.processID > 0 && UInt32($0.processID) == info.id && $0.bundleIdentifier == bundleIdentifier
-                    }), let window = try WindowCatalog.shareableWindow(for: application.processID, among: content.windows) else {
+                    }) else { throw DisplayCapture.CaptureError.targetUnavailable }
+                    let pid = application.processID
+                    var windows = try WindowCatalog.shareableWindows(for: pid, among: content.windows)
+                    if target.isControl, !windows.contains(where: \.isOnScreen),
+                       let candidate = windows.first(where: { $0.windowID == self.selectedAppWindow?.id }) ?? windows.first,
+                       let visible = try await FocusedWindow.bringOnScreen(candidate, windows: content.windows,
+                                                                          retained: self.windowElements[candidate.windowID]) {
+                        windows = [visible]
+                    }
+                    guard self.mediaID == id, !Task.isCancelled else { return }
+                    guard let state = self.applicationDisplay(for: pid, windows: windows, displays: content.displays),
+                          let display = content.displays.first(where: { $0.displayID == state.id }) else {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
-                    let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
-                    let display = content.displays.first { window.isOnScreen && $0.frame.contains(center) }
-                        ?? content.displays.first { $0.displayID == CGMainDisplayID() }
-                    guard let display, let state = CaptureDisplay.current(display.displayID) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     self.captureDisplay = state
                     self.sharingDisplayName = info.name
                     self.selectAudioSource(.application(processID: application.processID, bundleIdentifier: bundleIdentifier))
@@ -835,6 +845,7 @@ final class HostModel: ObservableObject {
                         }
                         self.controlWindow = safety
                     }
+                    self.selectedAppWindow = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
                     self.sharingDisplayName = "\(info.application) — \(info.title)"
                     self.selectAudioSource(.application(processID: processID, bundleIdentifier: application.bundleIdentifier))
                     self.sharingWindow = true
@@ -905,6 +916,13 @@ final class HostModel: ObservableObject {
         }
     }
 
+    private func applicationDisplay(for pid: Int32, windows: [SCWindow], displays: [SCDisplay]) -> CaptureDisplay? {
+        let visible = windows.filter(\.isOnScreen).map { ControlWindowSnapshot(id: $0.windowID, processID: pid, bounds: $0.frame) }
+        return ApplicationControlSafety(processID: pid).display(
+            for: visible, among: displays.compactMap { CaptureDisplay.current($0.displayID) },
+            preferring: selectedAppWindow, keeping: captureDisplay)
+    }
+
     private func watchSharedApplication(processID: Int32, id: UUID) {
         let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observer = WindowChangeMonitor(processID: processID) { changes.yield() }
@@ -926,9 +944,11 @@ final class HostModel: ObservableObject {
                 guard let self, !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
                 guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false) else { continue }
                 guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                if let hasWindow = try? WindowCatalog.shareableWindow(for: processID, among: content.windows) != nil, !hasWindow {
+                guard let windows = try? WindowCatalog.shareableWindows(for: processID, among: content.windows) else { continue }
+                let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays)
+                if display != self.captureDisplay {
                     self.applicationWindowWatch = nil
-                    await self.invalidateCapture(id: id, notifying: .targetUnavailable)
+                    await self.invalidateCapture(id: id, notifying: display == nil ? .targetUnavailable : .captureChanged)
                     return
                 }
             }

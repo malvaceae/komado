@@ -128,6 +128,24 @@ struct WindowControlSafety {
 struct ApplicationControlSafety {
     let processID: Int32
 
+    func display(for windows: [ControlWindowSnapshot], among displays: [CaptureDisplay],
+                 preferring selected: ControlWindowSnapshot?, keeping current: CaptureDisplay? = nil) -> CaptureDisplay? {
+        let locations = windows.compactMap { window -> (UInt32, CaptureDisplay)? in
+            guard window.processID == processID else { return nil }
+            let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+            if let display = displays.first(where: { $0.bounds.contains(center) }) { return (window.id, display) }
+            let overlaps = displays.compactMap { display -> (CGFloat, CaptureDisplay)? in
+                let area = window.bounds.intersection(display.bounds)
+                return area.isEmpty ? nil : (area.width * area.height, display)
+            }
+            return overlaps.max { $0.0 < $1.0 }.map { (window.id, $0.1) }
+        }
+        if let current, locations.contains(where: { $0.1 == current }) { return current }
+        if let selected, selected.processID == processID,
+           let preferred = locations.first(where: { $0.0 == selected.id }) { return preferred.1 }
+        return locations.first?.1
+    }
+
     func permits(hitProcessID: Int32) -> Bool { hitProcessID == processID }
 
     func isCovered(at point: CGPoint, by hit: ControlWindowSnapshot, windows: [ControlWindowSnapshot]) -> Bool {

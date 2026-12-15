@@ -95,7 +95,7 @@ public final class WindowChangeMonitor {
         }, &observer) == .success, let observer else { return nil }
         let app = AXUIElementCreateApplication(pid)
         let names = [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification,
-                     kAXTitleChangedNotification, kAXWindowResizedNotification,
+                     kAXTitleChangedNotification, kAXWindowResizedNotification, kAXWindowMovedNotification,
                      kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
                      kAXApplicationHiddenNotification, kAXApplicationShownNotification]
         var registered = false

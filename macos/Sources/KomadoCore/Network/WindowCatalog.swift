@@ -37,11 +37,10 @@ public enum WindowCatalog {
         }
     }
 
-    public static func shareableWindow(for processID: Int32, among windows: [SCWindow]) throws -> SCWindow? {
+    public static func shareableWindows(for processID: Int32, among windows: [SCWindow]) throws -> [SCWindow] {
         let owned = windows.filter { $0.owningApplication?.processID == processID }
         let eligible = Set(try selections(in: owned).map(\.info.id))
-        return owned.first { $0.isOnScreen && eligible.contains($0.windowID) }
-            ?? owned.first { eligible.contains($0.windowID) }
+        return owned.filter { eligible.contains($0.windowID) }
     }
 
     private static func selections(in windows: [SCWindow], keepingAccessibilityReferences: Bool = false) throws -> [WindowSelection] {

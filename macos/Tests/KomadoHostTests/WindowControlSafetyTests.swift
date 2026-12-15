@@ -19,6 +19,26 @@ final class WindowControlSafetyTests: XCTestCase {
         XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved]))
     }
 
+    func testApplicationFollowsTheChosenWindowAndMovesWhenTheDisplayEmpties() {
+        let left = CaptureDisplay(id: 1, bounds: CGRect(x: -1200, y: 0, width: 1200, height: 800),
+                                  pixels: CGSize(width: 2400, height: 1600), rotation: 0, mirrored: false)
+        let right = CaptureDisplay(id: 2, bounds: CGRect(x: 0, y: 0, width: 1600, height: 900),
+                                   pixels: CGSize(width: 1600, height: 900), rotation: 0, mirrored: false)
+        let displays = [right, left]
+        let safety = ApplicationControlSafety(processID: 10)
+        let first = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 80, y: 40, width: 640, height: 480))
+        let chosen = ControlWindowSnapshot(id: 2, processID: 10, bounds: CGRect(x: -800, y: 40, width: 640, height: 480))
+        let moved = ControlWindowSnapshot(id: 2, processID: 10, bounds: CGRect(x: 400, y: 40, width: 640, height: 480))
+        let other = ControlWindowSnapshot(id: 3, processID: 20, bounds: chosen.bounds)
+        XCTAssertEqual(safety.display(for: [first, chosen], among: displays, preferring: chosen), left)
+        XCTAssertEqual(safety.display(for: [chosen, first], among: displays, preferring: chosen, keeping: right), right)
+        XCTAssertEqual(safety.display(for: [other, moved], among: displays, preferring: chosen, keeping: left), right)
+        XCTAssertNil(safety.display(for: [other], among: displays, preferring: chosen, keeping: left))
+        let partlyVisible = ControlWindowSnapshot(id: 4, processID: 10, bounds: CGRect(x: 1500, y: 0, width: 640, height: 480))
+        XCTAssertEqual(safety.display(for: [partlyVisible], among: displays, preferring: nil), right)
+        XCTAssertNil(safety.display(for: [partlyVisible], among: [left], preferring: nil))
+    }
+
     func testApplicationControlRequiresSelectedProcess() {
         let bounds = CGRect(x: 100, y: 100, width: 200, height: 200)
         let safety = ApplicationControlSafety(processID: 10)
