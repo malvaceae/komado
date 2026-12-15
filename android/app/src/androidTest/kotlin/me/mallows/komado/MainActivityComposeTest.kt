@@ -106,6 +106,10 @@ class MainActivityComposeTest {
         compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, label)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(R.string.remove_registration_message, label)).assertIsDisplayed()
         compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
+        compose.activityRule.scenario.recreate()
+        val remaining = hasText(name) and hasAnyAncestor(isDialog())
+        compose.waitUntil(5_000) { compose.onAllNodes(remaining).fetchSemanticsNodes().size == 1 }
+        compose.onNode(remaining).performScrollTo().assertIsDisplayed()
         assertEquals(listOf(hosts.first()), store.snapshot().hosts.filter { it.id in createdHosts })
     }
 
@@ -171,7 +175,7 @@ class MainActivityComposeTest {
             assertTrue(store.recordConnection(host, HostEndpoint("fd00::2", 48366), at + 60_000))
             compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
             settings.assertIsDisplayed()
-            compose.onNodeWithText(name).assertDoesNotExist()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText(activity.getString(R.string.close_dialog)).performClick()
             settings.assertDoesNotExist()
         }

@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
     private var records by mutableStateOf<HostRecords?>(null)
     private val hosts get() = records?.hosts.orEmpty()
     private val readable get() = records != null
-    private val busy get() = registration.state == MacRegistration.State.REGISTERING
+    private val busy get() = registration.busy
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private lateinit var network: HomeNetworkPermission
     private val connection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -107,16 +107,25 @@ class MainActivity : ComponentActivity() {
                 HomeDialogs()
                 val result = registration.state
                 LaunchedEffect(result) {
-                    if (result == MacRegistration.State.UNCONFIRMED) {
-                        refresh()
-                        registration.acknowledgeResult()
-                    } else if (result == MacRegistration.State.FAILED) {
-                        refresh()
-                    } else if (result == MacRegistration.State.REGISTERED || result == MacRegistration.State.ALREADY_REGISTERED) {
-                        network.replacingHostId = null
-                        refresh()
-                        toast(if (result == MacRegistration.State.REGISTERED) R.string.pair_success else R.string.pair_already_registered)
-                        registration.acknowledgeResult()
+                    when (result) {
+                        MacRegistration.State.REMOVED, MacRegistration.State.REMOVE_FAILED -> {
+                            refresh()
+                            if (result == MacRegistration.State.REMOVED) registration.retryKeyCleanup()
+                            else toast(R.string.remove_registration_error)
+                            registration.acknowledgeResult()
+                        }
+                        MacRegistration.State.UNCONFIRMED -> {
+                            refresh()
+                            registration.acknowledgeResult()
+                        }
+                        MacRegistration.State.FAILED -> refresh()
+                        MacRegistration.State.REGISTERED, MacRegistration.State.ALREADY_REGISTERED -> {
+                            network.replacingHostId = null
+                            refresh()
+                            toast(if (result == MacRegistration.State.REGISTERED) R.string.pair_success else R.string.pair_already_registered)
+                            registration.acknowledgeResult()
+                        }
+                        else -> Unit
                     }
                 }
             }
@@ -166,7 +175,9 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (busy) {
+                if (registration.state == MacRegistration.State.REMOVING) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (busy) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(if (registration.verifying) R.string.registration_verifying else R.string.pairing_in_progress),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -199,7 +210,7 @@ class MainActivity : ComponentActivity() {
                         item {
                             Text(stringResource(if (records?.damagedFile == true) R.string.storage_damaged else R.string.registration_damaged),
                                 color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.host_settings)) }
+                            TextButton(onClick = { dialog = HomeDialog.Manage }, enabled = !busy) { Text(stringResource(R.string.host_settings)) }
                         }
                     } else if (!readable || (hosts.isEmpty() && !busy && unfinished == null)) {
                         item {
@@ -309,10 +320,11 @@ class MainActivity : ComponentActivity() {
                 title = { Text(stringResource(R.string.host_settings)) },
                 text = {
                     Column(Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         val entries = records
                         if (entries?.hasInvalidEntries == true) {
                             Text(stringResource(if (entries.damagedFile) R.string.storage_damaged else R.string.registration_damaged))
-                            TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(entries.damagedFile) }) {
+                            TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(entries.damagedFile) }, enabled = !busy) {
                                 Text(stringResource(R.string.remove_invalid_hosts), color = MaterialTheme.colorScheme.error)
                             }
                         } else if (hosts.isEmpty()) Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error))
@@ -329,7 +341,7 @@ class MainActivity : ComponentActivity() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 val removeLabel = stringResource(R.string.remove_named_registration, registrationLabel(host))
-                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, enabled = records?.pending?.id != host.id,
+                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, enabled = !busy && records?.pending?.id != host.id,
                                     modifier = Modifier.align(Alignment.End).semantics { contentDescription = removeLabel }) {
                                     Text(stringResource(R.string.remove_registration))
                                 }
@@ -350,12 +362,8 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        if (!runCatching { store.finishRegistration(current.host, accepted = false) }.getOrDefault(false)) {
-                            toast(R.string.remove_registration_error)
-                        }
+                        registration.discard(current.host)
                         network.replacingHostId = null
-                        refresh()
-                        registration.retryKeyCleanup()
                         dialog = null
                     }) { Text(stringResource(R.string.discard_registration), color = MaterialTheme.colorScheme.error) }
                 },
@@ -372,11 +380,7 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        if (!runCatching { store.removeInvalidEntries(current.damagedFile) }.getOrDefault(false)) {
-                            toast(R.string.remove_registration_error)
-                        }
-                        refresh()
-                        registration.retryKeyCleanup()
+                        registration.removeInvalid(current.damagedFile)
                         dialog = HomeDialog.Manage
                     }) { Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error) }
                 },
@@ -395,7 +399,10 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = { removeHost(current.host) }) {
+                        TextButton(onClick = {
+                            registration.remove(current.host)
+                            dialog = HomeDialog.Manage
+                        }) {
                             Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error)
                         }
                     },
@@ -416,13 +423,6 @@ class MainActivity : ComponentActivity() {
     private fun connect(hostId: String) {
         connection.launch(Intent(this, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, hostId)
             .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
-    }
-
-    private fun removeHost(host: Host) {
-        val removed = runCatching { store.remove(host) }.getOrDefault(false)
-        if (removed) registration.retryKeyCleanup() else toast(R.string.remove_registration_error)
-        refresh()
-        dialog = if (readable) HomeDialog.Manage else null
     }
 
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()

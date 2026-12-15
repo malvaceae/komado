@@ -21,7 +21,8 @@ import java.util.UUID
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
     enum class State {
         CONFIRM_REPLACEMENT, REGISTERING, UNCONFIRMED, REGISTERED, ALREADY_REGISTERED,
-        NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, VERIFICATION_FAILED, FAILED
+        NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, VERIFICATION_FAILED, FAILED,
+        REMOVING, REMOVED, REMOVE_FAILED
     }
 
     private sealed interface Request {
@@ -29,12 +30,14 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         data class Verify(val host: Host) : Request
     }
 
+    private val store by lazy { HostStore(app) }
     private var pending: Request? = null
     private val registering get() = pending as? Request.Register
     val replacingHost get() = registering?.replacing
     val scannedName get() = registering?.invitation?.name
     val scannedEndpoint get() = registering?.invitation?.let { HostEndpoint(it.host, it.port) }
     val verifying get() = pending is Request.Verify
+    val busy get() = state == State.REGISTERING || state == State.REMOVING
     var state by mutableStateOf<State?>(null)
         private set
 
@@ -44,8 +47,25 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     fun retryKeyCleanup() {
         viewModelScope.launch {
             keyCleanupFailed = registrationLock.withLock {
-                withContext(Dispatchers.IO) { !runCatching { HostStore(app).deleteUnusedKeys() }.getOrDefault(false) }
+                withContext(Dispatchers.IO) { !runCatching { store.deleteUnusedKeys() }.getOrDefault(false) }
             }
+        }
+    }
+
+    fun remove(host: Host) = removeRegistration { store.remove(host) }
+
+    fun discard(host: Host) = removeRegistration { store.finishRegistration(host, accepted = false) }
+
+    fun removeInvalid(damagedFile: Boolean) = removeRegistration { store.removeInvalidEntries(damagedFile) }
+
+    private fun removeRegistration(change: () -> Boolean) {
+        if (state != null) return
+        state = State.REMOVING
+        viewModelScope.launch {
+            val removed = registrationLock.withLock {
+                withContext(Dispatchers.IO) { runCatching(change).getOrDefault(false) }
+            }
+            state = if (removed) State.REMOVED else State.REMOVE_FAILED
         }
     }
 
@@ -68,7 +88,6 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     }
 
     private fun verifyRegistration(host: Host): State {
-        val store = HostStore(app)
         if (store.snapshot().pending != host) return State.FAILED
         val accepted = try {
             HostConnector(app).use { it.connect(host) }.session.close()
@@ -81,7 +100,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
                 else -> State.VERIFICATION_FAILED
             }
         }
-        val result = complete(store, host, accepted)
+        val result = complete(host, accepted)
         return if (result == State.UNCONFIRMED) State.VERIFICATION_FAILED else result
     }
 
@@ -123,19 +142,18 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     }
 
     fun acknowledgeResult() {
-        if (state == State.REGISTERING) return
+        if (busy) return
         pending = null
         state = null
     }
 
-    private fun complete(store: HostStore, host: Host, accepted: Boolean): State {
+    private fun complete(host: Host, accepted: Boolean): State {
         if (!runCatching { store.finishRegistration(host, accepted) }.getOrDefault(false)) return State.UNCONFIRMED
         return if (accepted) State.REGISTERED else State.FAILED
     }
 
     private fun register(request: Request.Register): State {
         val (invitation, replacing) = request
-        val store = HostStore(app)
         val records = store.snapshot()
         if (records.pending != null) return State.UNCONFIRMED
         if (records.damagedFile) return State.FAILED
@@ -159,9 +177,9 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
                     staged = host
                 }.session.close()
             }
-            return complete(store, checkNotNull(staged), accepted = true)
+            return complete(checkNotNull(staged), accepted = true)
         } catch (_: DeviceAuthenticationRejected) {
-            return complete(store, staged ?: return State.FAILED, accepted = false)
+            return complete(staged ?: return State.FAILED, accepted = false)
         } catch (_: PairingConnectionUnavailable) {
             return connectionUnavailable()
         } catch (_: Exception) {
