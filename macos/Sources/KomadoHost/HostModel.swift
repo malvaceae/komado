@@ -596,7 +596,7 @@ final class HostModel: ObservableObject {
            let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
            await server.isActive(sessionID: connection), self.server === server,
            connectedSession == connection, running, accessibilityStatus(), sessionActive,
-           let target = content.windows.first(where: { WindowCatalog.matches(window: $0, info: selection.info, processID: selection.processID) }) {
+           let target = content.windows.first(where: selection.matches) {
             success = WindowActions.perform(action, window: target, windows: content.windows, reference: selection.accessibility)
         }
         do { try await server.sendWindowActionResult(id: selection.info.id, success: success, sessionID: connection) }
@@ -664,8 +664,8 @@ final class HostModel: ObservableObject {
             let reason: MediaStop
             if currentConnection == connection {
                 guard let window = controlWindow,
-                      case let .windowControl(info, pid, nil) = target,
-                      info.id == window.target.id, pid == window.target.processID else {
+                      case let .windowControl(selection, nil) = target,
+                      selection.info.id == window.target.id, selection.processID == window.target.processID else {
                     await server.disconnect(sessionID: connection)
                     return
                 }
@@ -701,10 +701,10 @@ final class HostModel: ObservableObject {
         mediaID = id
         mediaConnection = connection
         if resuming, let resized = manuallyResizedWindow,
-           case let .windowControl(info, processID, _) = target,
-           resized.id == info.id, resized.processID == processID {
+           case let .windowControl(selection, _) = target,
+           resized.id == selection.info.id, resized.processID == selection.processID {
             // サイズ変更の通知が届く前に切断すると、端末は以前の調整サイズを再送する。
-            mediaTarget = .windowControl(info: info, processID: processID, size: nil)
+            mediaTarget = .windowControl(selection)
         } else {
             manuallyResizedWindow = nil
             mediaTarget = target
@@ -827,10 +827,10 @@ final class HostModel: ObservableObject {
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
                                                               route: route, limits: limits,
                                                               audio: session.audioCapture, onStopped: onStopped)
-                case let .window(info, processID), let .windowControl(info, processID, _):
-                    guard var window = content.windows.first(where: {
-                        WindowCatalog.matches(window: $0, info: info, processID: processID)
-                    }), let application = window.owningApplication else {
+                case let .window(selection), let .windowControl(selection, _):
+                    let info = selection.info, processID = selection.processID
+                    guard var window = content.windows.first(where: selection.matches),
+                          let application = window.owningApplication else {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
                     if target.isControl {
@@ -845,18 +845,18 @@ final class HostModel: ObservableObject {
                         }
                         let visibleWindow = refreshing ? window : try await FocusedWindow.bringOnScreen(
                             window, windows: content.windows, retained: self.windowElements[window.windowID])
-                        guard let visible = visibleWindow else {
+                        guard let visible = visibleWindow, selection.matches(visible) else {
                             throw DisplayCapture.CaptureError.targetUnavailable
                         }
                         guard self.mediaID == id, !Task.isCancelled else { return }
                         window = visible
-                        if case let .windowControl(_, _, size?) = target, self.pendingRestores[info.id] == nil,
+                        if case let .windowControl(_, size?) = target, self.pendingRestores[info.id] == nil,
                            let resize = WindowResize.start(target: ControlWindowSnapshot(id: info.id, processID: processID, bounds: visible.frame),
                                                           desired: size) {
                             self.windowResize = resize
                             let updated = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true)
                             guard self.mediaID == id, !Task.isCancelled else { return }
-                            guard let resized = updated.windows.first(where: { WindowCatalog.matches(window: $0, info: info, processID: processID) }) else {
+                            guard let resized = updated.windows.first(where: selection.matches) else {
                                 throw DisplayCapture.CaptureError.targetUnavailable
                             }
                             window = resized
@@ -1001,17 +1001,14 @@ final class HostModel: ObservableObject {
                 return
             }
             // ウインドウを閉じたときに収録の失敗として通知されることがある。
-            switch mediaTarget {
-            case let .window(info, processID), let .windowControl(info, processID, _):
-                if let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-                   !windows.contains(where: {
-                       ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == info.id &&
-                           ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID
-                   }) {
-                    await invalidateCapture(id: id, notifying: .targetUnavailable)
-                    return
-                }
-            default: break
+            if let selection = mediaTarget?.selectedWindow,
+               let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+               !windows.contains(where: {
+                   ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == selection.info.id &&
+                       ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == selection.processID
+               }) {
+                await invalidateCapture(id: id, notifying: .targetUnavailable)
+                return
             }
             error = .capture
             await invalidateCapture(id: id, notifying: .captureFailed)
@@ -1039,13 +1036,10 @@ final class HostModel: ObservableObject {
     }
 
     private func windowCaptureNeedsRefresh() -> Bool {
-        guard let capture else { return false }
-        switch mediaTarget {
-        case let .window(info, processID), let .windowControl(info, processID, _):
-            guard let window = ControlWindowSnapshot.window(withID: info.id), window.processID == processID else { return false }
-            return capture.needsRefreshForWindowScale(at: window.bounds)
-        default: return false
-        }
+        guard let capture, let selection = mediaTarget?.selectedWindow,
+              let window = ControlWindowSnapshot.window(withID: selection.info.id),
+              window.processID == selection.processID else { return false }
+        return capture.needsRefreshForWindowScale(at: window.bounds)
     }
 
     private func invalidateCapture(id: UUID, notifying message: SignalMessage) async {

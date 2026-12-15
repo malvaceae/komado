@@ -23,7 +23,7 @@ actor SignalingSession {
     private var ready = false
     private var device: PairedDevice?
     private var mediaState: MediaState = .idle
-    private var controlledWindow: MediaTarget?
+    private var controlledWindow: WindowSelection?
     private var canRefreshWindow = false
     private var resumeChecked = false
     private var resuming = false
@@ -461,7 +461,7 @@ actor SignalingSession {
                     switch message {
                     case .refreshWindow:
                         guard mediaState == .complete, canRefreshWindow, let controlledWindow else { await close(); return }
-                        target = controlledWindow
+                        target = .windowControl(controlledWindow)
                     case .startMedia: target = .mainDisplay
                     case .startControl: target = .mainDisplayControl
                     case let .startDisplayControl(id), let .startDisplay(id):
@@ -482,9 +482,9 @@ actor SignalingSession {
                               let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
                         guard try await WindowCatalog.matches(selected) else { try await sendCatalogResponse(.targetUnavailable); return }
                         if case let .startWindowControl(_, size) = message {
-                            target = .windowControl(info: selected.info, processID: selected.processID, size: size)
+                            target = .windowControl(selected, size: size)
                         } else {
-                            target = .window(info: selected.info, processID: selected.processID)
+                            target = .window(selected)
                         }
                     default: target = nil
                     }
@@ -494,8 +494,8 @@ actor SignalingSession {
                             guard await canResume(device) else { await close(); return }
                             guard !closed, mediaState == .idle else { return }
                         }
-                        if case let .windowControl(info, pid, _) = target {
-                            controlledWindow = .windowControl(info: info, processID: pid)
+                        if case let .windowControl(selection, _) = target {
+                            controlledWindow = selection
                         }
                         mediaState = message == .refreshWindow ? .refreshingWindow : .preparingOffer
                         timeout = Task { [weak self] in

@@ -551,8 +551,8 @@ final class SignalingServerTests: XCTestCase {
                     case let .display(id), let .displayControl(id): display = id
                     default: display = nil
                     }
-                    if case let .windowControl(info, _, nil) = target {
-                        box.setRefreshedID(info.id)
+                    if case let .windowControl(selection, nil) = target {
+                        box.setRefreshedID(selection.info.id)
                         refreshedWindow.fulfill()
                     } else if target == .mainDisplayControl {
                         controlRequested.fulfill()

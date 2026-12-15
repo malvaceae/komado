@@ -222,7 +222,7 @@ final class WindowCatalogTests: XCTestCase {
             if renamed != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertTrue(WindowCatalog.matches(window: try XCTUnwrap(renamed), info: selected.info, processID: selected.processID))
+        XCTAssertTrue(selected.matches(try XCTUnwrap(renamed)))
 
         var bounds = window.frame
         bounds.size.width += 80
@@ -237,12 +237,17 @@ final class WindowCatalogTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         let current = try XCTUnwrap(changed)
-        XCTAssertTrue(WindowCatalog.matches(window: current, info: selected.info, processID: selected.processID))
-        XCTAssertFalse(WindowCatalog.matches(window: current, info: selected.info, processID: selected.processID + 1))
-        let other = WindowInfo(id: 0, width: selected.info.width, height: selected.info.height,
-                               application: selected.info.application, title: selected.info.title, onScreen: selected.info.onScreen,
-                               applicationID: selected.info.applicationID)
-        XCTAssertFalse(WindowCatalog.matches(window: current, info: other, processID: selected.processID))
+        XCTAssertTrue(selected.matches(current))
+        let anotherApp = WindowSelection(info: selected.info, bundleIdentifier: selected.bundleIdentifier + ".other")
+        XCTAssertFalse(anotherApp.matches(current))
+        func candidate(id: UInt32, processID: UInt32) -> WindowSelection {
+            let info = WindowInfo(id: id, width: selected.info.width, height: selected.info.height,
+                                  application: selected.info.application, title: selected.info.title,
+                                  onScreen: selected.info.onScreen, applicationID: processID)
+            return WindowSelection(info: info, bundleIdentifier: selected.bundleIdentifier)
+        }
+        XCTAssertFalse(candidate(id: selected.info.id, processID: selected.info.applicationID + 1).matches(current))
+        XCTAssertFalse(candidate(id: 0, processID: selected.info.applicationID).matches(current))
         let stillMatches = try await WindowCatalog.matches(selected)
         XCTAssertTrue(stillMatches)
     }

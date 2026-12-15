@@ -17,6 +17,12 @@ public struct WindowSelection: Equatable, Sendable {
     public internal(set) var accessibility: WindowAccessibilityReference?
     public var processID: Int32 { Int32(info.applicationID) }
 
+    @MainActor
+    public func matches(_ window: SCWindow) -> Bool {
+        guard window.windowID == info.id, let owner = window.owningApplication else { return false }
+        return owner.processID == processID && owner.bundleIdentifier == bundleIdentifier
+    }
+
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.info == rhs.info && lhs.bundleIdentifier == rhs.bundleIdentifier
     }
@@ -134,7 +140,7 @@ public enum WindowCatalog {
     static func matches(_ expected: WindowSelection) async throws -> Bool {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
         let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
-        return content.windows.contains { matches(window: $0, info: expected.info, processID: expected.processID) }
+        return content.windows.contains(where: expected.matches)
     }
 
     private static func windowBounds(id: CGWindowID, processID: Int32, in windows: [[String: Any]]) -> CGRect? {
@@ -144,10 +150,6 @@ public enum WindowCatalog {
               }),
               let bounds = info[kCGWindowBounds as String] as? [String: Any] else { return nil }
         return CGRect(dictionaryRepresentation: bounds as CFDictionary)
-    }
-
-    public static func matches(window: SCWindow, info: WindowInfo, processID: Int32) -> Bool {
-        window.windowID == info.id && window.owningApplication?.processID == processID
     }
 
     private static func selection(_ window: SCWindow, title: String) -> WindowSelection? {
