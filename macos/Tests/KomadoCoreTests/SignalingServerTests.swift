@@ -853,7 +853,7 @@ final class SignalingServerTests: XCTestCase {
         XCTAssertEqual(unauthenticatedResponse, .rejected)
         unauthenticated.connection.cancel()
         await fulfillment(of: [disconnected], timeout: 10)
-        XCTAssertEqual(try registry.all().count, 0)
+        XCTAssertEqual(try registry.load().devices.count, 0)
         await server.stop()
     }
 }

@@ -89,6 +89,7 @@ private struct HostView: View {
     @State private var page = Page.overview
     @State private var deviceToRemove: PairedDevice?
     @State private var confirmRemoval = false
+    @State private var confirmInvalidRemoval = false
     @State private var confirmPairingReset = false
     @State private var showingPairing = false
     @State private var deviceIDsBeforePairing: Set<UUID>?
@@ -142,6 +143,12 @@ private struct HostView: View {
             Button("キャンセル", role: .cancel) { }
         } message: { device in
             Text("\(device.name)の登録を解除し、接続中の場合は切断します。")
+        }
+        .confirmationDialog("読み込めない登録を削除しますか？", isPresented: $confirmInvalidRemoval) {
+            Button("削除", role: .destructive) { model.removeInvalidDevices() }
+            Button("キャンセル", role: .cancel) { }
+        } message: {
+            Text("正常な端末の登録は残ります。削除した端末はもう一度登録してください。")
         }
         .alert("ペアリングをリセットしますか？", isPresented: $confirmPairingReset) {
             Button("キャンセル", role: .cancel) { }
@@ -290,9 +297,14 @@ private struct HostView: View {
             }
             if model.devicesError {
                 Text("端末情報を読み込めませんでした。").foregroundStyle(.red)
+                Button("再読み込み") { model.refresh() }
+            } else if model.hasInvalidDevices {
+                Text("一部の端末の登録情報が壊れています。").foregroundStyle(.red)
+                Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)
             } else if model.devices.isEmpty {
                 Text("登録された端末はありません。").foregroundStyle(.secondary)
-            } else {
+            }
+            if !model.devices.isEmpty {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(model.devices, id: \.id) { device in

@@ -11,15 +11,15 @@ final class PairedDeviceRegistryTests: XCTestCase {
         let second = PairedDevice(id: UUID(), name: "Another Android", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         defer { _ = try? registry.remove(id: device.id); _ = try? registry.remove(id: second.id) }
         XCTAssertNil(try registry.find(id: device.id))
-        XCTAssertEqual(try registry.all(), [])
+        XCTAssertEqual(try registry.load().devices, [])
         try registry.add(device)
         XCTAssertEqual(try registry.find(id: device.id), device)
-        XCTAssertEqual(try registry.all(), [device])
+        XCTAssertEqual(try registry.load().devices, [device])
         try registry.add(second)
-        XCTAssertEqual(Set(try registry.all().map(\.id)), Set([device.id, second.id]))
+        XCTAssertEqual(Set(try registry.load().devices.map(\.id)), Set([device.id, second.id]))
         XCTAssertThrowsError(try registry.add(device)) { XCTAssertEqual($0 as? PairedDeviceRegistry.RegistryError, .duplicateDevice) }
         XCTAssertTrue(try registry.remove(id: device.id))
-        XCTAssertEqual(try registry.all(), [second])
+        XCTAssertEqual(try registry.load().devices, [second])
         XCTAssertFalse(try registry.remove(id: device.id))
         XCTAssertNil(try registry.find(id: device.id))
     }
@@ -46,6 +46,15 @@ final class PairedDeviceRegistryTests: XCTestCase {
         XCTAssertEqual(SecItemAdd(query as CFDictionary, nil), errSecSuccess)
         defer { _ = try? registry.remove(id: id) }
         XCTAssertThrowsError(try registry.find(id: id)) { XCTAssertEqual($0 as? PairedDeviceRegistry.RegistryError, .corruptRecord) }
-        XCTAssertThrowsError(try registry.all()) { XCTAssertEqual($0 as? PairedDeviceRegistry.RegistryError, .corruptRecord) }
+        let valid = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        try registry.add(valid)
+        defer { _ = try? registry.remove(id: valid.id) }
+        let mixed = try registry.load()
+        XCTAssertEqual(mixed.devices, [valid])
+        XCTAssertTrue(mixed.hasInvalidDevices)
+        try registry.removeInvalidDevices()
+        XCTAssertEqual(try registry.find(id: valid.id), valid)
+        XCTAssertFalse(try registry.load().hasInvalidDevices)
+        XCTAssertNil(try registry.find(id: id))
     }
 }

@@ -54,23 +54,46 @@ public struct PairedDeviceRegistry: Sendable {
         return try decode(data, expectedID: id)
     }
 
-    public func all() throws -> [PairedDevice] {
+    public struct Snapshot: Sendable {
+        public fileprivate(set) var devices: [PairedDevice] = []
+        fileprivate var invalidAccounts: [String] = []
+        public var hasInvalidDevices: Bool { !invalidAccounts.isEmpty }
+        public var isEmpty: Bool { devices.isEmpty && !hasInvalidDevices }
+    }
+
+    public func load() throws -> Snapshot {
         var query = baseQuery()
         query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
+        var snapshot = Snapshot()
+        if status == errSecItemNotFound { return snapshot }
         guard status == errSecSuccess else { throw RegistryError.keychain(status) }
         guard let rows = result as? [[String: Any]] else { throw RegistryError.corruptRecord }
-        return try rows.map { row in
-            guard let account = row[kSecAttrAccount as String] as? String,
-                  let id = UUID(uuidString: account),
-                  let device = try find(id: id) else {
-                throw RegistryError.corruptRecord
+        for row in rows {
+            guard let account = row[kSecAttrAccount as String] as? String else { throw RegistryError.corruptRecord }
+            guard let id = UUID(uuidString: account), id.uuidString == account else {
+                snapshot.invalidAccounts.append(account)
+                continue
             }
-            return device
-        }.sorted { $0.id.uuidString < $1.id.uuidString }
+            do {
+                if let device = try find(id: id) { snapshot.devices.append(device) }
+            } catch RegistryError.corruptRecord {
+                snapshot.invalidAccounts.append(account)
+            }
+        }
+        snapshot.devices.sort { $0.id.uuidString < $1.id.uuidString }
+        return snapshot
+    }
+
+    public func removeInvalidDevices() throws {
+        for account in try load().invalidAccounts {
+            var query = baseQuery()
+            query[kSecAttrAccount as String] = account
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw RegistryError.keychain(status) }
+        }
     }
 
     @discardableResult

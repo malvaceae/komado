@@ -35,6 +35,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var devices: [PairedDevice] = []
     @Published private(set) var identityError = false
     @Published private(set) var devicesError = false
+    @Published private(set) var hasInvalidDevices = false
     enum ListenerState: Equatable {
         case stopped, starting, waitingForNetwork, failed, ready([PairingEndpoint])
 
@@ -215,13 +216,16 @@ final class HostModel: ObservableObject {
             identityError = true
         }
         do {
-            devices = try registry.all()
+            let snapshot = try registry.load()
+            devices = snapshot.devices
+            hasInvalidDevices = snapshot.hasInvalidDevices
             devicesError = false
         } catch {
             devices = []
+            hasInvalidDevices = false
             devicesError = true
         }
-        if fingerprint == nil && (!devices.isEmpty || devicesError) { identityError = true }
+        if fingerprint == nil && (!devices.isEmpty || devicesError || hasInvalidDevices) { identityError = true }
     }
 
     func refreshPermissions() {
@@ -245,7 +249,7 @@ final class HostModel: ObservableObject {
     func createIdentity() {
         guard !busy else { return }
         do {
-            guard try registry.all().isEmpty else { identityError = true; return }
+            guard try registry.load().isEmpty else { identityError = true; return }
             let identity = try identityStore.create()
             fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             identityError = false
@@ -419,6 +423,17 @@ final class HostModel: ObservableObject {
             await previous?.value
             try? await pairing.cancelInvitation()
         }
+    }
+
+    func removeInvalidDevices() {
+        guard !busy, hasInvalidDevices else { return }
+        do {
+            try registry.removeInvalidDevices()
+            if error == .deviceRemoval { error = nil }
+        } catch {
+            self.error = .deviceRemoval
+        }
+        refresh()
     }
 
     func remove(_ device: PairedDevice) async {

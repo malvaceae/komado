@@ -51,7 +51,7 @@ final class ServerHandshakeTests: XCTestCase {
         XCTAssertEqual(result, .rejected)
         let closed = await session.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         XCTAssertNil(closed)
-        XCTAssertEqual(try registry.all(), [])
+        XCTAssertEqual(try registry.load().devices, [])
 
         let second = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
         let begin = await second.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
@@ -62,7 +62,7 @@ final class ServerHandshakeTests: XCTestCase {
         XCTAssertNil(retry)
         let authenticated = await second.authenticatedDevice()
         XCTAssertNil(authenticated)
-        XCTAssertEqual(try registry.all(), [])
+        XCTAssertEqual(try registry.load().devices, [])
     }
 
     func testDisconnectInvalidatesPendingProof() async throws {
@@ -78,6 +78,6 @@ final class ServerHandshakeTests: XCTestCase {
         await session.disconnect()
         let result = await session.receive(.proof(try sign(key, challenge)))
         XCTAssertNil(result)
-        XCTAssertEqual(try registry.all(), [])
+        XCTAssertEqual(try registry.load().devices, [])
     }
 }

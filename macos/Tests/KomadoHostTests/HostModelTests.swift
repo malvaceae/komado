@@ -170,7 +170,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertFalse(model.running)
         XCTAssertFalse(model.restoreListening)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
-        XCTAssertTrue(try registry.all().isEmpty)
+        XCTAssertTrue(try registry.load().devices.isEmpty)
         let renewed = try XCTUnwrap(identity.load())
         XCTAssertNotEqual(previous.fingerprintSHA256, renewed.fingerprintSHA256)
         let proof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge)
@@ -186,7 +186,7 @@ final class HostModelTests: XCTestCase {
         let newDevice = try await pairing.finish(sessionID: next, signatureDER: newProof.derRepresentation)
         XCTAssertNotNil(newDevice)
         await model.resetPairing()
-        XCTAssertTrue(try registry.all().isEmpty)
+        XCTAssertTrue(try registry.load().devices.isEmpty)
         XCTAssertNotEqual(try identity.load()?.fingerprintSHA256, renewed.fingerprintSHA256)
     }
 
@@ -291,7 +291,7 @@ final class HostModelTests: XCTestCase {
         await model.cancelInvitation()
         let canceled = try await pairing.finish(sessionID: session, signatureDER: proof.derRepresentation)
         XCTAssertNil(canceled)
-        XCTAssertTrue(try registry.all().isEmpty)
+        XCTAssertTrue(try registry.load().devices.isEmpty)
         await model.issueInvitation()
         let beforeReissue = try currentToken()
         await model.issueInvitation()
