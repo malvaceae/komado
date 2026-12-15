@@ -11,12 +11,16 @@ enum FocusedWindow {
         let application = AXUIElementCreateApplication(pid)
         let element = WindowActions.element(for: window, among: windows)
             ?? WindowActions.retainedElement(retained, for: window, among: windows)
+            ?? WindowActions.childWindow(for: window, among: windows, application: application)
         if let element, !raise(element, in: application) { return nil }
-        if window.isOnScreen, element.map({ bounds(of: $0) == window.frame }) ?? true { return window }
+        if window.isOnScreen, let element, bounds(of: element) == window.frame { return window }
         if element == nil {
             let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
             if !frontmost { _ = NSRunningApplication(processIdentifier: pid)?.activate(options: []) }
-            if !WindowActions.selectFromWindowMenu(window, among: windows, application: application) && frontmost { return nil }
+            if !WindowActions.selectFromWindowMenu(window, among: windows, application: application) {
+                if window.isOnScreen { return window }
+                if frontmost { return nil }
+            }
         }
 
         let deadline = ContinuousClock.now + .seconds(5)

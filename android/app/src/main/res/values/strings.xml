@@ -160,7 +160,7 @@
     <string name="capture_failed_return_to_apps">Macで画面を収録できませんでした。もう一度選ぶか、別の項目を開いてください。</string>
     <string name="capture_failed_text_unconfirmed">Macで画面の収録が停止しました。送信した文字が反映されたか確認できません。</string>
     <string name="retry_window_selection">選んだウインドウを開けませんでした。もう一度選ぶか、別の項目を開いてください。</string>
-    <string name="offscreen_target_unavailable">選んだウインドウを前面に出せませんでした。「デスクトップ全体を開く」から目的のウインドウを表示し、選び直してください。</string>
+    <string name="offscreen_target_unavailable">選んだウインドウを前面に出せませんでした。別のデスクトップにある場合は「デスクトップ全体を開く」でCtrl+←またはCtrl+→を押して切り替え、選び直してください。</string>
     <string name="view_window_only">映像だけを開く</string>
     <string name="target_unavailable_text_unconfirmed">表示対象がなくなりました。送信した文字が反映されたか確認できません。</string>
     <string name="reconnect_stopped">Mac側で共有が停止されたため、再接続を終了しました。</string>

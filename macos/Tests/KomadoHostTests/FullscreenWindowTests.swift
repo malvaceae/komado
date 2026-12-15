@@ -83,7 +83,16 @@ final class FullscreenWindowTests: DesktopTestCase {
                     }
                 }
             }
-            let app = NSApplication.shared; app.setActivationPolicy(.regular)
+            final class ProbeApplication: NSApplication {
+                var normal: NSWindow?
+                override func accessibilityChildren() -> [Any]? {
+                    var children = super.accessibilityChildren() ?? []
+                    if let normal, !children.contains(where: { ($0 as? NSWindow) === normal }) { children.append(normal) }
+                    return children
+                }
+            }
+            let app = ProbeApplication.shared as! ProbeApplication
+            app.setActivationPolicy(.regular)
             let menuBar = NSMenu()
             menuBar.addItem(NSMenuItem(title: "Komado test", action: nil, keyEquivalent: ""))
             let windowMenuItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
@@ -97,6 +106,7 @@ final class FullscreenWindowTests: DesktopTestCase {
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             normal.isReleasedWhenClosed = false; normal.title = "Komado normal window test"
             normal.orderFront(nil)
+            app.normal = normal
             let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.title = "Komado full screen test"
@@ -234,6 +244,10 @@ final class FullscreenWindowTests: DesktopTestCase {
         let inactiveNormal = try XCTUnwrap(otherSpace.windows.first { $0.windowID == normalID })
         XCTAssertFalse(inactiveNormal.isOnScreen)
         XCTAssertNil(WindowActions.element(for: inactiveNormal, among: otherSpace.windows))
+        let app = AXUIElementCreateApplication(helper.processIdentifier)
+        let child = try XCTUnwrap(WindowActions.childWindow(for: inactiveNormal, among: otherSpace.windows, application: app))
+        XCTAssertTrue(CFEqual(child, retained))
+        XCTAssertNil(WindowActions.childWindow(for: inactiveNormal, among: otherSpace.windows + [inactiveNormal], application: app))
         let opened = try await FocusedWindow.bringOnScreen(inactiveNormal, windows: otherSpace.windows)
         let activatedNormal = try XCTUnwrap(opened)
         XCTAssertEqual(activatedNormal.windowID, normalID)

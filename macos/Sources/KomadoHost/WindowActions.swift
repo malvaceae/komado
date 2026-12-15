@@ -80,6 +80,19 @@ enum WindowActions {
         return matching.map(\.windowID) == [window.windowID] ? element : nil
     }
 
+    static func childWindow(for window: SCWindow, among windows: [SCWindow], application: AXUIElement) -> AXUIElement? {
+        guard !window.isOnScreen else { return nil }
+        // AXWindowsに出ないウインドウも、アプリ直下にある場合は対象を照合できる。
+        var match: AXUIElement?
+        for child in children(of: application) {
+            guard attribute(kAXRoleAttribute, of: child) as String? == kAXWindowRole as String,
+                  let candidate = retainedElement(child, for: window, among: windows) else { continue }
+            guard match == nil else { return nil }
+            match = candidate
+        }
+        return match
+    }
+
     private static func onScreenBounds(for processID: Int32) -> [CGWindowID: CGRect] {
         (ControlWindowSnapshot.onScreen() ?? []).reduce(into: [:]) { bounds, window in
             if window.processID == processID { bounds[window.id] = window.bounds }
