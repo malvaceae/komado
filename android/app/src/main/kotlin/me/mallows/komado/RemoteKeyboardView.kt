@@ -12,8 +12,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
 
-internal class RemoteKeyboardView(context: Context, private val sendKey: (SpecialKey, Int) -> Boolean,
-                                  private val sendText: (String) -> Boolean, private val onTextTooLarge: () -> Unit = {}) : View(context) {
+internal class RemoteKeyboardView(
+    context: Context,
+    private val sendKey: (SpecialKey, Int) -> Boolean,
+    private val sendText: (String) -> Boolean,
+    private val onTextTooLarge: () -> Unit = {},
+    requestPreview: () -> Long? = { null },
+) : View(context) {
+    private val preview = CompositionPreview(requestPreview)
+    private var composing: CommittedTextConnection? = null
+    val previewText get() = preview.text
+
     private val connections = mutableListOf<CommittedTextConnection>()
     private var closed = false
     private val handledKeys = mutableSetOf<Int>()
@@ -47,7 +56,27 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         outAttrs.initialSelStart = 0
         outAttrs.initialSelEnd = 0
-        return CommittedTextConnection(this, sendKey, onTextTooLarge, sendText).also { connections.add(it) }
+        return CommittedTextConnection(this, sendKey, onTextTooLarge, ::compositionChanged, sendText)
+            .also { connections.add(it) }
+    }
+
+    private fun compositionChanged(connection: CommittedTextConnection) {
+        if (connection.hasComposition()) {
+            if (composing !== connection) preview.clear()
+            composing = connection
+            preview.changed()
+        } else if (composing === connection) {
+            composing = null
+            preview.clear()
+        }
+    }
+
+    fun confirmPreview(sequence: Long) {
+        preview.confirm(sequence) { composing?.composingText() }
+    }
+
+    fun hidePreview() {
+        preview.hideUntilFinished()
     }
 
     fun showKeyboard() {
@@ -59,6 +88,7 @@ internal class RemoteKeyboardView(context: Context, private val sendKey: (Specia
     fun isKeyboardVisible() = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     fun hideKeyboard() {
+        hidePreview()
         val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         input.hideSoftInputFromWindow(windowToken, 0)
     }

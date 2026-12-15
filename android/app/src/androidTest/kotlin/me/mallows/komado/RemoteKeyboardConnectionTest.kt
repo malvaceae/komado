@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,42 @@ class RemoteKeyboardConnectionTest {
             assertTrue(input.commitText("日本\n語", 1))
             assertEquals(listOf("teh ", "日本\n語"), sent)
             keyboard.close()
+        }
+    }
+
+    @Test fun showsOnlyConfirmedCompositionAndClearsItAfterCommitCancelAndClose() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var sequence = 0L
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { sent.add(it) }, requestPreview = { ++sequence })
+            val input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(input.setComposingText("にほん", 1))
+            assertEquals("••••", keyboard.previewText)
+            keyboard.confirmPreview(1)
+            assertEquals("にほん", keyboard.previewText)
+            assertTrue(sent.isEmpty())
+            assertTrue(input.commitText("日本", 1))
+            assertNull(keyboard.previewText)
+            assertTrue(input.setComposingText("ご", 1))
+            assertTrue(input.setComposingText("", 1))
+            keyboard.confirmPreview(2)
+            assertNull(keyboard.previewText)
+            val next = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(next.setComposingText("もじ", 1))
+            input.closeConnection()
+            keyboard.confirmPreview(3)
+            assertEquals("もじ", keyboard.previewText)
+            assertTrue(next.finishComposingText())
+            assertNull(keyboard.previewText)
+            assertTrue(next.setComposingText("入力", 1))
+            keyboard.hidePreview()
+            keyboard.confirmPreview(4)
+            assertEquals("••••", keyboard.previewText)
+            keyboard.close()
+            assertNull(keyboard.previewText)
+            assertEquals(listOf("日本", "もじ"), sent)
         }
     }
 

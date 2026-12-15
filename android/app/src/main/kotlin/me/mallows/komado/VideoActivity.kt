@@ -45,6 +45,7 @@ import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.protocol.WindowSize
 import me.mallows.komado.protocol.WindowAction
 import me.mallows.komado.protocol.KeyboardKey
+import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.PointerScroll
@@ -266,6 +267,7 @@ class VideoActivity : ComponentActivity() {
         } catch (_: Exception) { active = false; remote.status = R.string.screen_failed }
         if (controlMode) {
             keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
+                requestPreview = ::requestKeyboardPreview,
                 onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
         val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
@@ -1118,6 +1120,11 @@ class VideoActivity : ComponentActivity() {
                                 if (media === owner && !switching) connectionLost(established)
                             }, 500)
                         }
+                        override fun onPreviewConfirmed(sequence: Long) {
+                            if (isCurrent(established) && media === owner && remote.available && hasWindowFocus()) {
+                                keyboard?.confirmPreview(sequence)
+                            }
+                        }
                         override fun onTextDeliveryUnconfirmed() {
                             if (!isCurrent(established) || media !== owner) return
                             remote.textDeliveryUnconfirmed = true
@@ -1322,6 +1329,7 @@ class VideoActivity : ComponentActivity() {
             if (automaticWanted) beginAutomaticClipboard()
         } else {
             viewport?.cancelGesture()
+            keyboard?.hidePreview()
             removeClipboardListener()
             if (automaticWanted) suspendAutomaticClipboard()
         }
@@ -1399,6 +1407,7 @@ class VideoActivity : ComponentActivity() {
     private fun updateControlAvailability() {
         val available = active && firstFrameShown && captureRevision != null
         remote.available = available && !switching
+        if (!remote.available) keyboard?.hidePreview()
         remote.videoReady = active && firstFrameShown
         remote.trackpadAvailable = available && remote.controlMode && viewport?.supportsTrackpad() == true
         remote.clipboardAvailable = available && remote.controlMode && clipboardAction == null
@@ -1416,6 +1425,13 @@ class VideoActivity : ComponentActivity() {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
         scheduleWindowResize()
+    }
+
+    private fun requestKeyboardPreview(): Long? {
+        if (!active || !remote.available || !remote.controlMode || !hasWindowFocus()) return null
+        val revision = captureRevision ?: return null
+        val sequence = controlSequence.next() ?: return null
+        return sequence.takeIf { media?.requestPreview(KeyboardPreview(it, revision)) == true }
     }
 
     private fun sendCommittedText(text: String): Boolean {
@@ -1441,6 +1457,7 @@ class VideoActivity : ComponentActivity() {
         val revision = captureRevision ?: return false
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val sequence = controlSequence.next()
+        keyboard?.hidePreview()
         val sent = sequence != null && media?.sendKey(KeyboardKey(sequence, revision, key, modifiers)) == true
         if (!sent) controlSendFailed()
         return sent
@@ -1769,6 +1786,7 @@ class VideoActivity : ComponentActivity() {
                 val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                 if (location == null) false else {
                     val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
+                    if (phase == PointerDrag.Phase.BEGIN) keyboard?.hidePreview()
                     val sent = media?.sendDrag(drag) == true
                     if (!sent) controlSendFailed()
                     sent
@@ -1780,6 +1798,7 @@ class VideoActivity : ComponentActivity() {
     private fun sendPointerClick(x: Float, y: Float, button: PointerClick.Button, count: Int = 1): Boolean {
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
+        keyboard?.hidePreview()
         val sent = media?.sendClick(click) == true
         if (!sent) controlSendFailed()
         return sent

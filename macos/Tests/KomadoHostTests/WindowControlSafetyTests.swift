@@ -5,6 +5,15 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowControlSafetyTests: XCTestCase {
+    @MainActor func testKeyboardPreviewRequiresAnOrdinaryTextField() {
+        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextAreaRole as String, subrole: nil))
+        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: nil))
+        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: kAXSearchFieldSubrole as String))
+        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: kAXSecureTextFieldSubrole as String))
+        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXTextAreaRole as String, subrole: "AXUnknown"))
+        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXGroupRole as String, subrole: nil))
+    }
+
     @MainActor func testFullscreenCaptureCanIncludeTheToolbarAboveTheWindow() throws {
         let display = CGDisplayBounds(CGMainDisplayID())
         let toolbarHeight = min(88, display.height / 4)

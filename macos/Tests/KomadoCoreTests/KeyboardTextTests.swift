@@ -21,6 +21,20 @@ final class KeyboardTextTests: XCTestCase {
         XCTAssertThrowsError(try KeyboardText.decode(Data(repeating: 0, count: 2049)))
     }
 
+    func testPreviewContainsOnlySequenceAndCaptureRevision() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("protocol/fixtures/keyboard-preview.json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String]])
+        for value in try XCTUnwrap(fixture["valid"]) {
+            let message = try KeyboardPreview.decode(Data(value.utf8))
+            XCTAssertEqual(try message.encode(), Data(value.utf8))
+        }
+        for value in try XCTUnwrap(fixture["invalid"]) { XCTAssertThrowsError(try KeyboardPreview.decode(Data(value.utf8))) }
+        XCTAssertThrowsError(try KeyboardPreview(sequence: 0, captureRevision: 2).encode())
+        XCTAssertThrowsError(try KeyboardPreview.decode(Data(repeating: 0, count: 257)))
+    }
+
     func testSharedPostingResults() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

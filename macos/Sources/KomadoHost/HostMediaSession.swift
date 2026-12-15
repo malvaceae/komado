@@ -99,24 +99,21 @@ final class HostMediaSession {
         announceTimeout = nil
     }
 
-    func sendClipboardResponse(_ response: ClipboardResponse) -> Bool {
-        guard state == .answerApplied, announced, dataChannel.readyState == .open,
-              let data = try? response.encode() else { return false }
-        return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
-    }
+    func sendClipboardResponse(_ response: ClipboardResponse) -> Bool { sendControl(try? response.encode()) }
 
-    func sendTextResult(_ result: KeyboardTextResult) -> Bool {
-        guard state == .answerApplied, announced, dataChannel.readyState == .open,
-              let data = try? result.encode() else { return false }
+    func sendTextResult(_ result: KeyboardTextResult) -> Bool { sendControl(try? result.encode()) }
+
+    func confirmKeyboardPreview(_ preview: KeyboardPreview) { _ = sendControl(try? preview.encode()) }
+
+    private func sendControl(_ data: Data?) -> Bool {
+        guard state == .answerApplied, announced, dataChannel.readyState == .open, let data else { return false }
         return dataChannel.sendData(LKRTCDataBuffer(data: data, isBinary: false))
     }
 
     func notifyInputBlocked(_ input: InputBlocked) {
         let now = ContinuousClock.now
-        guard state == .answerApplied, announced, dataChannel.readyState == .open,
-              nextBlockedNotice[input].map({ now >= $0 }) ?? true else { return }
+        guard nextBlockedNotice[input].map({ now >= $0 }) ?? true, sendControl(input.message) else { return }
         nextBlockedNotice[input] = now + .seconds(3)
-        _ = dataChannel.sendData(LKRTCDataBuffer(data: input.message, isBinary: false))
     }
 
     func makeOffer() async throws -> String {

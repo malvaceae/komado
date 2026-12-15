@@ -1,6 +1,7 @@
 package me.mallows.komado.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,19 @@ class KeyboardTextTest {
         KeyboardTextCodec.encode(KeyboardText(1, 1, "あ".repeat(170)))
         assertThrows(KeyboardTextCodec.MessageException::class.java) { KeyboardTextCodec.encode(KeyboardText(1, 1, "あ".repeat(171))) }
         assertThrows(KeyboardTextCodec.MessageException::class.java) { KeyboardTextCodec.decode(ByteArray(2049)) }
+    }
+
+    @Test fun previewContainsOnlySequenceAndCaptureRevision() {
+        val fixture = readFixture("keyboard-preview.json")
+        for (value in fixture.getAsJsonArray("valid")) {
+            val message = requireNotNull(KeyboardPreview.decode(value.asString.encodeToByteArray()))
+            assertEquals(value.asString, message.encode().decodeToString())
+        }
+        for (value in fixture.getAsJsonArray("invalid")) {
+            assertNull(KeyboardPreview.decode(value.asString.encodeToByteArray()))
+        }
+        assertThrows(IllegalArgumentException::class.java) { KeyboardPreview(0, 2).encode() }
+        assertNull(KeyboardPreview.decode(ByteArray(257)))
     }
 
     @Test fun sharedPostingResults() {

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -37,7 +38,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.KeyboardKeyCodec
+import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.KeyboardTextResult
+import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerDrag
 import me.mallows.komado.protocol.PointerDragCodec
@@ -54,6 +58,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.webrtc.DataChannel
 import org.webrtc.JavaI420Buffer
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -157,6 +162,44 @@ class VideoActivityFullscreenTest {
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 textNode(R.string.more).assertIsDisplayed()
             }
+        }
+    }
+
+    @Test fun fullscreenShowsCompositionOnlyAfterConfirmationAndSendsOnlyCommittedText() {
+        val control = CompletableFuture<DataChannel>()
+        withVideoSession(onChannel = { control.complete(it) }) { scenario, _ ->
+            val channel = control.get(10, TimeUnit.SECONDS)
+            enterFullscreen()
+            compose.onNodeWithContentDescription(context.getString(R.string.keyboard)).performClick()
+            compose.waitUntil(10_000) {
+                var visible = false
+                scenario.onActivity {
+                    visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                }
+                visible
+            }
+            val request = channel.nextMessage()
+            lateinit var input: InputConnection
+            scenario.onActivity { activity ->
+                val keyboard = activity.window.decorView.allViews.filterIsInstance<RemoteKeyboardView>().single()
+                input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+                assertTrue(input.setComposingText("にほん", 1))
+            }
+            val preview = requireNotNull(KeyboardPreview.decode(request.get(5, TimeUnit.SECONDS)))
+            compose.onNodeWithText("にほん").assertDoesNotExist()
+            compose.onNodeWithText("••••").assertIsDisplayed()
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(preview.encode()), false)))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("にほん")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("にほん").assertIsDisplayed()
+            val committed = channel.nextMessage()
+            scenario.onActivity { assertTrue(input.commitText("日本", 1)) }
+            val message = KeyboardTextCodec.decode(committed.get(5, TimeUnit.SECONDS))
+            assertEquals("日本", message.text)
+            assertEquals(preview.sequence + 1, message.sequence)
+            val result = KeyboardTextResultCodec.encode(KeyboardTextResult(message.sequence, posted = true))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
+            compose.onNodeWithText("にほん").assertDoesNotExist()
+            compose.onNodeWithText("••••").assertDoesNotExist()
         }
     }
 

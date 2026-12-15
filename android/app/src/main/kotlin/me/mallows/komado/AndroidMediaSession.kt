@@ -9,6 +9,7 @@ import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.PointerMoveCodec
+import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResultCodec
@@ -53,6 +54,7 @@ internal class AndroidMediaSession(
         fun onTransportFailure() = onFailure()
         fun onTextDeliveryUnconfirmed() = Unit
         fun onTextRejected(partial: Boolean) = Unit
+        fun onPreviewConfirmed(sequence: Long) = Unit
         fun onInputBlocked(input: InputBlocked) = Unit
         fun onClipboardResponse(response: ClipboardResponse) = Unit
     }
@@ -274,6 +276,9 @@ internal class AndroidMediaSession(
         return true
     }
 
+    fun requestPreview(preview: KeyboardPreview): Boolean =
+        sendInput(preview.sequence, preview.captureRevision, preview::encode)
+
     fun sendKey(key: KeyboardKey): Boolean {
         return sendInput(key.sequence, key.captureRevision) { KeyboardKeyCodec.encode(key) }
     }
@@ -464,7 +469,14 @@ internal class AndroidMediaSession(
                                 val blocked = InputBlocked.decode(data)
                                 if (blocked != null) {
                                     if (!captureEnded) listener.onInputBlocked(blocked)
-                                } else if (!receiveTextResult(data)) receiveClipboard(data)
+                                } else {
+                                    val preview = KeyboardPreview.decode(data)
+                                    if (preview != null) {
+                                        if (!captureEnded && preview.captureRevision == captureRevision) {
+                                            listener.onPreviewConfirmed(preview.sequence)
+                                        }
+                                    } else if (!receiveTextResult(data)) receiveClipboard(data)
+                                }
                             }
                         }
                     }

@@ -1197,6 +1197,7 @@ final class HostModel: ObservableObject {
             }
             return
         }
+        if case .preview = input, dragDispatcher?.isDragging == true { return }
         if case let .clipboard(request) = input {
             var delivered = false
             route.whileConnected {
@@ -1253,11 +1254,11 @@ final class HostModel: ObservableObject {
             }
             let allowed: Bool
             switch input {
-            case .text, .key:
-                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true, resolveMenu: confirmedText == nil) {
+            case .text, .preview, .key:
+                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true, resolveMenu: input.isKey) {
                     allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
                                                            focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
-                    if allowed, confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
+                    if allowed, input.needsTextField { textWindow = (focused.element, focused.resolvedSheet) }
                     if allowed, focused.resolvedSheet { sheetWindow = focused.element }
                 } else { allowed = false }
             case .click, .scroll, .drag, .move:
@@ -1303,11 +1304,11 @@ final class HostModel: ObservableObject {
                 let allowed: Bool
                 let safety = ApplicationControlSafety(processID: application.id)
                 switch input {
-                case .text, .key:
-                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil, resolveMenu: confirmedText == nil) {
+                case .text, .preview, .key:
+                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: input.needsTextField, resolveMenu: input.isKey) {
                         allowed = safety.permitsKeyboard(focusedProcessID: focused.processID, focusedBounds: focused.bounds, displayBounds: bounds)
                         if allowed {
-                            if confirmedText != nil {
+                            if input.needsTextField {
                                 textWindow = (focused.element, focused.resolvedSheet)
                             } else if let owner = FocusedWindow.windowOwningSheet(focused.element), !CFEqual(owner, focused.element) {
                                 sheetWindow = owner
@@ -1332,13 +1333,13 @@ final class HostModel: ObservableObject {
                     if confirmedText == nil { dragDispatcher?.cancel() }
                     return
                 }
-            } else if confirmedText != nil || input.isKey {
-                guard let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil, resolveMenu: confirmedText == nil),
+            } else if input.needsTextField || input.isKey {
+                guard let focused = FocusedWindow.snapshot(resolveAttachedSheet: input.needsTextField, resolveMenu: input.isKey),
                       bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY)) else {
                     rejectUnfocusedKeyboard(input, route: route, id: id)
                     return
                 }
-                if confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
+                if input.needsTextField { textWindow = (focused.element, focused.resolvedSheet) }
             }
         }
         // 座標情報が欠けていても、共有先の消失は先に処理する。
@@ -1352,6 +1353,10 @@ final class HostModel: ObservableObject {
             lastHandledControlSequence = input.sequence
             switch (input, mapping) {
             case let (.click(click), mapping?): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
+            case let (.preview(preview), _):
+                if let textWindow, FocusedWindow.allowsKeyboardPreview(in: textWindow.element) {
+                    mediaSession?.confirmKeyboardPreview(preview)
+                }
             case let (.text(text), _):
                 guard let textWindow else { textInserted = false; break }
                 let field = FocusedWindow.focusedField(in: textWindow.element)

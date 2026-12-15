@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
@@ -297,6 +298,15 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     if (showReturnToMacs) Button(onClick = actions.close, modifier = Modifier.padding(top = 8.dp)) {
                         Text(stringResource(R.string.return_to_macs))
                     }
+                }
+                if (canSendInput && keyboardOpen && !shortcutOpen) keyboard?.previewText?.let { text ->
+                    Text(
+                        text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.inverseOnSurface,
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis, textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                            .background(MaterialTheme.colorScheme.inverseSurface, MaterialTheme.shapes.small)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
                 if (state.fullscreen && !keyboardOpen && !shortcutOpen) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.align(Alignment.TopEnd)

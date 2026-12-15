@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import KomadoCore
 import ScreenCaptureKit
 
@@ -67,6 +68,28 @@ enum FocusedWindow {
               let field = element(kAXFocusedUIElementAttribute, of: AXUIElementCreateApplication(pid)),
               processID(of: field) == pid else { return nil }
         return field
+    }
+
+    static func allowsKeyboardPreview(in window: AXUIElement) -> Bool {
+        guard !IsSecureEventInputEnabled(), let pid = processID(of: window),
+              let field = focusedField(in: window), let role = role(of: field),
+              let owner = windowAncestor(of: field), CFEqual(owner, window) else { return false }
+        var value: CFTypeRef?
+        let subrole: String?
+        switch AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &value) {
+        case .success:
+            guard let string = value as? String else { return false }
+            subrole = string
+        case .noValue, .attributeUnsupported: subrole = nil
+        default: return false
+        }
+        return isPlainTextField(role: role, subrole: subrole) && field == focusedField(in: window)
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !IsSecureEventInputEnabled()
+    }
+
+    static func isPlainTextField(role: String, subrole: String?) -> Bool {
+        guard role == kAXTextFieldRole as String || role == kAXTextAreaRole as String else { return false }
+        return subrole == nil || subrole == kAXSearchFieldSubrole as String
     }
 
     static func replaceSelectedText(_ text: String, of window: AXUIElement, field: AXUIElement?, sheetOnly: Bool) -> Bool? {
