@@ -13,6 +13,7 @@ private final class ServerTestBox: @unchecked Sendable {
     private var port: UInt16?
     private var endpoints: [SignalingServer.Endpoint] = []
     private var serviceFound = false
+    @MainActor var sessionActive = true
     private var authenticationCount = 0
     private var lastAuthenticated: UUID?
     private var answer: String?
@@ -186,7 +187,8 @@ final class SignalingServerTests: XCTestCase {
         let invitation = try await pairing.issueInvitation()
         let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
-            port: .any, pairing: pairing, authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero })) { event in
+            port: .any, pairing: pairing, authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
                 switch event {
                 case let .listenersChanged(_, endpoints, _): box.setEndpoints(endpoints)
                 case let .authenticated(id, _): box.setLastAuthenticated(id)
@@ -199,7 +201,7 @@ final class SignalingServerTests: XCTestCase {
             try await waitForEndpoints(box, count: 1)
             let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
             let key = P256.Signing.PrivateKey()
-            func authenticate(_ request: SignalMessage) async throws -> UUID {
+            func authenticate(_ request: SignalMessage, inactive: Bool = false) async throws -> UUID {
                 let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
                 defer { peer.connection.cancel() }
                 try await peer.start()
@@ -212,6 +214,13 @@ final class SignalingServerTests: XCTestCase {
                 let signed = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
                 try await peer.send(.proof(signed))
                 guard case let .accepted(deviceID) = try await peer.receive() else { throw ServerTestPeer.PeerError.badFrame }
+                if inactive {
+                    await MainActor.run { box.sessionActive = false }
+                    try await peer.send(.listWindows(0))
+                    let response = try await peer.receive()
+                    XCTAssertEqual(response, .sessionInactive)
+                    return deviceID
+                }
                 try await peer.send(.resumeCheck)
                 let response = try await peer.receive()
                 XCTAssertEqual(response, .resumeDenied)
@@ -224,6 +233,7 @@ final class SignalingServerTests: XCTestCase {
                 let reconnected = try await authenticate(.authenticate(deviceID: device))
                 XCTAssertEqual(reconnected, device)
             }
+            _ = try await authenticate(.authenticate(deviceID: device), inactive: true)
         } catch {
             await server.stop()
             throw error
@@ -260,7 +270,8 @@ final class SignalingServerTests: XCTestCase {
         let listening = expectation(description: "listening")
         let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
-            port: .any, pairing: pairing, authentication: auth) { event in
+            port: .any, pairing: pairing, authentication: auth,
+            sessionActive: { box.sessionActive }) { event in
                 switch event {
                 case let .listenersChanged(_, endpoints, _):
                     if let port = endpoints.first?.port, box.getPort() == nil { box.setPort(port); listening.fulfill() }
@@ -342,7 +353,8 @@ final class SignalingServerTests: XCTestCase {
         let server = try SignalingServer.create(identity: identity,
             bindings: [initial], port: .any,
             pairing: PairingCoordinator(registry: registry, now: { .zero }),
-            authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero })) { event in
+            authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
                 if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
             }
         try await server.start()
@@ -516,7 +528,8 @@ final class SignalingServerTests: XCTestCase {
         disconnected.expectedFulfillmentCount = 10
         let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
-            port: .any, pairing: pairing, authentication: auth) { event in
+            port: .any, pairing: pairing, authentication: auth,
+            sessionActive: { box.sessionActive }) { event in
                 switch event {
                 case let .listenersChanged(_, endpoints, _):
                     if let port = endpoints.first?.port, box.getPort() == nil { box.setPort(port); listening.fulfill() }

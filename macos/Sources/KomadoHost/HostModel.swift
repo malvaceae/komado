@@ -120,7 +120,11 @@ final class HostModel: ObservableObject {
     private var mediaID = UUID()
     private var mediaPreparationID: UUID?
     private var connectedSession: UUID? {
-        didSet { if oldValue != connectedSession { windowElements.removeAll() } }
+        didSet {
+            guard oldValue != connectedSession else { return }
+            windowElements.removeAll()
+            observeScreenChanges()
+        }
     }
     private var windowElements: [CGWindowID: AXUIElement] = [:]
     private var mediaConnection: UUID?
@@ -128,7 +132,9 @@ final class HostModel: ObservableObject {
     private var windowResize: WindowResize?
     private var manuallyResizedWindow: ControlWindowSnapshot?
     private var mediaSession: HostMediaSession?
-    private var mediaGate: MediaSessionGate?
+    private var mediaGate: MediaSessionGate? {
+        didSet { observeScreenChanges() }
+    }
     private var screenMonitor: ScreenEnvironmentMonitor?
     private var mediaTask: Task<Void, Never>?
     private var mediaCleanup: Task<Void, Never>?
@@ -234,7 +240,7 @@ final class HostModel: ObservableObject {
         accessibilityPermission = accessibilityStatus()
         if screenPermission && error == .screenPermission { error = nil }
         if accessibilityPermission && error == .accessibilityPermission { error = nil }
-        if error == .sessionInactive && consoleStatus() && NSApplication.shared.isProtectedDataAvailable { error = nil }
+        if error == .sessionInactive && sessionActive { error = nil }
     }
 
     func requestAccessibilityPermission() {
@@ -300,7 +306,9 @@ final class HostModel: ObservableObject {
             let run = UUID()
             let newServer = try SignalingServer.create(identity: identity, bindings: selected, port: Self.port,
                                                 pairing: pairing, authentication: authentication,
-                                                resumeDeviceID: resumeDeviceID) { [weak self] event in
+                                                resumeDeviceID: resumeDeviceID, sessionActive: { [weak self] in
+                self?.sessionActive == true
+            }) { [weak self] event in
                 DispatchQueue.main.async { [weak self] in self?.handle(event, generation: run) }
             }
             generation = run
@@ -571,11 +579,10 @@ final class HostModel: ObservableObject {
         guard let server, await server.isActive(sessionID: connection), self.server === server,
               connectedSession == connection, running else { return }
         var success = false
-        if accessibilityStatus() && consoleStatus() && NSApplication.shared.isProtectedDataAvailable,
+        if accessibilityStatus() && sessionActive,
            let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
            await server.isActive(sessionID: connection), self.server === server,
-           connectedSession == connection, running, accessibilityStatus(), consoleStatus(),
-           NSApplication.shared.isProtectedDataAvailable,
+           connectedSession == connection, running, accessibilityStatus(), sessionActive,
            let target = content.windows.first(where: { WindowCatalog.matches(window: $0, info: selection.info, processID: selection.processID) }) {
             success = WindowActions.perform(action, window: target, windows: content.windows, reference: selection.accessibility)
         }
@@ -587,10 +594,10 @@ final class HostModel: ObservableObject {
         guard let server, await server.isActive(sessionID: connection), self.server === server,
               connectedSession == connection, running else { return }
         var success = false
-        if consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+        if sessionActive,
            url.isFileURL, FileManager.default.fileExists(atPath: url.path),
            await server.isActive(sessionID: connection), self.server === server,
-           connectedSession == connection, running, consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+           connectedSession == connection, running, sessionActive,
            let application = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) {
             success = true
             await waitForLaunchedWindow(processID: application.processIdentifier)
@@ -607,7 +614,7 @@ final class HostModel: ObservableObject {
         changes.yield()
         let ready = Task {
             for await _ in updates {
-                guard !Task.isCancelled, consoleStatus(), NSApplication.shared.isProtectedDataAvailable,
+                guard !Task.isCancelled, sessionActive,
                       NSRunningApplication(processIdentifier: processID)?.isTerminated == false,
                       let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
                 else { return }
@@ -679,18 +686,8 @@ final class HostModel: ObservableObject {
             Task { @MainActor [weak self] in self?.mediaFailed(id: id, reason: reason) }
         }
         mediaGate = route
-        screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
-            if change != .configurationChanged { route.close() }
-            Task { @MainActor [weak self] in
-                switch change {
-                case .inactiveSession: self?.stopInactiveSession(id: id)
-                case .displayUnavailable: self?.mediaFailed(id: id)
-                case .configurationChanged: await self?.screenConfigurationChanged(id: id)
-                }
-            }
-        }
         // 通知では購読前から続くロックやユーザー切り替えを検知できない。
-        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+        guard sessionActive else {
             stopInactiveSession(id: id)
             return
         }
@@ -949,7 +946,7 @@ final class HostModel: ObservableObject {
             return
         case .failed:
             guard !captureInvalidated else { return }
-            guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+            guard sessionActive else {
                 stopInactiveSession(id: id)
                 return
             }
@@ -1008,7 +1005,7 @@ final class HostModel: ObservableObject {
 
     private func invalidateCapture(id: UUID, notifying message: SignalMessage) async {
         guard mediaID == id, !captureInvalidated, let connection = mediaConnection, let server else { return }
-        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+        guard sessionActive else {
             stopInactiveSession(id: id)
             return
         }
@@ -1083,25 +1080,34 @@ final class HostModel: ObservableObject {
         audioSharingFailed = true
     }
 
-    private func stopInactiveSession(id: UUID) {
-        guard mediaID == id else { return }
-        let connection = mediaConnection
-        let server = self.server
-        let peer = mediaSession
-        peer?.audioCapture.setEnabled(false)
-        mediaSession = nil
-        stopMedia()
-        error = .sessionInactive
-        Task {
-            // AndroidがWebRTCの切断を検知する前に、TLSで終了理由を通知する。
-            if let connection { await server?.disconnect(sessionID: connection, notifying: .sessionInactive) }
-            peer?.close()
+    private var sessionActive: Bool { consoleStatus() && NSApplication.shared.isProtectedDataAvailable }
+
+    private func observeScreenChanges() {
+        guard let connection = connectedSession else { screenMonitor = nil; return }
+        let id = mediaID, route = mediaGate
+        screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
+            if change != .configurationChanged { route?.close() }
+            Task { @MainActor [weak self] in
+                guard let self, self.connectedSession == connection else { return }
+                switch change {
+                case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
+                case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
+                case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
+                }
+            }
         }
+    }
+
+    private func stopInactiveSession(id: UUID) {
+        guard mediaID == id, let connection = connectedSession, let server else { return }
+        mediaPreparationID = nil
+        error = .sessionInactive
+        endDeviceConnection(connection, server: server, notifying: .sessionInactive)
     }
 
     private func mediaFailed(id: UUID, reason: HostMediaSession.Failure = .media) {
         guard mediaID == id else { return }
-        guard consoleStatus(), NSApplication.shared.isProtectedDataAvailable else {
+        guard sessionActive else {
             stopInactiveSession(id: id)
             return
         }
@@ -1124,8 +1130,7 @@ final class HostModel: ObservableObject {
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
         guard mediaTarget?.isControl == true,
-              sharingScreen, NSApplication.shared.isProtectedDataAvailable,
-              consoleStatus(),
+              sharingScreen, sessionActive,
               let capture,
               input.sequence > lastHandledControlSequence else {
             if mediaID == id, confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
@@ -1416,7 +1421,6 @@ final class HostModel: ObservableObject {
         sharingWindow = false
         sharingApplication = false
         sharingDisplayName = nil
-        screenMonitor = nil
         mediaSession?.close()
         mediaSession = nil
         sleepActivity?.end()

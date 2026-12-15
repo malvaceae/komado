@@ -73,6 +73,7 @@ public actor SignalingServer {
     private var listenerRevision: UInt64 = 0
     private let pairing: PairingCoordinator
     private let authentication: DeviceAuthenticationCoordinator
+    private let sessionActive: @MainActor @Sendable () -> Bool
     private let onEvent: @Sendable (Event) -> Void
     private let queue = DispatchQueue(label: "me.mallows.komado.signaling")
     private let clock = ContinuousClock()
@@ -88,6 +89,7 @@ public actor SignalingServer {
     public nonisolated static func create(identity: HostTLSIdentity, bindings: [ListenerBinding], port: NWEndpoint.Port,
                                          pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator,
                                          resumeDeviceID: UUID? = nil,
+                                         sessionActive: @escaping @MainActor @Sendable () -> Bool,
                                          onEvent: @escaping @Sendable (Event) -> Void) throws -> SignalingServer {
         guard !bindings.isEmpty,
               Set(bindings.map { "\($0.interface.index)|\($0.address)" }).count == bindings.count else {
@@ -97,7 +99,7 @@ public actor SignalingServer {
         let discoveryName = "Komado-" + identity.fingerprintSHA256.prefix(20).map { String(format: "%02x", $0) }.joined()
         return SignalingServer(identity: Identity(value: identity.identity), discoveryName: discoveryName,
                                port: port, listeners: listeners, pairing: pairing, authentication: authentication,
-                               resumeDeviceID: resumeDeviceID, onEvent: onEvent)
+                               resumeDeviceID: resumeDeviceID, sessionActive: sessionActive, onEvent: onEvent)
     }
 
     private nonisolated static func makeSlot(identity: SecIdentity, binding: ListenerBinding, port: NWEndpoint.Port) throws -> Slot {
@@ -118,7 +120,7 @@ public actor SignalingServer {
 
     private init(identity: Identity, discoveryName: String, port: NWEndpoint.Port, listeners: [UUID: Slot],
                  pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator,
-                 resumeDeviceID: UUID?,
+                 resumeDeviceID: UUID?, sessionActive: @escaping @MainActor @Sendable () -> Bool,
                  onEvent: @escaping @Sendable (Event) -> Void) {
         self.identity = identity
         self.discoveryName = discoveryName
@@ -127,6 +129,7 @@ public actor SignalingServer {
         self.pairing = pairing
         self.authentication = authentication
         self.resumeDeviceID = resumeDeviceID
+        self.sessionActive = sessionActive
         self.onEvent = onEvent
         self.startedAt = clock.now
     }
@@ -148,16 +151,14 @@ public actor SignalingServer {
         let current = active
         active = nil
         if let current {
-            if let notice { await current.session.end(with: notice) }
-            else { await current.session.close() }
+            await current.session.close(notifying: notice)
         }
         onEvent(.stopped)
     }
 
     public func disconnect(sessionID: UUID, notifying notice: SignalMessage? = nil) async {
         guard let current = active, current.id == sessionID else { return }
-        if let notice { await current.session.end(with: notice) }
-        else { await current.session.close() }
+        await current.session.close(notifying: notice)
     }
 
     public func isActive(sessionID: UUID) -> Bool {
@@ -295,6 +296,7 @@ public actor SignalingServer {
         let id = UUID()
         let handshake = ServerHandshake(sessionID: id, pairing: pairing, authentication: authentication)
         let session = SignalingSession(connection: connection, handshake: handshake, queue: queue,
+                                       sessionActive: sessionActive,
                                        onAuthenticated: { [weak self] device in await self?.authenticated(id: id, device: device) },
                                        onMediaRequested: { [weak self] device, target, resuming in await self?.mediaRequested(id: id, device: device, target: target, resuming: resuming) },
                                        canResume: { [weak self] device in await self?.canResume(id: id, device: device) ?? false },
