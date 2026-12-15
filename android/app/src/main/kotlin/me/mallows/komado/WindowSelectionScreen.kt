@@ -75,6 +75,7 @@ internal fun WindowSelectionScreen(
         else -> 50.dp
     }
     var menu by remember { mutableStateOf(false) }
+    val numbers = remember(windows) { duplicateWindowNumbers(windows) }
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
     }
@@ -163,13 +164,23 @@ internal fun WindowSelectionScreen(
                 }
                 items(visible, key = { it.id }) { window ->
                     val icon = icons[window.applicationId]
+                    val detail = numbers[window.id]?.let { stringResource(R.string.window_detail, it, window.width, window.height) }
+                    val label = if (detail == null) window.title else stringResource(R.string.window_with_detail, window.title, detail)
                     val actions: @Composable (() -> Unit)? = if (canControl) {
-                        { WindowActions(enabled = !loading, compact = !largeText, onAction = { onWindowAction(window, it) }) }
+                        {
+                            WindowActions(window, label, enabled = !loading, compact = !largeText,
+                                onAction = { onWindowAction(window, it) })
+                        }
                     } else null
                     val select = Modifier.fillMaxWidth().clickable(enabled = !loading) { onWindow(window) }
                     if (largeText) {
                         ListItem(
-                            headlineContent = { Text(window.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            headlineContent = {
+                                Column {
+                                    Text(window.title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                    if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium)
+                                }
+                            },
                             supportingContent = { Text(window.application, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { ApplicationIcon(icon, Modifier.size(24.dp)) },
                             trailingContent = actions,
@@ -185,7 +196,8 @@ internal fun WindowSelectionScreen(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(window.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                if (detail != null) Text(detail, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
                             }
                             if (actions != null) Box(Modifier.align(Alignment.TopEnd)) { actions() }
                         }
@@ -203,12 +215,18 @@ internal fun ApplicationIcon(icon: Bitmap?, modifier: Modifier) {
         tint = MaterialTheme.colorScheme.primary)
 }
 
+internal fun duplicateWindowNumbers(windows: List<WindowInfo>): Map<Long, Int> = buildMap {
+    windows.groupBy { it.application to it.title }.values.forEach { group ->
+        if (group.size > 1) group.sortedBy { it.id }.forEachIndexed { index, window -> put(window.id, index + 1) }
+    }
+}
+
 @Composable
-private fun WindowActions(enabled: Boolean, compact: Boolean, onAction: (WindowAction) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+private fun WindowActions(window: WindowInfo, label: String, enabled: Boolean, compact: Boolean, onAction: (WindowAction) -> Unit) {
+    var expanded by remember(window.applicationId, window.title) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled, modifier = if (compact) Modifier.size(32.dp) else Modifier) {
-            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title))
+            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title, window.application, label))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(R.string.window_minimize to WindowAction.MINIMIZE, R.string.window_restore to WindowAction.RESTORE,

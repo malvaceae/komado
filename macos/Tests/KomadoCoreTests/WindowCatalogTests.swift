@@ -5,6 +5,21 @@ import ScreenCaptureKit
 import XCTest
 @testable import KomadoCore
 
+final class WindowTitleTests: XCTestCase {
+    func testLongLabelsRetainDistinctEndingsAndWholeCharacters() {
+        let common = String(repeating: "家族👨‍👩‍👧‍👦", count: 20)
+        let first = catalogLabel(common + "原稿1.txt", fallback: "")
+        let second = catalogLabel(common + "原稿2.txt", fallback: "")
+        XCTAssertLessThanOrEqual(first.utf8.count, 96)
+        XCTAssertNotEqual(first, second)
+        XCTAssertTrue(first.hasPrefix("家族👨‍👩‍👧‍👦"))
+        XCTAssertTrue(first.hasSuffix("原稿1.txt"))
+        XCTAssertTrue(second.hasSuffix("原稿2.txt"))
+        XCTAssertEqual(catalogLabel(" \n\t ", fallback: "アプリ"), "アプリ")
+        XCTAssertEqual(catalogLabel("  企画\n書  ", fallback: ""), "企画書")
+    }
+}
+
 final class WindowCatalogTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()

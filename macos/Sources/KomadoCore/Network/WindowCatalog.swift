@@ -165,13 +165,23 @@ public enum WindowCatalog {
 }
 
 func catalogLabel(_ input: String, fallback: String) -> String {
-    var result = ""
-    for scalar in input.unicodeScalars.prefix(512) {
-        if scalar.value < 32 || (0x7f...0x9f).contains(scalar.value) { continue }
-        let character = String(scalar)
-        if result.utf8.count + character.utf8.count > 96 { break }
-        result.append(character)
+    let label = String(input.unicodeScalars.filter { $0.value >= 32 && !(0x7f...0x9f).contains($0.value) })
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !label.isEmpty else { return fallback }
+    guard label.utf8.count > 96 else { return label }
+    // ファイル名や末尾の番号を残し、同じ接頭辞を持つウインドウを区別する。
+    let separator = "…"
+    let available = 96 - separator.utf8.count
+    var prefix = "", suffix = ""
+    for character in label {
+        let value = String(character)
+        guard prefix.utf8.count + value.utf8.count <= available / 2 else { break }
+        prefix += value
     }
-    let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? fallback : trimmed
+    for character in label.reversed() {
+        let value = String(character)
+        guard prefix.utf8.count + value.utf8.count + suffix.utf8.count <= available else { break }
+        suffix = value + suffix
+    }
+    return prefix + separator + suffix
 }

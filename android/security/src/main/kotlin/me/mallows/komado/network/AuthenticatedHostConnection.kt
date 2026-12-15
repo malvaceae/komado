@@ -71,7 +71,7 @@ class AuthenticatedHostConnection private constructor(
     private var mediaState = MediaState.IDLE
     private var readingOffer = false
     private val streamingRequests = ArrayDeque<StreamingRequest>()
-    private var windowsRequested = false
+    private var listedWindows: List<WindowInfo>? = null
     private var applicationsRequested = false
     private var launchableApplicationsRequested = false
     private var resumeChecked = false
@@ -224,7 +224,7 @@ class AuthenticatedHostConnection private constructor(
 
     private fun readWindows(receivePage: () -> SignalMessage): List<WindowInfo> {
         requireIdleSignaling()
-        windowsRequested = false
+        listedWindows = null
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
             val windows = mutableListOf<WindowInfo>()
@@ -243,7 +243,7 @@ class AuthenticatedHostConnection private constructor(
                 }
                 offset = page.next
             } while (offset != 0)
-            windowsRequested = true
+            listedWindows = windows
             return windows
         } catch (error: Exception) {
             if (error !is HostCatalogUnavailableException) runCatching { close() }
@@ -299,7 +299,7 @@ class AuthenticatedHostConnection private constructor(
             try {
                 synchronized(mediaLock) {
                     if (synchronized(lock) { stopped }) return
-                    if (closed || mediaState != MediaState.IDLE || !windowsRequested) throw IOException("Unexpected signaling state")
+                    if (closed || mediaState != MediaState.IDLE || listedWindows == null) throw IOException("Unexpected signaling state")
                     val oldTimeout = socket.soTimeout
                     try {
                         socket.soTimeout = 0
@@ -358,14 +358,17 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun performWindowAction(id: Long, action: WindowAction): Boolean = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.IDLE || !windowsRequested) throw IOException("Unexpected signaling state")
+    fun performWindowAction(window: WindowInfo, action: WindowAction): Boolean = synchronized(mediaLock) {
+        requireIdleSignaling()
+        val snapshot = listedWindows ?: return false
+        if (snapshot.none { it.id == window.id && it.applicationId == window.applicationId && it.title == window.title }) return false
+        val id = window.id
         val timeout = timeouts.schedule({ runCatching { close() } }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         try {
             send(socket, SignalMessage.WindowActionRequest(id, action))
             val response = receive(socket) as? SignalMessage.WindowActionResult ?: throw IOException("Expected window action result")
             if (response.id != id) throw IOException("Unexpected window action result")
-            windowsRequested = false
+            listedWindows = null
             response.success
         } catch (error: Exception) {
             runCatching { close() }
@@ -546,7 +549,7 @@ class AuthenticatedHostConnection private constructor(
     private fun finishMediaStop() {
         receivedResponse()
         mediaState = MediaState.IDLE
-        windowsRequested = false
+        listedWindows = null
         applicationsRequested = false
         launchableApplicationsRequested = false
     }

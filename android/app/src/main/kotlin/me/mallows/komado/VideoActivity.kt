@@ -640,8 +640,7 @@ class VideoActivity : ComponentActivity() {
                         picker.loading = true
                         executor.execute {
                             val result = runCatching {
-                                val current = established.listWindows().any { it.id == window.id && it.applicationId == window.applicationId }
-                                val success = current && established.performWindowAction(window.id, action)
+                                val success = established.performWindowAction(window, action)
                                 success to established.listWindows()
                             }
                             runOnUiThread {
@@ -651,7 +650,10 @@ class VideoActivity : ComponentActivity() {
                                         picker.windows = updated
                                         Toast.makeText(this, if (success) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
                                         watchWindows(established, picker)
-                                    }.onFailure { signalingFailed(established, it, R.string.window_selection_failed) }
+                                    }.onFailure {
+                                        if (it is HostCatalogUnavailableException) chooseWindows(established, null, target)
+                                        else signalingFailed(established, it, R.string.window_selection_failed)
+                                    }
                                 }
                             }
                         }

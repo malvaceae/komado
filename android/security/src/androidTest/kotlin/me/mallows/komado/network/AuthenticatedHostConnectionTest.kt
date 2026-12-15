@@ -313,12 +313,14 @@ class AuthenticatedHostConnectionTest {
             }
             try {
                 AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint, "Android test", ByteArray(32), key) {}.use { connection ->
-                    assertThrows(IOException::class.java) { connection.performWindowAction(1, WindowAction.CLOSE) }
+                    assertFalse(connection.performWindowAction(windows.first(), WindowAction.CLOSE))
                     assertEquals(windows.take(1), connection.listWindows())
                     assertEquals(windows, connection.listWindows())
-                    assertTrue(connection.performWindowAction(1, WindowAction.CLOSE))
+                    assertFalse(connection.performWindowAction(windows.first().copy(applicationId = 321), WindowAction.CLOSE))
+                    assertFalse(connection.performWindowAction(windows.first().copy(title = "Another document"), WindowAction.CLOSE))
+                    assertTrue(connection.performWindowAction(windows.first(), WindowAction.CLOSE))
                     assertEquals(windows.drop(1), connection.listWindows())
-                    assertFalse(connection.performWindowAction(2, WindowAction.MINIMIZE))
+                    assertFalse(connection.performWindowAction(windows.last(), WindowAction.MINIMIZE))
                     assertEquals(windows.drop(1), connection.listWindows())
                 }
                 task.get(20, TimeUnit.SECONDS)

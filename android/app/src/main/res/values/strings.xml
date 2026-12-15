@@ -115,7 +115,9 @@
     <string name="launch_failed">アプリを起動できませんでした。Macの状態を確認してください。</string>
     <string name="application_selection_failed">アプリ一覧を取得できませんでした。</string>
     <string name="refresh">更新</string>
-    <string name="window_action_title">ウインドウの操作</string>
+    <string name="window_detail">%1$d番・%2$d×%3$d</string>
+    <string name="window_with_detail">%1$s (%2$s)</string>
+    <string name="window_action_title">%1$sの「%2$s」を操作</string>
     <string name="window_minimize">最小化</string>
     <string name="window_restore">復元</string>
     <string name="window_close">閉じる</string>

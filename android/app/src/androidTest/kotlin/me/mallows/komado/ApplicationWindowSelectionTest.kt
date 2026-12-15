@@ -11,8 +11,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -405,6 +405,7 @@ class ApplicationWindowSelectionTest {
         val watching = CountDownLatch(1)
         val restarted = CountDownLatch(1)
         val window = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
+        val other = window.copy(id = 2)
         try {
             key.getOrCreatePublicKeyDER()
             val task = executor.submit {
@@ -417,15 +418,13 @@ class ApplicationWindowSelectionTest {
                     sendSignal(socket, SignalMessage.Accepted(deviceId))
 
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(other, window)))
 
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     watching.countDown()
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
                     assertEquals(SignalMessage.WindowActionRequest(1, WindowAction.MINIMIZE), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowActionResult(1, true))
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
@@ -447,7 +446,13 @@ class ApplicationWindowSelectionTest {
                 .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
             ActivityScenario.launch<VideoActivity>(intent).use {
                 assertTrue(watching.await(10, TimeUnit.SECONDS))
-                compose.onAllNodesWithContentDescription(context.getString(R.string.window_action_title))[0].performClick()
+                fun actionLabel(number: Int): String {
+                    val detail = context.getString(R.string.window_detail, number, window.width, window.height)
+                    val title = context.getString(R.string.window_with_detail, window.title, detail)
+                    return context.getString(R.string.window_action_title, window.application, title)
+                }
+                compose.onNodeWithContentDescription(actionLabel(2)).assertIsDisplayed()
+                compose.onNodeWithContentDescription(actionLabel(1)).performClick()
                 compose.onNodeWithText(context.getString(R.string.window_minimize)).performClick()
                 assertTrue(restarted.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithText("First").assertIsDisplayed().performClick()
