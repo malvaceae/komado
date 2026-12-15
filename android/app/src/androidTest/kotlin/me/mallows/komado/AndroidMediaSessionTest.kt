@@ -178,7 +178,7 @@ class AndroidMediaSessionTest {
                         override fun onVideo(track: VideoTrack?) = Unit
                         override fun onFailure() { failed.countDown() }
                     }, egl.eglBaseContext)
-                receiver!!.acceptOffer(sdp)
+                receiver.acceptOffer(sdp)
             }
             assertTrue("Audio offer was not answered", answer.get(10, TimeUnit.SECONDS).contains("m=audio "))
             assertTrue("Audio offer must not fail", failed.count == 1L)

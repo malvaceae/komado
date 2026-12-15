@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,7 +53,7 @@ class ZoomRenderingTest {
                         val size = with(density) { side.toDp() }
                         val margin = with(density) { 40.toDp() }
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Red)) {
-                            VideoSurface(renderer, viewport!!, Modifier.offset(margin, margin).size(size))
+                            VideoSurface(renderer, viewport, Modifier.offset(margin, margin).size(size))
                         }
                     }
                     renderer!!.show(track)
@@ -134,7 +134,7 @@ class ZoomRenderingTest {
                         val size = with(density) { side.toDp() }
                         val margin = with(density) { 40.toDp() }
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Red)) {
-                            VideoSurface(renderer, viewport!!, Modifier.offset(margin, margin).size(size))
+                            VideoSurface(renderer, viewport, Modifier.offset(margin, margin).size(size))
                         }
                     }
                     renderer!!.show(track)
