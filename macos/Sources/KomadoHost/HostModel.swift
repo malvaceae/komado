@@ -1252,12 +1252,18 @@ final class HostModel: ObservableObject {
             dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, route: route, id: id)
             return
         }
+        if case let .key(key) = input, surface.allowsKeyWithoutWindow(displayCount: NSScreen.screens.count) {
+            dispatchKey(key, sheet: nil, geometry: geometry, route: route)
+            return
+        }
         guard let target = surface.keyboardTarget(for: input, bounds: geometry.bounds) else {
             if input.isKey { pointerDispatcher?.cancel() }
             rejectUnfocusedKeyboard(input, route: route, id: id)
             return
         }
         switch input {
+        case let .key(key):
+            dispatchKey(key, sheet: target.sheetOwner, geometry: geometry, route: route)
         case let .preview(preview):
             if FocusedWindow.allowsKeyboardPreview(in: target.element), route.isAllowed {
                 mediaSession?.confirmKeyboardPreview(preview)
@@ -1273,22 +1279,24 @@ final class HostModel: ObservableObject {
                 return !target.resolvedSheet && keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
             }
             if let posted { respondToText(text, posted: posted, route: route, id: id) }
-        case let .key(key):
-            let posted = route.whileConnected {
-                let post: ((CGEvent) -> Void)?
-                if let sheet = target.sheetOwner {
-                    let displayBounds = controlApplication == nil ? nil : geometry.bounds
-                    guard FocusedWindow.hasFocusedSheet(of: sheet, displayBounds: displayBounds) else { return false }
-                    // 保存パネルは別プロセスで動くため、macOSにキーの配送を任せる。
-                    post = { $0.post(tap: .cghidEventTap) }
-                } else {
-                    post = nil
-                }
-                return keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
-            }
-            if posted == false, route.isAllowed { mediaSession?.notifyInputBlocked(.keyboardKey) }
         case .pointer, .clipboard: break
         }
+    }
+
+    private func dispatchKey(_ key: KeyboardKey, sheet: AXUIElement?, geometry: CaptureGeometry, route: MediaSessionGate) {
+        let posted = route.whileConnected {
+            let post: ((CGEvent) -> Void)?
+            if let sheet {
+                let displayBounds = controlApplication == nil ? nil : geometry.bounds
+                guard FocusedWindow.hasFocusedSheet(of: sheet, displayBounds: displayBounds) else { return false }
+                // 保存パネルは別プロセスで動くため、macOSにキーの配送を任せる。
+                post = { $0.post(tap: .cghidEventTap) }
+            } else {
+                post = nil
+            }
+            return keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
+        }
+        if posted == false, route.isAllowed { mediaSession?.notifyInputBlocked(.keyboardKey) }
     }
 
     private func dispatchPointer(_ pointer: PointerInput, on surface: ControlSurface, geometry: CaptureGeometry,

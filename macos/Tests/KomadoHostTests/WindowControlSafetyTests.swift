@@ -5,6 +5,17 @@ import XCTest
 @testable import KomadoHost
 
 final class WindowControlSafetyTests: XCTestCase {
+    @MainActor func testKeysWithoutAFocusedWindowRequireTheWholeDesktop() {
+        XCTAssertTrue(ControlSurface.desktop.allowsKeyWithoutWindow(displayCount: 1))
+        XCTAssertFalse(ControlSurface.desktop.allowsKeyWithoutWindow(displayCount: 0))
+        XCTAssertFalse(ControlSurface.desktop.allowsKeyWithoutWindow(displayCount: 2))
+        let application = ControlSurface.application(ApplicationControlSafety(processID: 10))
+        XCTAssertFalse(application.allowsKeyWithoutWindow(displayCount: 1))
+        let target = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 0, y: 0, width: 1600, height: 900))
+        let window = ControlSurface.window(WindowControlSafety(target: target), target, [target])
+        XCTAssertFalse(window.allowsKeyWithoutWindow(displayCount: 1))
+    }
+
     @MainActor func testKeyboardPreviewRequiresAnOrdinaryTextField() {
         XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextAreaRole as String, subrole: nil))
         XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: nil))

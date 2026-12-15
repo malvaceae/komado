@@ -30,6 +30,12 @@ enum ControlSurface {
         }
     }
 
+    func allowsKeyWithoutWindow(displayCount: Int) -> Bool {
+        // デスクトップ全体が見えていれば、Finderにウインドウがなくてもショートカットを使える。
+        if case .desktop = self { return displayCount == 1 }
+        return false
+    }
+
     struct KeyboardTarget {
         let element: AXUIElement
         let resolvedSheet: Bool
