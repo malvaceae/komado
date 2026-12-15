@@ -9,10 +9,10 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import me.mallows.komado.protocol.KeyboardKeyCodec
-import me.mallows.komado.protocol.KeyboardTextCodec
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.KeyboardText
+import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardTextResult
-import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.security.DeviceSigningKey
@@ -63,9 +63,9 @@ class LongTextInputTest {
                             var lastChunk = false
                             while (true) {
                                 val frame = requireNotNull(messages.poll(5, TimeUnit.SECONDS))
-                                val text = runCatching { KeyboardTextCodec.decode(frame) }.getOrNull()
+                                val text = runCatching { TestHost.read<KeyboardText>(frame) }.getOrNull()
                                 if (text == null) {
-                                    val following = KeyboardKeyCodec.decode(frame)
+                                    val following = TestHost.read<KeyboardKey>(frame)
                                     assertEquals(SpecialKey.BACKSPACE, following.key)
                                     assertEquals(sequences.last() + 1, following.sequence)
                                     assertTrue(lastChunk)
@@ -80,7 +80,7 @@ class LongTextInputTest {
                             assertEquals((1L..sequences.size.toLong()).toList(), sequences)
                             assertTrue(received.toString() == value.replace("\r\n", "\n"))
                             for (sequence in sequences) {
-                                val ack = KeyboardTextResultCodec.encode(KeyboardTextResult(sequence, posted = true))
+                                val ack = TestHost.reply(KeyboardTextResult(sequence, posted = true))
                                 assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ack), false)))
                             }
                             completed.countDown()

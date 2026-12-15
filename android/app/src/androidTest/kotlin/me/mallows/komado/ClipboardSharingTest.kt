@@ -19,7 +19,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import me.mallows.komado.protocol.ClipboardCodec
+import me.mallows.komado.protocol.TestHost
 import me.mallows.komado.protocol.ClipboardOperation
 import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
@@ -150,7 +150,7 @@ class ClipboardSharingTest {
                                 override fun onStateChange() = Unit
                                 override fun onMessage(buffer: DataChannel.Buffer) {
                                     val bytes = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
-                                    requests.add(ClipboardCodec.decodeRequest(bytes))
+                                    requests.add(TestHost.read<ClipboardRequest>(bytes))
                                 }
                             })
                             ready.complete(channel)
@@ -195,7 +195,7 @@ class ClipboardSharingTest {
     }
 
     private fun DataChannel.reply(request: ClipboardRequest, result: ClipboardResult) {
-        val encoded = ClipboardCodec.encodeResponse(ClipboardResponse(request.sequence, result))
+        val encoded = TestHost.reply(ClipboardResponse(request.sequence, result))
         assertTrue(send(DataChannel.Buffer(ByteBuffer.wrap(encoded), false)))
     }
 }

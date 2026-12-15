@@ -288,7 +288,7 @@ class VideoActivity : ComponentActivity() {
                     val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                     if (location != null) {
                         val scroll = PointerScroll(location.sequence, location.captureRevision, location.x, location.y, horizontal, vertical)
-                        if (media?.sendScroll(scroll) != true) controlSendFailed()
+                        if (media?.sendPointer(scroll) != true) controlSendFailed()
                     }
                 }
             }
@@ -1506,7 +1506,7 @@ class VideoActivity : ComponentActivity() {
                 val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                 if (location != null) {
                     val move = PointerMove(location.sequence, location.captureRevision, location.x, location.y)
-                    if (media?.sendMove(move) != true) controlSendFailed()
+                    if (media?.sendPointer(move) != true) controlSendFailed()
                 }
             }
         }
@@ -1516,7 +1516,7 @@ class VideoActivity : ComponentActivity() {
                 if (location == null) false else {
                     val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
                     if (phase == PointerDrag.Phase.BEGIN) keyboard?.hidePreview()
-                    val sent = media?.sendDrag(drag) == true
+                    val sent = media?.sendPointer(drag) == true
                     if (!sent) controlSendFailed()
                     sent
                 }
@@ -1528,7 +1528,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
         keyboard?.hidePreview()
-        val sent = media?.sendClick(click) == true
+        val sent = media?.sendPointer(click) == true
         if (!sent) controlSendFailed()
         return sent
     }

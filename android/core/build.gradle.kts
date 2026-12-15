@@ -2,6 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     kotlin("jvm")
+    `java-test-fixtures`
 }
 
 java {
@@ -14,7 +15,9 @@ kotlin {
 }
 
 dependencies {
-    implementation("com.google.code.gson:gson:2.15.0")
+    val gson = "com.google.code.gson:gson:2.15.0"
+    implementation(gson)
+    testFixturesImplementation(gson)
     testImplementation(kotlin("test-junit"))
 }
 

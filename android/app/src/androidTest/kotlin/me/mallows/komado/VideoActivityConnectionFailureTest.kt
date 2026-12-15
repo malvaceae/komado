@@ -16,9 +16,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.HostSessionEndReason
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -311,7 +312,7 @@ class VideoActivityConnectionFailureTest {
                     server.acceptAuthenticated(UUID.fromString(pairing.deviceID)).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket) { channel ->
-                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
+                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
                         }
                     }
                 }
@@ -364,7 +365,7 @@ class VideoActivityConnectionFailureTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket) { channel ->
-                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
+                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS)).captureRevision)
                         }
                     }
                 }
@@ -411,7 +412,7 @@ class VideoActivityConnectionFailureTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -565,7 +566,7 @@ class VideoActivityConnectionFailureTest {
                         }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
+                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
                         }
                     }
                 }

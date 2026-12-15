@@ -5,17 +5,14 @@ import android.os.Handler
 import android.os.Looper
 import me.mallows.komado.protocol.CaptureReady
 import me.mallows.komado.protocol.ControlResponse
-import me.mallows.komado.protocol.PointerClick
+import me.mallows.komado.protocol.ControlInput
+import me.mallows.komado.protocol.PointerInput
 import me.mallows.komado.protocol.InputBlocked
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerMove
-import me.mallows.komado.protocol.PointerMoveCodec
 import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.KeyboardText
-import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
 import me.mallows.komado.protocol.KeyboardKey
-import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.ClipboardCodec
 import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
@@ -191,22 +188,18 @@ internal class AndroidMediaSession(
         }
     }
 
-    fun sendClick(click: PointerClick): Boolean {
-        return sendInput(click.sequence, click.captureRevision) { PointerClickCodec.encode(click) }
-    }
-
     fun sendText(batch: List<KeyboardText>): TextSubmission {
         checkMainThread()
         val first = batch.firstOrNull() ?: return TextSubmission.INVALID
-        val current = inputChannel(first.sequence, first.captureRevision) ?: return TextSubmission.UNAVAILABLE
+        val current = inputChannel(first) ?: return TextSubmission.UNAVAILABLE
         var previous = lastSentSequence
         val frames = ArrayList<ByteArray>(batch.size)
         var bytes = 0
         for ((index, text) in batch.withIndex()) {
             if (text.captureRevision != first.captureRevision || text.sequence <= previous) return TextSubmission.INVALID
             val frame = try {
-                KeyboardTextCodec.encode(text.copy(isLastChunk = index == batch.lastIndex))
-            } catch (_: KeyboardTextCodec.MessageException) {
+                text.copy(isLastChunk = index == batch.lastIndex).encode()
+            } catch (_: IllegalArgumentException) {
                 return TextSubmission.INVALID
             }
             if (frame.size > MAX_PENDING_TEXT_BYTES - bytes) return TextSubmission.INVALID
@@ -298,25 +291,16 @@ internal class AndroidMediaSession(
         }
     }
 
-    fun requestPreview(preview: KeyboardPreview): Boolean =
-        sendInput(preview.sequence, preview.captureRevision, preview::encode)
+    fun requestPreview(preview: KeyboardPreview) = sendInput(preview)
 
-    fun sendKey(key: KeyboardKey): Boolean {
-        return sendInput(key.sequence, key.captureRevision) { KeyboardKeyCodec.encode(key) }
-    }
+    fun sendKey(key: KeyboardKey) = sendInput(key)
 
-    fun sendScroll(scroll: me.mallows.komado.protocol.PointerScroll): Boolean {
-        return sendInput(scroll.sequence, scroll.captureRevision) { me.mallows.komado.protocol.PointerScrollCodec.encode(scroll) }
-    }
-
-    fun sendDrag(drag: me.mallows.komado.protocol.PointerDrag): Boolean {
-        return sendInput(drag.sequence, drag.captureRevision) { me.mallows.komado.protocol.PointerDragCodec.encode(drag) }
-    }
+    fun sendPointer(input: PointerInput) = sendInput(input)
 
     fun sendClipboard(request: ClipboardRequest): Boolean {
         checkMainThread()
         if (pendingClipboard != null) return false
-        if (!sendInput(request.sequence, request.captureRevision) { ClipboardCodec.encodeRequest(request) }) return false
+        if (!sendInput(request)) return false
         pendingClipboard = PendingClipboard(request.sequence, ClipboardAction.of(request.operation))
         handler.postDelayed(clipboardTimeout, 10_000)
         return true
@@ -335,32 +319,26 @@ internal class AndroidMediaSession(
         handler.removeCallbacks(clipboardTimeout)
     }
 
-    fun sendMove(move: PointerMove): Boolean {
-        checkMainThread()
-        val current = inputChannel(move.sequence, move.captureRevision) ?: return false
-        if (move.sequence <= (pendingMove?.sequence ?: 0L)) return false
-        val frame = try { PointerMoveCodec.encode(move) } catch (_: PointerMoveCodec.MessageException) { return false }
-        // バッファの減少通知を取り逃がさないよう、残量を読む前に移動を保留する。
-        pendingMove = PendingMove(move.sequence, frame)
-        return flushMove(current)
-    }
-
     private fun flushMove(current: DataChannel): Boolean {
         val move = pendingMove ?: return true
         return current.bufferedAmount() > 0 || sendFrame(current, move.sequence, move.frame)
     }
 
-    private fun inputChannel(sequence: Long, revision: Long): DataChannel? {
-        if (state != State.ANSWER_READY || captureEnded || captureRevision != revision ||
-            sequence <= lastSentSequence || !connected) return null
+    private fun inputChannel(input: ControlInput): DataChannel? {
+        if (state != State.ANSWER_READY || captureEnded || captureRevision != input.captureRevision ||
+            input.sequence <= lastSentSequence || !connected) return null
         return channel?.takeIf { it.state() == DataChannel.State.OPEN }
     }
 
-    private fun sendInput(sequence: Long, revision: Long, encode: () -> ByteArray): Boolean {
+    private fun sendInput(input: ControlInput): Boolean {
         checkMainThread()
-        val current = inputChannel(sequence, revision) ?: return false
-        val data = try { encode() } catch (_: Exception) { return false }
-        return sendFrame(current, sequence, data)
+        val current = inputChannel(input) ?: return false
+        val data = try { input.encode() } catch (_: IllegalArgumentException) { return false }
+        if (input !is PointerMove) return sendFrame(current, input.sequence, data)
+        if (input.sequence <= (pendingMove?.sequence ?: 0L)) return false
+        // バッファの減少通知を取り逃がさないよう、残量を読む前に移動を保留する。
+        pendingMove = PendingMove(input.sequence, data)
+        return flushMove(current)
     }
 
     private fun sendFrame(current: DataChannel, sequence: Long, data: ByteArray): Boolean {

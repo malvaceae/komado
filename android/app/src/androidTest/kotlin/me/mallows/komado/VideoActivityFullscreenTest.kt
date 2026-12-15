@@ -35,17 +35,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.KeyboardText
+import me.mallows.komado.protocol.KeyboardKey
+import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
-import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.KeyboardPreview
-import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
-import me.mallows.komado.protocol.KeyboardTextResultCodec
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerDrag
-import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.WindowInfo
@@ -83,7 +82,7 @@ class VideoActivityFullscreenTest {
                 override fun onBufferedAmountChange(previousAmount: Long) = Unit
                 override fun onMessage(buffer: DataChannel.Buffer) {
                     val data = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
-                    runCatching { PointerDragCodec.decode(data) }.getOrNull()?.let(drags::add)
+                    runCatching { TestHost.read<PointerDrag>(data) }.getOrNull()?.let(drags::add)
                 }
             })
         }) { scenario, _ ->
@@ -194,10 +193,10 @@ class VideoActivityFullscreenTest {
             compose.onNodeWithText("にほん").assertIsDisplayed()
             val committed = channel.nextMessage()
             scenario.onActivity { assertTrue(input.commitText("日本", 1)) }
-            val message = KeyboardTextCodec.decode(committed.get(5, TimeUnit.SECONDS))
+            val message = TestHost.read<KeyboardText>(committed.get(5, TimeUnit.SECONDS))
             assertEquals("日本", message.text)
             assertEquals(preview.sequence + 1, message.sequence)
-            val result = KeyboardTextResultCodec.encode(KeyboardTextResult(message.sequence, posted = true))
+            val result = TestHost.reply(KeyboardTextResult(message.sequence, posted = true))
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
             compose.onNodeWithText("にほん").assertDoesNotExist()
             compose.onNodeWithText("••••").assertDoesNotExist()
@@ -223,7 +222,7 @@ class VideoActivityFullscreenTest {
                     compose.waitUntil(10_000) { keyboardVisible() }
                     val escape = channel.nextMessage()
                     compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performClick()
-                    assertEquals(SpecialKey.ESCAPE, KeyboardKeyCodec.decode(escape.get(10, TimeUnit.SECONDS)).key)
+                    assertEquals(SpecialKey.ESCAPE, TestHost.read<KeyboardKey>(escape.get(10, TimeUnit.SECONDS)).key)
                     val command = compose.onNodeWithContentDescription(context.getString(R.string.modifier_command))
                         .performScrollTo().assertIsDisplayed()
                     var rightEdge = 0
@@ -237,7 +236,7 @@ class VideoActivityFullscreenTest {
                     compose.waitUntil(10_000) { !keyboardVisible() }
                     val shortcut = channel.nextMessage()
                     compose.onNodeWithText("T").performClick()
-                    val key = KeyboardKeyCodec.decode(shortcut.get(10, TimeUnit.SECONDS))
+                    val key = TestHost.read<KeyboardKey>(shortcut.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.T, key.key)
                     assertEquals(1, key.modifiers)
                     compose.waitUntil(10_000) { keyboardVisible() }
@@ -491,7 +490,7 @@ class VideoActivityFullscreenTest {
                             val pendingText = unconfirmedText?.let { channel.nextMessage() }
                             assertTrue(disconnect.await(45, TimeUnit.SECONDS))
                             if (pendingText != null) {
-                                val input = KeyboardTextCodec.decode(pendingText.get(5, TimeUnit.SECONDS))
+                                val input = TestHost.read<KeyboardText>(pendingText.get(5, TimeUnit.SECONDS))
                                 assertEquals(unconfirmedText, input.text)
                             }
                             if (endNotice != null) {
@@ -530,7 +529,7 @@ class VideoActivityFullscreenTest {
                         }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                             sendSignal(socket, SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED))
                         }

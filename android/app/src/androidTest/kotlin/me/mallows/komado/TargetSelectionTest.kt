@@ -31,8 +31,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.PointerClick
+import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.ApplicationInfo
-import me.mallows.komado.protocol.ClipboardCodec
 import me.mallows.komado.protocol.ClipboardOperation
 import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
@@ -40,10 +42,7 @@ import me.mallows.komado.protocol.ClipboardResult
 import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
-import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
-import me.mallows.komado.protocol.KeyboardTextResultCodec
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
@@ -99,7 +98,7 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             fun receiveTap() {
-                                val point = PointerClickCodec.decode(channel.nextMessage().get(30, TimeUnit.SECONDS))
+                                val point = TestHost.read<PointerClick>(channel.nextMessage().get(30, TimeUnit.SECONDS))
                                 assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
                             }
                             receiveTap()
@@ -240,7 +239,7 @@ class TargetSelectionTest {
                             else SignalMessage.StartControl
                         assertEquals(start, receiveWithoutApplicationIcons(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -322,7 +321,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
                         assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -400,7 +399,7 @@ class TargetSelectionTest {
                             sendSignal(socket, SignalMessage.CatalogUnavailable)
                             assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                            val input = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val input = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, input.captureRevision)
                         }
                     }
@@ -490,7 +489,7 @@ class TargetSelectionTest {
                                 assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
                                 sendSignal(socket, SignalMessage.Displays(listOf(display)))
                             }
-                            assertEquals(1L, PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
+                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
                         }
                     }
                 }
@@ -576,7 +575,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertTrue(click.x > 600_000)
                             assertTrue(click.y in 495_000..505_000)
                         }
@@ -657,7 +656,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -750,7 +749,7 @@ class TargetSelectionTest {
                         servePickerUntilSelected()
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -825,7 +824,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1004,7 +1003,7 @@ class TargetSelectionTest {
                         sendWindow(socket, replacement)
                         assertEquals(SignalMessage.StartWindowControl(replacement.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1124,7 +1123,7 @@ class TargetSelectionTest {
                         }
                         assertEquals(SignalMessage.StartApplicationControl(app.id), request)
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1216,7 +1215,7 @@ class TargetSelectionTest {
                 val task = executor.submit {
                     fun receiveClick(socket: SSLSocket) {
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1426,7 +1425,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1493,7 +1492,7 @@ class TargetSelectionTest {
                         sendWindow(socket)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1564,7 +1563,7 @@ class TargetSelectionTest {
                         assertEquals(0L, resumeRequested.count)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1780,7 +1779,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(49, "Other App"), app)))
                         assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1854,7 +1853,7 @@ class TargetSelectionTest {
                         respondWithWindow(socket)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1914,7 +1913,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         respondWithSelectedDisplay(socket)
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -1983,7 +1982,7 @@ class TargetSelectionTest {
                                 override fun onStateChange() = Unit
                                 override fun onMessage(buffer: DataChannel.Buffer) {
                                     val bytes = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
-                                    requests.add(ClipboardCodec.decodeRequest(bytes))
+                                    requests.add(TestHost.read<ClipboardRequest>(bytes))
                                 }
                             })
                             repeat(4) {
@@ -1991,12 +1990,12 @@ class TargetSelectionTest {
                                 if (request.operation == ClipboardOperation.AutoPoll) return request
                                 assertEquals(ClipboardOperation.AutoStart, request.operation)
                                 val reply = ClipboardResponse(request.sequence, ClipboardResult.Started)
-                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(reply)), false)))
                             }
                             error("Automatic clipboard polling did not start")
                         }
                         fun waitForRead(channel: DataChannel): ClipboardRequest {
-                            val request = ClipboardCodec.decodeRequest(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val request = TestHost.read<ClipboardRequest>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(ClipboardOperation.Get, request.operation)
                             return request
                         }
@@ -2009,7 +2008,7 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             socket.soTimeout = 35_000
                             val late = ClipboardResponse(request.sequence, ClipboardResult.Text("Previous clipboard sample"))
-                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(late)), false)))
+                            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(late)), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
@@ -2024,7 +2023,7 @@ class TargetSelectionTest {
                             else {
                                 val read = waitForRead(channel)
                                 val reply = ClipboardResponse(read.sequence, ClipboardResult.Text("Current clipboard sample"))
-                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(reply)), false)))
+                                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(reply)), false)))
                                 assertTrue(received.await(10, TimeUnit.SECONDS))
                             }
                         }
@@ -2147,7 +2146,7 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         socket.openFromPicker(original)
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                            val text = TestHost.read<KeyboardText>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals("元の入力", text.text)
                             if (failure == null) {
                                 socket.close()
@@ -2155,7 +2154,7 @@ class TargetSelectionTest {
                             }
                             sendSignal(socket, failure)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            val late = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                            val late = TestHost.reply(KeyboardTextResult(text.sequence, posted = true))
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -2171,9 +2170,9 @@ class TargetSelectionTest {
                             }
                             socket.openFromPicker(replacement)
                             streamTestVideo(socket, codec = "VP8") { channel ->
-                                val text = KeyboardTextCodec.decode(channel.nextMessage().get(15, TimeUnit.SECONDS))
+                                val text = TestHost.read<KeyboardText>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                                 assertEquals("新しい入力", text.text)
-                                val result = KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))
+                                val result = TestHost.reply(KeyboardTextResult(text.sequence, posted = true))
                                 assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
                             }
                         }
@@ -2183,7 +2182,7 @@ class TargetSelectionTest {
                         socket.listWindow(original)
                         assertEquals(SignalMessage.StartWindowControl(original.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = PointerClickCodec.decode(channel.nextMessage().get(20, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
                     }
@@ -2299,7 +2298,7 @@ class TargetSelectionTest {
                         streamTestVideo(socket, width = 240, height = 320, codec = "VP8") { channel ->
                             val message = channel.nextMessage()
                             replacement.countDown()
-                            val click = PointerClickCodec.decode(message.get(25, TimeUnit.SECONDS))
+                            val click = TestHost.read<PointerClick>(message.get(25, TimeUnit.SECONDS))
                             assertTrue("Expected the new frame coordinates", kotlin.math.abs(click.x - 750_000L) < 4_000 &&
                                 kotlin.math.abs(click.y - 250_000L) < 4_000)
                         }
@@ -2387,7 +2386,7 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.StartApplicationControl(app.id), message)
                         }
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val point = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            val point = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
                             zoomedTapReceived.countDown()
                             assertTrue(drop.await(30, TimeUnit.SECONDS))
@@ -2421,7 +2420,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            val point = PointerClickCodec.decode(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            val point = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertTrue("Expected the unzoomed position, got $point", point.x in 745_000..755_000)
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
@@ -2542,7 +2541,7 @@ class TargetSelectionTest {
                         streamTestVideo(socket, width = 240, height = 320) { channel ->
                             val click = channel.nextMessage()
                             resizedStream.countDown()
-                            val point = PointerClickCodec.decode(click.get(20, TimeUnit.SECONDS))
+                            val point = TestHost.read<PointerClick>(click.get(20, TimeUnit.SECONDS))
                             assertTrue(point.x in 240_000..260_000 && point.y in 740_000..760_000)
                             socket.close()
                         }

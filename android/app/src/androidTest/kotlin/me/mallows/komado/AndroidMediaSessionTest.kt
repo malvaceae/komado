@@ -10,25 +10,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.PointerClick
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.KeyboardText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.KeyboardTextResult
-import me.mallows.komado.protocol.KeyboardTextResultCodec
 import me.mallows.komado.protocol.KeyboardKey
-import me.mallows.komado.protocol.KeyboardKeyCodec
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerScroll
-import me.mallows.komado.protocol.PointerScrollCodec
 import me.mallows.komado.protocol.PointerDrag
-import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.PointerMove
-import me.mallows.komado.protocol.PointerMoveCodec
-import me.mallows.komado.protocol.ClipboardCodec
 import me.mallows.komado.protocol.ClipboardRequest
 import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardResult
@@ -257,41 +251,26 @@ class AndroidMediaSessionTest {
             override fun onMessage(buffer: DataChannel.Buffer) {
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
-                val click = runCatching { PointerClickCodec.decode(bytes) }.getOrNull()
-                if (click != null) clickReceived.complete(click)
-                else {
-                    val text = runCatching { KeyboardTextCodec.decode(bytes) }.getOrNull()
-                    if (text != null) {
-                        if (text.sequence >= 21L) laterTextReceived.add(text) else textReceived.complete(text)
+                when (val input = TestHost.input(bytes)) {
+                    is PointerClick -> clickReceived.complete(input)
+                    is PointerMove -> moveReceived.complete(input)
+                    is PointerScroll -> scrollReceived.complete(input)
+                    is PointerDrag -> { dragsReceived.add(input); dragCount.countDown() }
+                    is KeyboardText -> if (input.sequence >= 21L) laterTextReceived.add(input) else textReceived.complete(input)
+                    is KeyboardKey -> when (input.sequence) {
+                        17L -> navigationReceived.complete(input)
+                        18L -> punctuationReceived.complete(input)
+                        19L, 20L -> { extendedReceived.add(input); extendedCount.countDown() }
+                        else -> keyReceived.complete(input)
                     }
-                    else {
-                        val key = runCatching { KeyboardKeyCodec.decode(bytes) }.getOrNull()
-                        if (key != null) {
-                            if (key.sequence == 17L) navigationReceived.complete(key)
-                            else if (key.sequence == 18L) punctuationReceived.complete(key)
-                            else if (key.sequence in 19L..20L) { extendedReceived.add(key); extendedCount.countDown() }
-                            else keyReceived.complete(key)
-                        }
-                        else {
-                            val scroll = runCatching { PointerScrollCodec.decode(bytes) }.getOrNull()
-                            if (scroll != null) scrollReceived.complete(scroll)
-                            else {
-                                val drag = runCatching { PointerDragCodec.decode(bytes) }.getOrNull()
-                                if (drag != null) { dragsReceived.add(drag); dragCount.countDown() }
-                                else {
-                                    val move = runCatching { PointerMoveCodec.decode(bytes) }.getOrNull()
-                                    if (move != null) moveReceived.complete(move) else {
-                                        val request = ClipboardCodec.decodeRequest(bytes)
-                                        clipboardRequests.add(request)
-                                        when (request.operation) {
-                                            ClipboardOperation.Get -> if (request.sequence == 12L) clipboardLargeGetReceived.complete(request) else clipboardGetReceived.complete(request)
-                                            ClipboardOperation.Prepare -> clipboardPrepareReceived.complete(request)
-                                            is ClipboardOperation.Set -> clipboardSetReceived.complete(request)
-                                            else -> automaticRequests.add(request)
-                                        }
-                                    }
-                                }
-                            }
+                    is KeyboardPreview -> error("Unexpected composition preview")
+                    is ClipboardRequest -> {
+                        clipboardRequests.add(input)
+                        when (input.operation) {
+                            ClipboardOperation.Get -> if (input.sequence == 12L) clipboardLargeGetReceived.complete(input) else clipboardGetReceived.complete(input)
+                            ClipboardOperation.Prepare -> clipboardPrepareReceived.complete(input)
+                            is ClipboardOperation.Set -> clipboardSetReceived.complete(input)
+                            else -> automaticRequests.add(input)
                         }
                     }
                 }
@@ -346,7 +325,7 @@ class AndroidMediaSessionTest {
                     override fun onTransportFailure() { transportFailed.countDown() }
                     override fun onTextDeliveryUnconfirmed() { textUnconfirmed.countDown() }
                 }, egl.eglBaseContext)
-                assertTrue(!receiver.sendClick(PointerClick(1, 1, 500_000, 500_000, PointerClick.Button.LEFT)))
+                assertTrue(!receiver.sendPointer(PointerClick(1, 1, 500_000, 500_000, PointerClick.Button.LEFT)))
                 receiver.acceptOffer(offerSdp)
             }
             val answerSdp = answer.get(20, TimeUnit.SECONDS)
@@ -369,9 +348,9 @@ class AndroidMediaSessionTest {
             val move = PointerMove(8, 1, 400_000, 300_000)
             instrumentation.runOnMainSync {
                 val current = requireNotNull(receiver)
-                assertTrue(!current.sendClick(click.copy(captureRevision = 2)))
-                assertTrue(current.sendClick(click))
-                assertTrue(!current.sendClick(click))
+                assertTrue(!current.sendPointer(click.copy(captureRevision = 2)))
+                assertTrue(current.sendPointer(click))
+                assertTrue(!current.sendPointer(click))
                 assertEquals(AndroidMediaSession.TextSubmission.UNAVAILABLE, current.sendText(listOf(text.copy(captureRevision = 2))))
                 assertEquals(AndroidMediaSession.TextSubmission.INVALID, current.sendText(listOf(text, text.copy(sequence = 3, text = "不正\u0001"))))
                 assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, current.sendText(listOf(text)))
@@ -379,12 +358,12 @@ class AndroidMediaSessionTest {
                 assertTrue(!current.sendKey(key.copy(captureRevision = 2)))
                 assertTrue(current.sendKey(key))
                 assertTrue(!current.sendKey(key))
-                assertTrue(current.sendScroll(scroll))
-                assertTrue(!current.sendScroll(scroll))
-                drags.forEach { assertTrue(current.sendDrag(it)) }
-                assertTrue(!current.sendDrag(drags.last()))
-                assertTrue(current.sendMove(move))
-                assertTrue(!current.sendMove(move))
+                assertTrue(current.sendPointer(scroll))
+                assertTrue(!current.sendPointer(scroll))
+                drags.forEach { assertTrue(current.sendPointer(it)) }
+                assertTrue(!current.sendPointer(drags.last()))
+                assertTrue(current.sendPointer(move))
+                assertTrue(!current.sendPointer(move))
             }
             assertTrue(clickReceived.get(5, TimeUnit.SECONDS) == click)
             val blockedNotice = "[\"1\",\"pointer.click.blocked\"]".toByteArray()
@@ -392,7 +371,7 @@ class AndroidMediaSessionTest {
             assertEquals(InputBlocked.POINTER_CLICK, inputBlocked.poll(5, TimeUnit.SECONDS))
             assertEquals(text, textReceived.get(5, TimeUnit.SECONDS))
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).hasUnconfirmedText()) }
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(text.sequence, posted = true))), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(KeyboardTextResult(text.sequence, posted = true))), false)))
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             var acknowledged = false
             while (!acknowledged && System.nanoTime() < deadline) {
@@ -416,28 +395,28 @@ class AndroidMediaSessionTest {
             }
             assertEquals(get, clipboardGetReceived.get(5, TimeUnit.SECONDS))
             val ignored = ClipboardResponse(99, ClipboardResult.Text("ignored"))
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(ignored)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(ignored)), false)))
             val answerClipboard = ClipboardResponse(9, ClipboardResult.Text("日本語😀"))
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(answerClipboard)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(answerClipboard)), false)))
             assertEquals(answerClipboard, clipboardGetReply.get(5, TimeUnit.SECONDS))
             val prepare = ClipboardRequest(10, 1, ClipboardOperation.Prepare)
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendClipboard(prepare)) }
             assertEquals(prepare, clipboardPrepareReceived.get(5, TimeUnit.SECONDS))
             val ready = ClipboardResponse(10, ClipboardResult.Ready)
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(ready)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(ready)), false)))
             assertEquals(ready, clipboardPrepareReply.get(5, TimeUnit.SECONDS))
             val set = ClipboardRequest(11, 1, ClipboardOperation.Set("sample"))
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendClipboard(set)) }
             assertEquals(set, clipboardSetReceived.get(5, TimeUnit.SECONDS))
             val accepted = ClipboardResponse(11, ClipboardResult.Ok)
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(accepted)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(accepted)), false)))
             assertEquals(accepted, clipboardSetReply.get(5, TimeUnit.SECONDS))
             assertEquals(listOf(get, prepare, set), clipboardRequests.toList())
             val largeGet = ClipboardRequest(12, 1, ClipboardOperation.Get)
             instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendClipboard(largeGet)) }
             assertEquals(largeGet, clipboardLargeGetReceived.get(5, TimeUnit.SECONDS))
             val largeReply = ClipboardResponse(12, ClipboardResult.Text("あ".repeat(5_461)))
-            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(largeReply)), false)))
+            assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(largeReply)), false)))
             assertEquals(largeReply, clipboardLargeReply.get(5, TimeUnit.SECONDS))
             val automaticCases = listOf(
                 ClipboardOperation.AutoStart to ClipboardResult.Started,
@@ -450,7 +429,7 @@ class AndroidMediaSessionTest {
                 instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendClipboard(request)) }
                 assertEquals(request, automaticRequests.poll(5, TimeUnit.SECONDS))
                 val response = ClipboardResponse(request.sequence, result)
-                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(ClipboardCodec.encodeResponse(response)), false)))
+                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(response)), false)))
                 assertEquals(response, automaticReplies.poll(5, TimeUnit.SECONDS))
             }
             val home = KeyboardKey(17, 1, SpecialKey.HOME, 8)
@@ -564,7 +543,7 @@ class AndroidMediaSessionTest {
                 if (closeControlChannel) {
                     channel.close()
                 } else if (sendWrongConfirmation) {
-                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(KeyboardTextResultCodec.encode(KeyboardTextResult(22, posted = true))), false)))
+                    assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(TestHost.reply(KeyboardTextResult(22, posted = true))), false)))
                 }
                 val closure = if (closeControlChannel) transportFailed else failed
                 assertTrue("Unconfirmed text did not close the session", closure.await(if (sendWrongConfirmation || closeControlChannel) 5 else 15, TimeUnit.SECONDS))
@@ -592,7 +571,7 @@ class AndroidMediaSessionTest {
                     KeyboardTextResult(24, posted = true),
                 )
                 for (result in results) {
-                    val data = KeyboardTextResultCodec.encode(result)
+                    val data = TestHost.reply(result)
                     assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)))
                 }
                 assertEquals(false, textRejected.poll(5, TimeUnit.SECONDS))

@@ -6,12 +6,10 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.TestHost
 import me.mallows.komado.protocol.PointerClick
-import me.mallows.komado.protocol.PointerClickCodec
 import me.mallows.komado.protocol.PointerDrag
-import me.mallows.komado.protocol.PointerDragCodec
 import me.mallows.komado.protocol.PointerMove
-import me.mallows.komado.protocol.PointerMoveCodec
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -63,9 +61,9 @@ class PointerSendQueueTest {
                     }
                     val newest = PointerMove(3, 1, 600_000, 500_000)
                     scenario.onActivity {
-                        assertTrue(session.sendMove(PointerMove(1, 1, 400_000, 500_000)))
-                        assertTrue(session.sendMove(PointerMove(2, 1, 500_000, 500_000)))
-                        assertTrue(session.sendMove(newest))
+                        assertTrue(session.sendPointer(PointerMove(1, 1, 400_000, 500_000)))
+                        assertTrue(session.sendPointer(PointerMove(2, 1, 500_000, 500_000)))
+                        assertTrue(session.sendPointer(newest))
                         assertTrue(channel.sent.isEmpty())
                         channel.drain()
                     }
@@ -76,18 +74,18 @@ class PointerSendQueueTest {
                         PointerDrag(9, 1, 620_000, 500_000, PointerDrag.Phase.END),
                     )
                     scenario.onActivity {
-                        assertEquals(newest, PointerMoveCodec.decode(channel.sent.single()))
+                        assertEquals(newest, TestHost.read<PointerMove>(channel.sent.single()))
                         channel.queue()
-                        assertTrue(session.sendMove(PointerMove(4, 1, 590_000, 500_000)))
-                        assertTrue(session.sendClick(click))
-                        assertTrue(session.sendMove(PointerMove(6, 1, 600_000, 500_000)))
-                        drag.forEach { assertTrue(session.sendDrag(it)) }
+                        assertTrue(session.sendPointer(PointerMove(4, 1, 590_000, 500_000)))
+                        assertTrue(session.sendPointer(click))
+                        assertTrue(session.sendPointer(PointerMove(6, 1, 600_000, 500_000)))
+                        drag.forEach { assertTrue(session.sendPointer(it)) }
                         channel.drain()
                     }
                     scenario.onActivity {
                         assertEquals(5, channel.sent.size)
-                        assertEquals(click, PointerClickCodec.decode(channel.sent[1]))
-                        assertEquals(drag, channel.sent.drop(2).map(PointerDragCodec::decode))
+                        assertEquals(click, TestHost.read<PointerClick>(channel.sent[1]))
+                        assertEquals(drag, channel.sent.drop(2).map(TestHost::input))
                     }
                 }
                 task.get(15, TimeUnit.SECONDS)

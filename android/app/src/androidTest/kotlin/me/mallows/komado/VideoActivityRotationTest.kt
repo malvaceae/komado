@@ -38,7 +38,8 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import me.mallows.komado.protocol.PointerClickCodec
+import me.mallows.komado.protocol.TestHost
+import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -80,7 +81,7 @@ class VideoActivityRotationTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, createFrame = ::markedFrame) { channel ->
-                            val received = PointerClickCodec.decode(channel.nextMessage().get(45, TimeUnit.SECONDS))
+                            val received = TestHost.read<PointerClick>(channel.nextMessage().get(45, TimeUnit.SECONDS))
                             assertEquals(240.0, received.x * 320.0 / 1_000_000, 2.0)
                             assertEquals(60.0, received.y * 240.0 / 1_000_000, 2.0)
                         }

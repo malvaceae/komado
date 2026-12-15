@@ -1,7 +1,6 @@
 package me.mallows.komado
 
 import me.mallows.komado.protocol.KeyboardText
-import me.mallows.komado.protocol.KeyboardTextCodec
 import me.mallows.komado.protocol.MAX_CONTROL_SEQUENCE
 import java.text.BreakIterator
 import java.util.Locale
@@ -29,7 +28,7 @@ internal class CommittedTextMapper(private val sequence: ControlSequence) {
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
         val bytes = normalized.toByteArray(Charsets.UTF_8)
         if (bytes.size !in 1..MAX_COMMITTED_TEXT_BYTES || String(bytes, Charsets.UTF_8) != normalized ||
-            KeyboardTextCodec.hasUnsupportedCharacters(normalized)) return null
+            KeyboardText.hasUnsupportedCharacters(normalized)) return null
         val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(normalized) }
         val chunks = mutableListOf<String>()
         var start = boundaries.first()
@@ -39,8 +38,8 @@ internal class CommittedTextMapper(private val sequence: ControlSequence) {
             val next = boundaries.next()
             if (next == BreakIterator.DONE) break
             val length = utf8Length(normalized, end, next)
-            if (length > KeyboardTextCodec.MAX_TEXT_BYTES) return null
-            if (size + length > KeyboardTextCodec.MAX_TEXT_BYTES) {
+            if (length > KeyboardText.MAX_TEXT_BYTES) return null
+            if (size + length > KeyboardText.MAX_TEXT_BYTES) {
                 chunks.add(normalized.substring(start, end))
                 start = end
                 size = 0

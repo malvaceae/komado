@@ -2,6 +2,8 @@ package me.mallows.komado.protocol
 
 data class CaptureReady(val revision: Long) : ControlResponse
 
+data class KeyboardTextResult(val sequence: Long, val posted: Boolean) : ControlResponse
+
 enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
 
 sealed interface ControlResponse {
