@@ -92,6 +92,32 @@ class MainActivityComposeTest {
         }
     }
 
+    @Test fun sameNamedMacsHaveDistinctControlsAndRemovalConfirmation() {
+        val activity = compose.activity
+        val store = HostStore(activity)
+        val name = "Mac ${UUID.randomUUID()}"
+        val hosts = listOf("AB", "CD").map { code ->
+            Host(UUID.randomUUID().toString(), name, "mac.local", pairing =
+                Pairing(UUID.randomUUID().toString(), code.repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
+        }
+        for (host in hosts) {
+            assertTrue(store.add(host))
+            createdHosts.add(host.id)
+        }
+        compose.activityRule.scenario.recreate()
+        for (host in hosts) {
+            compose.onNodeWithText(activity.getString(R.string.registration_details, host.displayAddress, host.registrationCode))
+                .performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
+        val removed = hosts.last()
+        val label = activity.getString(R.string.host_with_registration, name, removed.displayAddress, removed.registrationCode)
+        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, label)).performScrollTo().performClick()
+        compose.onNodeWithText(activity.getString(R.string.remove_registration_message, label)).assertIsDisplayed()
+        compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
+        assertEquals(listOf(hosts.first()), store.load().filter { it.id in createdHosts })
+    }
+
     @Test fun registeredMacCanBeRemoved() {
         val activity = compose.activity
         val scenario = compose.activityRule.scenario

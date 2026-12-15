@@ -425,6 +425,11 @@ final class HostModel: ObservableObject {
         }
     }
 
+    func displayName(for device: PairedDevice) -> String {
+        guard devices.contains(where: { $0.name == device.name && $0.id != device.id }) else { return device.name }
+        return "\(device.name) (\(device.id.uuidString.prefix(8)))"
+    }
+
     func removeInvalidDevices() {
         guard !busy, hasInvalidDevices else { return }
         do {

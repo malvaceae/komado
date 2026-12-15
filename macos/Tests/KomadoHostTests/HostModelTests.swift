@@ -117,15 +117,19 @@ final class HostModelTests: XCTestCase {
             settings.removePersistentDomain(forName: service)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
-        let first = PairedDevice(id: UUID(), name: "First", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
-        let second = PairedDevice(id: UUID(), name: "Second", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        let first = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        let second = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         try registry.add(first)
         try registry.add(second)
         settings.set(first.id.uuidString, forKey: "resumeDeviceID")
         let model = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+        model.refresh()
+        XCTAssertNotEqual(model.displayName(for: first), model.displayName(for: second))
+        XCTAssertTrue(model.displayName(for: second).contains(second.id.uuidString.prefix(8)))
         await model.remove(second)
+        XCTAssertEqual(model.displayName(for: first), first.name)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), first.id.uuidString)
         XCTAssertNotNil(try registry.find(id: first.id))
         await model.remove(first)

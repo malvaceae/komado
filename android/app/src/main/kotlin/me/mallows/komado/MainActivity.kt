@@ -135,6 +135,12 @@ class MainActivity : ComponentActivity() {
         outState.putString(DELETE_HOST_ID, (current as? HomeDialog.Delete)?.host?.id)
     }
 
+    private fun isDuplicate(host: Host) = hosts.any { it.id != host.id && it.name == host.name }
+
+    private fun registrationLabel(host: Host): String =
+        if (isDuplicate(host)) getString(R.string.host_with_registration, host.name, host.displayAddress, host.registrationCode)
+        else host.name
+
     private fun refresh() {
         records = runCatching { store.snapshot() }.getOrNull()
     }
@@ -200,7 +206,9 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(host.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(stringResource(R.string.paired),
+                                    val detail = if (isDuplicate(host)) stringResource(R.string.registration_details,
+                                        host.displayAddress, host.registrationCode) else stringResource(R.string.paired)
+                                    Text(detail,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -296,13 +304,14 @@ class MainActivity : ComponentActivity() {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text(host.name, style = MaterialTheme.typography.titleMedium)
                                 Text(host.displayAddress, style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(R.string.device_code, host.registrationCode), style = MaterialTheme.typography.bodySmall)
                                 host.lastConnectedAt?.let { at ->
                                     val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
                                         DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
                                     Text(stringResource(R.string.last_connected, dateTime), style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                val removeLabel = stringResource(R.string.remove_named_registration, host.name)
+                                val removeLabel = stringResource(R.string.remove_named_registration, registrationLabel(host))
                                 TextButton(onClick = { dialog = HomeDialog.Delete(host) },
                                     modifier = Modifier.align(Alignment.End).semantics { contentDescription = removeLabel }) {
                                     Text(stringResource(R.string.remove_registration))
@@ -342,7 +351,7 @@ class MainActivity : ComponentActivity() {
                     title = { Text(stringResource(R.string.remove_registration_title)) },
                     text = {
                         Text(
-                            stringResource(R.string.remove_registration_message, current.host.name),
+                            stringResource(R.string.remove_registration_message, registrationLabel(current.host)),
                             modifier = Modifier.verticalScroll(rememberScrollState()),
                         )
                     },

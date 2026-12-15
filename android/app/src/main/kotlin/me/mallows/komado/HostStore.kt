@@ -20,6 +20,7 @@ internal data class Host(val id: String, val name: String, val address: String, 
                          val lastConnectedEndpoint: HostEndpoint? = null) {
     val endpoint get() = HostEndpoint(address, port)
     val displayAddress get() = (lastConnectedEndpoint ?: endpoint).displayAddress
+    val registrationCode get() = pairing.deviceID.take(8).uppercase()
 }
 
 internal class HostStore(context: Context, preferenceName: String = "hosts") {

@@ -6,6 +6,9 @@
     <string name="host_count">%1$d台</string>
     <string name="host_settings">接続先の設定</string>
     <string name="last_connected">最終接続：%1$s</string>
+    <string name="host_with_registration">%1$s (%2$s・%3$s)</string>
+    <string name="registration_details">%1$s・%2$s</string>
+    <string name="device_code">端末ID %1$s</string>
     <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
     <string name="replace_registration_title">Macの登録を置き換えますか？</string>

@@ -12,7 +12,7 @@ struct KomadoHostApp: App {
             Text(model.connectionStatus)
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
-            if let device = model.connectedDevice { Text("接続中: \(device.name)") }
+            if let device = model.connectedDevice { Text(model.displayName(for: device)) }
             Divider()
             Button("Komadoを開く") {
                 model.refresh()
@@ -60,7 +60,7 @@ private extension HostModel {
     }
 
     var connectionDetail: String {
-        if let device = connectedDevice { return "\(device.name)が接続中です。受付をオフにすると接続も切断されます。" }
+        if let device = connectedDevice { return "\(displayName(for: device))が接続中です。受付をオフにすると接続も切断されます。" }
         if connectionsThrottled { return "接続の試行が多いため、しばらくしてから自動で受付を再開します。" }
         switch listenerState {
         case .stopped: return restoreListening ? "接続の準備をしています。" : "接続を受け付けていません。"
@@ -142,7 +142,7 @@ private struct HostView: View {
             Button("登録を解除", role: .destructive) { Task { await model.remove(device) } }
             Button("キャンセル", role: .cancel) { }
         } message: { device in
-            Text("\(device.name)の登録を解除し、接続中の場合は切断します。")
+            Text("\(model.displayName(for: device))の登録を解除し、接続中の場合は切断します。")
         }
         .confirmationDialog("読み込めない登録を削除しますか？", isPresented: $confirmInvalidRemoval) {
             Button("削除", role: .destructive) { model.removeInvalidDevices() }
@@ -309,9 +309,11 @@ private struct HostView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(model.devices, id: \.id) { device in
                             HStack {
-                                Label(device.name, systemImage: "iphone")
+                                let name = model.displayName(for: device)
+                                Label(name, systemImage: "iphone")
                                 Spacer()
                                 Button("登録を解除…") { deviceToRemove = device; confirmRemoval = true }
+                                    .accessibilityLabel("\(name)の登録を解除")
                                     .disabled(model.busy)
                             }
                         }
