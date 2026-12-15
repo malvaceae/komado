@@ -1474,7 +1474,7 @@ class VideoActivity : ComponentActivity() {
         val canAccess = guard != null && active && hasWindowFocus() &&
             runCatching { manager.primaryClipDescription }.onSuccess { guard.compareTimestamp(it?.timestamp) }.isSuccess
         if (action == ClipboardAction.PREPARE_SEND && response.result == ClipboardResult.Ready) {
-            val clip = if (canAccess && guard?.changed == false) runCatching { manager.primaryClip }.getOrNull() else null
+            val clip = if (canAccess && !guard.changed) runCatching { manager.primaryClip }.getOrNull() else null
             if (clip != null) guard?.compareTimestamp(clip.description.timestamp)
             val text = if (guard?.changed == false) ClipboardContent.text(clip) else null
             removeClipboardListener()
@@ -1499,7 +1499,7 @@ class VideoActivity : ComponentActivity() {
             ClipboardResult.Changed -> R.string.clipboard_mac_changed
             ClipboardResult.Unavailable -> R.string.clipboard_unavailable
             is ClipboardResult.Text -> {
-                val clip = if (action == ClipboardAction.GET && canAccess && guard?.changed == false)
+                val clip = if (action == ClipboardAction.GET && canAccess && !guard.changed)
                     ClipboardContent.remote(result.value, getString(R.string.clipboard_label)) else null
                 if (guard?.changed == true) R.string.clipboard_changed
                 else if (clip != null && runCatching { manager.setPrimaryClip(clip) }.isSuccess) R.string.clipboard_received
@@ -1513,19 +1513,24 @@ class VideoActivity : ComponentActivity() {
         suspendAutomaticClipboard()
         if (!automaticWanted || !active || !remote.controlMode || !hasWindowFocus()) return
         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val state = AutomaticClipboardState(runCatching { manager.primaryClipDescription?.timestamp }.getOrNull())
+        val state = AutomaticClipboardState(null)
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
-            val description = runCatching { manager.primaryClipDescription }.getOrNull()
+            if (automaticState !== state) return@OnPrimaryClipChangedListener
+            val description = runCatching { manager.primaryClipDescription }.getOrElse {
+                return@OnPrimaryClipChangedListener disableAutomaticClipboard(R.string.clipboard_local_failure)
+            }
             state.changed(description?.timestamp, ClipboardContent.automaticAllowed(description))
             scheduleAutomaticClipboard()
         }
         if (runCatching { manager.addPrimaryClipChangedListener(listener) }.isFailure) {
-            disableAutomaticClipboard()
+            disableAutomaticClipboard(R.string.clipboard_local_failure)
             return
         }
         automaticState = state
         automaticListener = listener
-        state.reset(runCatching { manager.primaryClipDescription?.timestamp }.getOrNull())
+        state.reset(runCatching { manager.primaryClipDescription?.timestamp }.getOrElse {
+            return disableAutomaticClipboard(R.string.clipboard_local_failure)
+        })
         scheduleAutomaticClipboard(0)
     }
 
@@ -1541,10 +1546,10 @@ class VideoActivity : ComponentActivity() {
         automaticListener = null
     }
 
-    private fun disableAutomaticClipboard() {
+    private fun disableAutomaticClipboard(reason: Int = R.string.clipboard_automatic_unavailable) {
         automaticWanted = false
         suspendAutomaticClipboard()
-        showClipboardMessage(R.string.clipboard_automatic_unavailable)
+        showClipboardMessage(reason)
     }
 
     private fun scheduleAutomaticClipboard(delay: Long = 1000) {
@@ -1584,9 +1589,9 @@ class VideoActivity : ComponentActivity() {
         }
         val state = automaticState ?: return
         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val descriptionResult = runCatching { manager.primaryClipDescription }
-        if (descriptionResult.isFailure) { disableAutomaticClipboard(); return }
-        val description = descriptionResult.getOrNull()
+        val description = runCatching { manager.primaryClipDescription }.getOrElse {
+            return disableAutomaticClipboard(R.string.clipboard_local_failure)
+        }
         val currentTimestamp = description?.timestamp
         when {
             result == ClipboardResult.Unavailable -> { disableAutomaticClipboard(); return }
@@ -1596,10 +1601,18 @@ class VideoActivity : ComponentActivity() {
             action == ClipboardAction.AUTO_PREPARE && result == ClipboardResult.Ready -> {
                 if (state.dirty && state.matches(automaticRequestTimestamp) && state.matches(currentTimestamp) &&
                     ClipboardContent.automaticAllowed(description)) {
-                    val clip = runCatching { manager.primaryClip }.getOrNull()
-                    val text = if (ClipboardContent.automaticAllowed(clip?.description) &&
-                        clip?.description?.timestamp == automaticRequestTimestamp) ClipboardContent.text(clip) else null
-                    if (text != null && sendAutomaticClipboard(ClipboardAction.AUTO_SEND, ClipboardOperation.AutoSet(text))) return
+                    val clip = runCatching { manager.primaryClip }.getOrElse {
+                        return disableAutomaticClipboard(R.string.clipboard_local_failure)
+                    }
+                    if (clip != null && ClipboardContent.automaticAllowed(clip.description) &&
+                        clip.description.timestamp == automaticRequestTimestamp) {
+                        ClipboardContent.text(clip)?.let { text ->
+                            if (!sendAutomaticClipboard(ClipboardAction.AUTO_SEND, ClipboardOperation.AutoSet(text))) {
+                                disableAutomaticClipboard()
+                            }
+                            return
+                        }
+                    }
                 }
                 state.delivered(automaticRequestTimestamp)
             }
@@ -1608,13 +1621,15 @@ class VideoActivity : ComponentActivity() {
                 val unchanged = if (description == null) state.timestamp == null && automaticRequestTimestamp == null
                     else state.matches(currentTimestamp) && state.matches(automaticRequestTimestamp)
                 if (state.dirty || !unchanged) {
-                    state.reset(currentTimestamp)
+                    state.changed(currentTimestamp, ClipboardContent.automaticAllowed(description))
                 } else {
                     val clip = ClipboardContent.remote(result.value, getString(R.string.clipboard_label))
-                    if (clip != null && runCatching { manager.setPrimaryClip(clip) }.isSuccess) {
-                        val updated = runCatching { manager.primaryClipDescription }.getOrNull()
-                        state.reset(updated?.timestamp)
-                    }
+                        ?: return disableAutomaticClipboard(R.string.clipboard_local_failure)
+                    val updated = runCatching {
+                        manager.setPrimaryClip(clip)
+                        manager.primaryClipDescription
+                    }.getOrNull() ?: return disableAutomaticClipboard(R.string.clipboard_local_failure)
+                    state.reset(updated.timestamp)
                 }
             }
             action == ClipboardAction.AUTO_POLL && result == ClipboardResult.Unchanged -> Unit
