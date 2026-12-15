@@ -694,13 +694,34 @@ class AuthenticatedHostConnectionTest {
                     socket.startHandshake()
                     acceptPairing(socket, id)
                     assertEquals(SignalMessage.StartWindowControl(123, WindowSize(1080, 1920)), receive(socket))
+                    send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
+                    receive(socket) as SignalMessage.Answer
+                    send(socket, SignalMessage.CaptureChanged)
+                    assertEquals(SignalMessage.ListDisplays, receive(socket))
+                    send(socket, SignalMessage.Displays(emptyList()))
+                    assertEquals(SignalMessage.RefreshWindow, receive(socket))
+                    send(socket, SignalMessage.MediaStopped)
+                    send(socket, SignalMessage.Offer("v=0\r\ns=refresh\r\n"))
+                    assertEquals(SignalMessage.StopMedia, receive(socket))
+                    send(socket, SignalMessage.MediaStopped)
+                    assertEquals(SignalMessage.ListWindows(0), receive(socket))
+                    send(socket, SignalMessage.Windows(0, emptyList()))
                 }
             }
             try {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
                     "Android test", ByteArray(32), key) {}
-                connection.requestMedia(windowId = 123, control = true, windowSize = WindowSize(1080, 1920))
-                connection.close()
+                connection.use {
+                    it.requestMedia(windowId = 123, control = true, windowSize = WindowSize(1080, 1920))
+                    assertEquals("v=0\r\ns=offer\r\n", it.receiveOffer())
+                    it.sendAnswer("v=0\r\ns=answer\r\n")
+                    it.requestStreamingDisplays {}
+                    assertTrue(it.awaitClosure(onCaptureChanged = { connection.requestMediaStop(refreshWindow = true) },
+                        onCaptureUnavailable = { error("Unexpected missing target") }))
+                    it.cancelPendingOffer { true }
+                    assertEquals(null, it.receiveOffer())
+                    assertTrue(it.listWindows().isEmpty())
+                }
                 task.get(20, TimeUnit.SECONDS)
             } finally {
                 server.close()

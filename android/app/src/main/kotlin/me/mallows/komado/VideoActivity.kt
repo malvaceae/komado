@@ -157,7 +157,8 @@ class VideoActivity : ComponentActivity() {
         }
     }
     private enum class TargetPhase { STOPPING, OPENING, WAITING_FOR_FRAME, PICKING, RECONNECTING, SHARING }
-    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase, val returnToApps: Boolean = false)
+    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase,
+                                   val returnToApps: Boolean = false, val refreshingWindow: Boolean = false)
     @Volatile private var targetState: TargetState? = null
     private val selected get() = targetState?.target as? Selection
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
@@ -376,7 +377,7 @@ class VideoActivity : ComponentActivity() {
     private var pendingCaptureTarget: Target? = null
     private val refreshCapture = Runnable {
         val target = pendingCaptureTarget ?: return@Runnable
-        beginTargetSwitch(target, preserveWindowSize = true)
+        beginTargetSwitch(target, captureRefresh = true)
     }
 
     private fun requestCaptureRefresh(target: Target) {
@@ -388,12 +389,12 @@ class VideoActivity : ComponentActivity() {
         refreshCapture.run()
     }
 
-    private fun beginTargetSwitch(target: Target, preserveWindowSize: Boolean = false) {
+    private fun beginTargetSwitch(target: Target, captureRefresh: Boolean = false) {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
         if (media?.hasUnconfirmedText() != false ||
-            (preserveWindowSize && (remote.choosingTarget || remote.displayPicker != null || streamingApplicationPicker != null))) {
-            if (preserveWindowSize) mainHandler.postDelayed(refreshCapture, 500)
+            (captureRefresh && (remote.choosingTarget || remote.displayPicker != null || streamingApplicationPicker != null))) {
+            if (captureRefresh) mainHandler.postDelayed(refreshCapture, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
             else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
             return
@@ -401,9 +402,15 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
         dismissStreamingApplications()
-        val size = if (target is Selection.Window && canControl(target) && !preserveWindowSize) desiredWindowSize() else null
         val selectionChanged = target != selected
-        targetState = TargetState(target, size, TargetPhase.STOPPING)
+        val controlledWindow = target is Selection.Window && canControl(target)
+        val refreshing = captureRefresh && controlledWindow && !selectionChanged
+        val size = when {
+            refreshing -> targetState?.size
+            controlledWindow -> desiredWindowSize()
+            else -> null
+        }
+        targetState = TargetState(target, size, TargetPhase.STOPPING, refreshingWindow = refreshing)
         pauseVideoStatistics()
         remote.choosingTarget = false
         remote.displayPicker = null
@@ -428,7 +435,7 @@ class VideoActivity : ComponentActivity() {
         updateControlAvailability()
         remote.status = if (target is Picker.Windows) R.string.returning_to_apps else R.string.switching_target
         switchExecutor.execute {
-            try { current.requestMediaStop() } catch (error: Exception) { signalingFailed(current, error) }
+            try { current.requestMediaStop(refreshWindow = refreshing) } catch (error: Exception) { signalingFailed(current, error) }
         }
     }
 
@@ -445,12 +452,16 @@ class VideoActivity : ComponentActivity() {
         media?.close()
         media = null
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
-        targetState = request.copy(phase = TargetPhase.OPENING)
+        targetState = request.copy(phase = TargetPhase.OPENING, refreshingWindow = false)
         remote.windowSelected = request.target is Selection.Window
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
         remote.zoomAvailable = false
         if (automaticWanted && hasWindowFocus()) beginAutomaticClipboard()
-        executor.execute { prepareTarget(established, request.target, request.size) }
+        executor.execute {
+            if (request.refreshingWindow && request.target is Selection.Window) {
+                startMedia(established, request.target, request.size, refreshing = true)
+            } else prepareTarget(established, request.target, request.size)
+        }
     }
 
     private fun showDisplays() {
@@ -825,7 +836,8 @@ class VideoActivity : ComponentActivity() {
             return
         }
         if (request?.phase == TargetPhase.STOPPING) {
-            targetState = request.copy(target = Picker.Windows(), size = null)
+            targetState = if (request.refreshingWindow) request.copy(returnToApps = true)
+                          else request.copy(target = Picker.Windows(), size = null)
             remote.status = R.string.returning_to_apps
             return
         }
@@ -975,9 +987,10 @@ class VideoActivity : ComponentActivity() {
     private fun canControl(selection: Selection) =
         controlMode && (selection !is Selection.Window || !selection.viewOnly)
 
-    private fun startMedia(established: AuthenticatedHostConnection, selection: Selection, size: WindowSize? = null) {
+    private fun startMedia(established: AuthenticatedHostConnection, selection: Selection, size: WindowSize? = null,
+                           refreshing: Boolean = false) {
         if (!isCurrent(established)) return
-        if (returningToApps) {
+        if (!refreshing && returningToApps) {
             prepareTarget(established, Picker.Windows())
             return
         }
@@ -1003,7 +1016,7 @@ class VideoActivity : ComponentActivity() {
         val previousMediaRequest = mediaRequested
         try {
             mediaRequested = true
-            established.requestMedia(
+            if (!refreshing) established.requestMedia(
                 displayId = (selection as? Selection.Display)?.info?.id,
                 windowId = (selection as? Selection.Window)?.info?.id,
                 control = controlsTarget,
@@ -1198,7 +1211,7 @@ class VideoActivity : ComponentActivity() {
                 return@runOnUiThread
             }
             val retryFailed = current?.phase == TargetPhase.RECONNECTING
-            val size = if (target is Selection && pendingCaptureTarget == null) current?.size else null
+            val size = if (target is Selection && target == current?.target) current.size else null
             targetState = TargetState(target, size, TargetPhase.RECONNECTING)
             pauseVideoStatistics()
             showRemoteView()

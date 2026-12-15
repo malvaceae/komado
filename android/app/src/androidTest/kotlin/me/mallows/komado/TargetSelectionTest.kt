@@ -2536,11 +2536,9 @@ class TargetSelectionTest {
                             automaticSizeApplied.countDown()
                             assertTrue(readyToResize.await(20, TimeUnit.SECONDS))
                             sendSignal(socket, SignalMessage.CaptureChanged)
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                            assertEquals(SignalMessage.RefreshWindow, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        sendWindow(window.copy(width = 240, height = 320))
-                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, width = 240, height = 320) { channel ->
                             val click = channel.nextMessage()
                             resizedStream.countDown()
@@ -2554,7 +2552,9 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(width = 240, height = 320))))
-                        assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                        val reconnected = receiveSignal(socket) as SignalMessage.StartWindowControl
+                        assertEquals(window.id, reconnected.id)
+                        assertTrue(reconnected.size != null)
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)

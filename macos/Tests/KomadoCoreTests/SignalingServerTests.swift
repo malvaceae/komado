@@ -20,6 +20,7 @@ private final class ServerTestBox: @unchecked Sendable {
     private var mediaSession: UUID?
     private var mediaCount = 0
     private var requestedDisplay: UInt32?
+    private var refreshedID: UInt32?
     private var requestedControl = false
     private var requestedResume = false
     private var launchRequest: (UUID, UInt32)?
@@ -46,6 +47,8 @@ private final class ServerTestBox: @unchecked Sendable {
     func setMediaSession(_ value: UUID) { lock.withLock { mediaSession = value } }
     func getMediaSession() -> UUID? { lock.withLock { mediaSession } }
     func noteMedia(_ display: UInt32?, control: Bool) -> Int { lock.withLock { mediaCount += 1; requestedDisplay = display; requestedControl = control; return mediaCount } }
+    func setRefreshedID(_ id: UInt32) { lock.withLock { refreshedID = id } }
+    func getRefreshedID() -> UInt32? { lock.withLock { refreshedID } }
     func getRequestedDisplay() -> UInt32? { lock.withLock { requestedDisplay } }
     func getRequestedControl() -> Bool { lock.withLock { requestedControl } }
     func setRequestedResume(_ value: Bool) { lock.withLock { requestedResume = value } }
@@ -524,6 +527,8 @@ final class SignalingServerTests: XCTestCase {
         let selectedMediaRequested = expectation(description: "selected display requested")
         let controlRequested = expectation(description: "control requested")
         let answerReceived = expectation(description: "SDP answer")
+        let windowAnswer = XCTestExpectation(description: "Controlled window answer")
+        let refreshedWindow = XCTestExpectation(description: "Same window without a new resize")
         let disconnected = expectation(description: "ten disconnections")
         disconnected.expectedFulfillmentCount = 10
         let server = try SignalingServer.create(identity: identity,
@@ -546,7 +551,10 @@ final class SignalingServerTests: XCTestCase {
                     case let .display(id), let .displayControl(id): display = id
                     default: display = nil
                     }
-                    if target == .mainDisplayControl {
+                    if case let .windowControl(info, _, nil) = target {
+                        box.setRefreshedID(info.id)
+                        refreshedWindow.fulfill()
+                    } else if target == .mainDisplayControl {
                         controlRequested.fulfill()
                     } else {
                         switch box.noteMedia(display, control: target.isControl) {
@@ -557,7 +565,9 @@ final class SignalingServerTests: XCTestCase {
                     }
                 case .mediaStopRequested: mediaStopRequested.fulfill()
                 case let .applicationLaunchRequested(session, _, id, _): box.setLaunchRequest(session, id)
-                case let .answer(_, _, sdp): box.setAnswer(sdp); answerReceived.fulfill()
+                case let .answer(_, _, sdp):
+                    if box.getAnswer() != nil { windowAnswer.fulfill() }
+                    else { box.setAnswer(sdp); answerReceived.fulfill() }
                 case .disconnected: disconnected.fulfill()
                 default: break
                 }
@@ -708,12 +718,31 @@ final class SignalingServerTests: XCTestCase {
         try await first.send(.listDisplays)
         guard case .displays = try await first.receive() else { return XCTFail("Expected a fresh display list") }
         try await first.send(.listWindows(0))
-        guard case .windows = try await first.receive() else { return XCTFail("Expected a fresh window list") }
-        try await first.send(.startMedia)
+        guard case let .windows(_, windows) = try await first.receive() else { return XCTFail("Expected a fresh window list") }
+        if let window = windows.first {
+            try await first.send(.startWindowControl(window.id, size: WindowSize(width: 640, height: 480)))
+        } else {
+            try await first.send(.startMedia)
+        }
         await fulfillment(of: [switchMediaRequested], timeout: 10)
         try await server.sendOffer(offer, sessionID: currentConnection)
         let nextOffer = try await first.receive()
         XCTAssertEqual(nextOffer, .offer(offer))
+        if let window = windows.first {
+            try await first.send(.answer(answer))
+            await fulfillment(of: [windowAnswer], timeout: 10)
+            try await server.sendCaptureNotice(.captureChanged, sessionID: currentConnection)
+            let changed = try await first.receive()
+            XCTAssertEqual(changed, .captureChanged)
+            try await first.send(.refreshWindow)
+            await fulfillment(of: [refreshedWindow], timeout: 10)
+            XCTAssertEqual(box.getRefreshedID(), window.id)
+            try await server.sendOffer(offer, sessionID: currentConnection)
+            let stopped = try await first.receive()
+            let refreshed = try await first.receive()
+            XCTAssertEqual(stopped, .mediaStopped)
+            XCTAssertEqual(refreshed, .offer(offer))
+        }
         first.connection.cancel()
         await server.disconnect(sessionID: currentConnection)
         let second = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)

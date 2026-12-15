@@ -62,6 +62,7 @@ sealed interface SignalMessage {
     data class WindowActionRequest(val id: Long, val action: WindowAction) : SignalMessage
     data class WindowActionResult(val id: Long, val success: Boolean) : SignalMessage
     data object StopMedia : SignalMessage
+    data object RefreshWindow : SignalMessage
     data class PermissionRequired(val permission: HostPermission) : SignalMessage
     data object SessionInactive : SignalMessage
     data class SessionEnded(val reason: HostSessionEndReason) : SignalMessage
@@ -239,6 +240,10 @@ object SignalMessageCodec {
                     if (fields.size != 4 || fields[3] !in listOf("0", "1")) throw MessageException()
                     SignalMessage.WindowActionResult(positiveInteger(fields[2], 4_294_967_295L), fields[3] == "1")
                 }
+                "window.refresh" -> {
+                    if (fields.size != 2) throw MessageException()
+                    SignalMessage.RefreshWindow
+                }
                 "media.stop" -> {
                     if (fields.size != 2) throw MessageException()
                     SignalMessage.StopMedia
@@ -369,6 +374,7 @@ object SignalMessageCodec {
             is SignalMessage.WindowActionRequest -> listOf("1", "window.action", message.id.toString(), message.action.name.lowercase())
             is SignalMessage.WindowActionResult -> listOf("1", "window.action.result", message.id.toString(), if (message.success) "1" else "0")
             SignalMessage.StopMedia -> listOf("1", "media.stop")
+            SignalMessage.RefreshWindow -> listOf("1", "window.refresh")
             is SignalMessage.PermissionRequired -> listOf("1", "permission.required", message.permission.wireName)
             SignalMessage.SessionInactive -> listOf("1", "session.inactive")
             is SignalMessage.SessionEnded -> listOf("1", "session.ended", message.reason.wireName)

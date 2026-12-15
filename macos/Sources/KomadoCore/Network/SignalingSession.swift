@@ -4,7 +4,7 @@ import Network
 
 actor SignalingSession {
     enum SessionError: Error { case notAuthenticated, unexpectedState }
-    private enum MediaState { case idle, preparingOffer, awaitingAnswer, complete, stopping, windowAction, launching }
+    private enum MediaState { case idle, preparingOffer, refreshingWindow, awaitingAnswer, complete, stopping, windowAction, launching }
     private let connection: NWConnection
     private let handshake: ServerHandshake
     private let queue: DispatchQueue
@@ -23,6 +23,8 @@ actor SignalingSession {
     private var ready = false
     private var device: PairedDevice?
     private var mediaState: MediaState = .idle
+    private var controlledWindow: MediaTarget?
+    private var canRefreshWindow = false
     private var resumeChecked = false
     private var resuming = false
     private var displaySnapshot: [DisplayInfo]?
@@ -121,8 +123,10 @@ actor SignalingSession {
     func sendOffer(_ sdp: String) throws {
         guard !closed, device != nil else { throw SessionError.notAuthenticated }
         if mediaState == .stopping { return }
-        guard mediaState == .preparingOffer else { throw SessionError.unexpectedState }
+        guard mediaState == .preparingOffer || mediaState == .refreshingWindow else { throw SessionError.unexpectedState }
         let encoded = try SignalFrame.encode(SignalMessage.offer(sdp).encode())
+        // 前の収録を止める前に端末がWebRTCを閉じると、通信断として扱われる。
+        if mediaState == .refreshingWindow { try acknowledgeMediaStop() }
         mediaState = .awaitingAnswer
         timeout?.cancel()
         timeout = Task { [weak self] in
@@ -139,6 +143,7 @@ actor SignalingSession {
             throw SessionError.unexpectedState
         }
         guard !closed, device != nil, mediaState == .complete else { return }
+        if message == .captureChanged, controlledWindow != nil { canRefreshWindow = true }
         let encoded = try SignalFrame.encode(message.encode())
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
             if error != nil { Task { await self?.close() } }
@@ -147,8 +152,14 @@ actor SignalingSession {
 
     func sendMediaStopped() throws {
         guard !closed, device != nil, mediaState == .stopping else { throw SessionError.unexpectedState }
-        let encoded = try SignalFrame.encode(SignalMessage.mediaStopped.encode())
+        try acknowledgeMediaStop()
         mediaState = .idle
+        controlledWindow = nil
+    }
+
+    private func acknowledgeMediaStop() throws {
+        let encoded = try SignalFrame.encode(SignalMessage.mediaStopped.encode())
+        canRefreshWindow = false
         displaySnapshot = nil
         applicationSnapshot = nil
         nextApplicationOffset = 0
@@ -252,7 +263,7 @@ actor SignalingSession {
                         case .idle:
                             mediaState = .stopping
                             try sendMediaStopped()
-                        case .preparingOffer, .awaitingAnswer, .complete:
+                        case .preparingOffer, .refreshingWindow, .awaitingAnswer, .complete:
                             mediaState = .stopping
                             timeout?.cancel()
                             timeout = Task { [weak self] in
@@ -448,6 +459,9 @@ actor SignalingSession {
                     guard !watchingWindows else { await close(); return }
                     let target: MediaTarget?
                     switch message {
+                    case .refreshWindow:
+                        guard mediaState == .complete, canRefreshWindow, let controlledWindow else { await close(); return }
+                        target = controlledWindow
                     case .startMedia: target = .mainDisplay
                     case .startControl: target = .mainDisplayControl
                     case let .startDisplayControl(id), let .startDisplay(id):
@@ -475,12 +489,15 @@ actor SignalingSession {
                     default: target = nil
                     }
                     guard !closed else { return }
-                    if let target, mediaState == .idle {
-                        if resuming {
+                    if let target, mediaState == .idle || message == .refreshWindow {
+                        if resuming && message != .refreshWindow {
                             guard await canResume(device) else { await close(); return }
                             guard !closed, mediaState == .idle else { return }
                         }
-                        mediaState = .preparingOffer
+                        if case let .windowControl(info, pid, _) = target {
+                            controlledWindow = .windowControl(info: info, processID: pid)
+                        }
+                        mediaState = message == .refreshWindow ? .refreshingWindow : .preparingOffer
                         timeout = Task { [weak self] in
                             do { try await Task.sleep(for: .seconds(30)) } catch { return }
                             await self?.close()

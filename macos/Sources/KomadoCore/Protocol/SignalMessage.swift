@@ -90,6 +90,7 @@ public enum SignalMessage: Equatable, Sendable {
     case windowAction(UInt32, WindowAction)
     case windowActionResult(UInt32, Bool)
     case stopMedia
+    case refreshWindow
     case mediaStopped
     case targetUnavailable
     case catalogUnavailable
@@ -241,6 +242,9 @@ public enum SignalMessage: Equatable, Sendable {
             guard fields.count == 4, let id = positiveInteger(fields[2], max: UInt64(UInt32.max)),
                   fields[3] == "0" || fields[3] == "1" else { throw MessageError.invalid }
             return .windowActionResult(UInt32(id), fields[3] == "1")
+        case "window.refresh":
+            guard fields.count == 2 else { throw MessageError.invalid }
+            return .refreshWindow
         case "media.stop":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .stopMedia
@@ -359,6 +363,7 @@ public enum SignalMessage: Equatable, Sendable {
         case let .windowActionResult(id, success):
             fields = ["1", "window.action.result", String(id), success ? "1" : "0"]
         case .stopMedia: fields = ["1", "media.stop"]
+        case .refreshWindow: fields = ["1", "window.refresh"]
         case let .permissionRequired(permission): fields = ["1", "permission.required", permission.rawValue]
         case .sessionInactive: fields = ["1", "session.inactive"]
         case let .sessionEnded(reason): fields = ["1", "session.ended", reason.rawValue]

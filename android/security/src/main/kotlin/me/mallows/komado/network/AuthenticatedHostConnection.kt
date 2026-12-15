@@ -44,7 +44,12 @@ class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
     val deviceID: UUID,
 ) : Closeable {
-    private enum class MediaState { IDLE, EXPECTING_OFFER, CANCELLING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED }
+    private enum class MediaState {
+        IDLE, EXPECTING_OFFER, CANCELLING_OFFER, OFFER_RECEIVED, ANSWER_SENT, STOP_REQUESTED, REFRESH_REQUESTED;
+
+        val stopping get() = this == STOP_REQUESTED || this == REFRESH_REQUESTED
+        val stopMessage get() = if (this == REFRESH_REQUESTED) SignalMessage.RefreshWindow else SignalMessage.StopMedia
+    }
     private class ApplicationPages {
         val values = mutableListOf<ApplicationInfo>()
         private val ids = mutableSetOf<Long>()
@@ -492,16 +497,16 @@ class AuthenticatedHostConnection private constructor(
         }
     }
 
-    fun requestMediaStop() = synchronized(mediaLock) {
+    fun requestMediaStop(refreshWindow: Boolean = false) = synchronized(mediaLock) {
         if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
-        requestMediaStop(MediaState.STOP_REQUESTED)
+        requestMediaStop(if (refreshWindow) MediaState.REFRESH_REQUESTED else MediaState.STOP_REQUESTED)
     }
 
     private fun requestMediaStop(nextState: MediaState) {
         try {
             expectResponse(20)
             while (streamingRequests.size > 1) streamingRequests.removeLast()
-            if (streamingRequests.isEmpty()) send(socket, SignalMessage.StopMedia)
+            if (streamingRequests.isEmpty()) send(socket, nextState.stopMessage)
             mediaState = nextState
         } catch (error: Exception) {
             runCatching { close() }
@@ -512,7 +517,7 @@ class AuthenticatedHostConnection private constructor(
     fun awaitClosure(onCaptureChanged: () -> Unit, onCaptureUnavailable: (SignalMessage) -> Unit,
                      onApplicationIcon: (Long, ByteArray) -> Unit = { _, _ -> }): Boolean {
         val previousTimeout = synchronized(mediaLock) {
-            if (closed || mediaState !in setOf(MediaState.ANSWER_SENT, MediaState.STOP_REQUESTED)) throw IOException("Unexpected signaling state")
+            if (closed || (mediaState != MediaState.ANSWER_SENT && !mediaState.stopping)) throw IOException("Unexpected signaling state")
             val timeout = socket.soTimeout
             socket.soTimeout = 0
             timeout
@@ -537,7 +542,7 @@ class AuthenticatedHostConnection private constructor(
             }
         }
         synchronized(mediaLock) {
-            if (closed || mediaState != MediaState.STOP_REQUESTED || streamingRequests.isNotEmpty()) {
+            if (closed || !mediaState.stopping || streamingRequests.isNotEmpty()) {
                 throw IOException("Unexpected signaling data")
             }
             socket.soTimeout = previousTimeout
@@ -548,7 +553,7 @@ class AuthenticatedHostConnection private constructor(
 
     private fun finishMediaStop() {
         receivedResponse()
-        mediaState = MediaState.IDLE
+        mediaState = if (mediaState == MediaState.REFRESH_REQUESTED) MediaState.EXPECTING_OFFER else MediaState.IDLE
         listedWindows = null
         applicationsRequested = false
         launchableApplicationsRequested = false
@@ -563,7 +568,7 @@ class AuthenticatedHostConnection private constructor(
             is StreamingRequest.Applications -> {
                 if (message is SignalMessage.Applications) {
                     request.pages.append(message.values, message.next)
-                    if (message.next != 0 && mediaState != MediaState.STOP_REQUESTED) {
+                    if (message.next != 0 && !mediaState.stopping) {
                         sendStreamingRequest(SignalMessage.ListApplications(message.next))
                         return null
                     }
@@ -574,8 +579,8 @@ class AuthenticatedHostConnection private constructor(
             }
         }
         streamingRequests.removeFirst()
-        if (mediaState == MediaState.STOP_REQUESTED) {
-            send(socket, SignalMessage.StopMedia)
+        if (mediaState.stopping) {
+            send(socket, mediaState.stopMessage)
             return request.takeUnless { message is SignalMessage.Applications && message.next != 0 }
         }
         receivedResponse()

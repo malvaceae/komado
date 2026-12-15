@@ -205,6 +205,12 @@
     },
     {
       "type": "array",
+      "description": "After capture.changed during window control, refresh only the active window. The host replies with media.stopped and starts a new offer for the same window without changing its size or focus. Stop and cancellation still use media.stop.",
+      "prefixItems": [{ "const": "1" }, { "const": "window.refresh" }],
+      "minItems": 2, "maxItems": 2, "items": false
+    },
+    {
+      "type": "array",
       "description": "The authenticated client can cancel a pending media request or stop active media. The host replies with media.stopped on the same connection. While cancelling a pending offer, the client discards any offer, target.unavailable, or catalog.unavailable sent before media.stopped.",
       "prefixItems": [{ "const": "1" }, { "const": "media.stop" }],
       "minItems": 2, "maxItems": 2, "items": false

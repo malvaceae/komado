@@ -569,7 +569,7 @@ final class HostModel: ObservableObject {
                 invalidateInvitation()
                 refresh()
             }
-            if mediaConnection == id { stopMedia(rememberManualResize: true) }
+            if mediaConnection == id { stopMedia(.connectionLost) }
             if connectedSession == id {
                 mediaPreparationID = nil
                 refreshingWindow = nil
@@ -658,8 +658,21 @@ final class HostModel: ObservableObject {
                   running, mediaPreparationID == id else { return }
             mediaCleanup = nil
         }
-        if mediaConnection != nil && mediaConnection != connection {
-            let cleanup = stopMedia(rememberManualResize: resuming)
+        if let currentConnection = mediaConnection {
+            let reason: MediaStop
+            if currentConnection == connection {
+                guard let window = controlWindow,
+                      case let .windowControl(info, pid, nil) = target,
+                      info.id == window.target.id, pid == window.target.processID else {
+                    await server.disconnect(sessionID: connection)
+                    return
+                }
+                refreshingWindow = window.target
+                reason = .refreshWindow
+            } else {
+                reason = resuming ? .connectionLost : .finish
+            }
+            let cleanup = stopMedia(reason)
             await cleanup?.value
             guard await server.isActive(sessionID: connection), self.server === server,
                   running, mediaPreparationID == id else { return }
@@ -1157,7 +1170,7 @@ final class HostModel: ObservableObject {
             endDeviceConnection(connection, server: current, notifying: .sessionEnded(.captureFailed))
             return
         }
-        stopMedia(rememberManualResize: true)
+        stopMedia(.connectionLost)
         if reason == .media { error = .capture }
         else if error == .capture { error = nil }
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
@@ -1404,21 +1417,25 @@ final class HostModel: ObservableObject {
             await server?.disconnect(sessionID: connection)
             return
         }
-        if mediaConnection == connection { await stopMedia(preserveControl: true)?.value }
+        if mediaConnection == connection { await stopMedia(.switchTarget)?.value }
         else { await mediaCleanup?.value }
         guard self.server === server, connectedSession == connection, await server.isActive(sessionID: connection) else { return }
         do { try await server.sendMediaStopped(sessionID: connection) }
         catch { await server.disconnect(sessionID: connection) }
     }
 
+    private enum MediaStop { case finish, connectionLost, switchTarget, refreshWindow }
+
     @discardableResult
-    private func stopMedia(preserveControl: Bool = false, rememberManualResize: Bool = false) -> Task<Void, Never>? {
+    private func stopMedia(_ reason: MediaStop = .finish) -> Task<Void, Never>? {
+        let refreshing = reason == .refreshWindow
+        let preserveControl = reason == .switchTarget || refreshing
         let wasControl = mediaTarget?.isControl == true
         let stoppedID = UUID()
         mediaID = stoppedID
-        mediaConnection = nil
+        if !refreshing { mediaConnection = nil }
         mediaTarget = nil
-        if !rememberManualResize { manuallyResizedWindow = nil }
+        if reason != .connectionLost { manuallyResizedWindow = nil }
         if wasControl && !preserveControl { allowClipboardSharing = false }
         pointerDispatcher?.close()
         textDispatcher?.close()
@@ -1442,10 +1459,10 @@ final class HostModel: ObservableObject {
         controlWindow = nil
         windowRefreshNotice?.cancel()
         windowRefreshNotice = nil
-        if !preserveControl { refreshingWindow = nil }
+        if !refreshing { refreshingWindow = nil }
         controlApplication = nil
-        let resize = windowResize
-        windowResize = nil
+        let resize = refreshing ? nil : windowResize
+        if !refreshing { windowResize = nil }
         let previousTask = mediaTask
         previousTask?.cancel()
         mediaTask = nil
@@ -1478,7 +1495,7 @@ final class HostModel: ObservableObject {
                     switch resize.restore() {
                     case .finished: break
                     case let .changed(window):
-                        if rememberManualResize && mediaID == stoppedID { manuallyResizedWindow = window }
+                        if reason == .connectionLost && mediaID == stoppedID { manuallyResizedWindow = window }
                     case .retry:
                         pendingRestores[resize.target.id] = resize
                     }
