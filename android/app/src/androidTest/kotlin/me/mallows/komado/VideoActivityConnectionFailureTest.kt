@@ -39,6 +39,65 @@ class VideoActivityConnectionFailureTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val store get() = HostStore(context)
 
+    @Test fun removedRegistrationReturnsToMacListEvenAfterRecreation() {
+        val host = host(48365, "AB".repeat(32))
+        assertTrue(store.add(host))
+        assertTrue(store.remove(host))
+        ActivityScenario.launch<VideoActivity>(intent(host)).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.registration_unavailable)).assertIsDisplayed()
+            scenario.recreate()
+            compose.onNodeWithText(context.getString(R.string.registration_unavailable)).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.retry_connection)).assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.return_to_macs)).performClick()
+            compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
+    }
+
+    @Test fun unexpectedAuthenticationReplyStopsAutomaticRetries() {
+        val executor = Executors.newSingleThreadExecutor()
+        val disconnect = CountDownLatch(1)
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val key = DeviceSigningKey(host.pairing.keyAlias)
+            val device = UUID.fromString(host.pairing.deviceID)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val result = executor.submit {
+                    server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                        assertTrue(disconnect.await(15, TimeUnit.SECONDS))
+                    }
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.WindowsWatching)
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use { scenario ->
+                    val picker = hasText(context.getString(R.string.application_search))
+                    compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+                    disconnect.countDown()
+                    result.get(15, TimeUnit.SECONDS)
+                    val failure = hasText(context.getString(R.string.mac_authentication_failed))
+                    compose.waitUntil(5_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    scenario.recreate()
+                    compose.onNode(failure).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.retry_connection)).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.reregister_mac)).assertDoesNotExist()
+                }
+            } finally {
+                disconnect.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
     @Test fun backingOutClosesInitialAuthentication() = cancelAuthentication(reconnecting = false)
 
     @Test fun backingOutClosesAutomaticReauthentication() = cancelAuthentication(reconnecting = true)

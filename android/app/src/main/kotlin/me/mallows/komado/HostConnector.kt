@@ -13,8 +13,12 @@ import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
 import java.io.Closeable
+import java.io.EOFException
 import java.io.IOException
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.Locale
 import java.util.UUID
@@ -207,6 +211,9 @@ internal class HostConnector(private val context: Context) : Closeable {
 
     private companion object { const val SERVICE_TYPE = "_komado._tcp" }
 }
+
+internal fun Throwable.isConnectionFailure() = this is EOFException || this is SocketException ||
+    this is SocketTimeoutException || this is UnknownHostException || this is SSLException && this !is SSLHandshakeException
 
 internal fun Throwable.isHostCertificateRejected() = this is SSLHandshakeException &&
     generateSequence<Throwable>(this) { it.cause }.any { it is CertificateException }

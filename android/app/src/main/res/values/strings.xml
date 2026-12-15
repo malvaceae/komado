@@ -145,7 +145,10 @@
     <string name="reregister_mac">登録し直す</string>
     <string name="mac_connection_failed">Macに接続できませんでした。ネットワーク接続と、MacのKomadoで「接続を受け付ける」がオンになっていることを確認してください。</string>
     <string name="local_network_connection_failed">Macに接続できませんでした。同じネットワーク上のMacに接続するには、設定を開き、「権限」から「付近のデバイス」を許可してください。</string>
-    <string name="screen_failed">画面に接続できませんでした。</string>
+    <string name="registration_unavailable">このMacの登録が見つかりません。Macの一覧で登録を確認してください。</string>
+    <string name="mac_authentication_failed">Macとの認証を完了できませんでした。両方のKomadoのバージョンを確認してから接続し直してください。</string>
+    <string name="video_setup_failed">この端末で映像を表示する準備ができませんでした。もう一度お試しください。</string>
+    <string name="screen_failed">画面共有を開始できませんでした。接続を確認してから、もう一度お試しください。</string>
     <string name="first_frame_unavailable">Macで画面共有を開始しましたが、映像を表示できませんでした。</string>
     <string name="capture_start_timeout">共有の開始を確認できませんでした。アプリを選び直してください。</string>
     <string name="retry_connection">接続し直す</string>

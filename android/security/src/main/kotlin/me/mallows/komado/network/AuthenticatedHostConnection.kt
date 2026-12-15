@@ -666,7 +666,7 @@ class AuthenticatedHostConnection private constructor(
                         throw SocketException("Could not establish a TLS connection").apply { initCause(error) }
                     }
                     val deviceID = handshake(socket)
-                    if (transport.isClosed) throw IOException("Authentication timed out")
+                    if (transport.isClosed) throw SocketTimeoutException("Authentication timed out")
                     socket.soTimeout = 30_000
                     return AuthenticatedHostConnection(socket, deviceID)
                 } catch (error: Exception) {

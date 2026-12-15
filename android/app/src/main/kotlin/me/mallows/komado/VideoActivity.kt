@@ -59,16 +59,11 @@ import me.mallows.komado.protocol.ClipboardResponse
 import me.mallows.komado.protocol.ClipboardOperation
 import org.webrtc.RendererCommon
 import org.webrtc.VideoTrack
-import java.io.EOFException
-import java.net.SocketException
-import java.net.SocketTimeoutException
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLException
-import javax.net.ssl.SSLHandshakeException
 import kotlin.math.roundToInt
 
 class VideoActivity : ComponentActivity() {
@@ -177,95 +172,45 @@ class VideoActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         windowQuery = (savedInstanceState?.getString(WINDOW_QUERY) ?: intent.getStringExtra(WINDOW_QUERY)).orEmpty()
         controlMode = intent.getBooleanExtra(CONTROL_MODE, false)
-        val host = runCatching { HostStore(applicationContext).load().firstOrNull { it.id == intent.getStringExtra(HOST_ID) } }.getOrNull()
-        remote.hostName = host?.name.orEmpty()
+        val records = runCatching { HostStore(applicationContext).snapshot() }.getOrNull()
+        val hostId = intent.getStringExtra(HOST_ID)
+        val host = records?.hosts?.firstOrNull { it.id == hostId }
+        sessionHost = host
         remote.controlMode = controlMode
+        remote.textDeliveryUnconfirmed = savedInstanceState?.getBoolean(TEXT_DELIVERY_UNCONFIRMED) == true
+        if (host == null) {
+            val status = when {
+                records == null -> R.string.storage_error
+                records.damagedFile -> R.string.storage_damaged
+                else -> R.string.registration_unavailable
+            }
+            showRecovery(status, null)
+            return
+        }
+        remote.hostName = host.name
         if (savedInstanceState != null) {
-            active = false
-            remote.ended = true
-            sessionHost = host
             recoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET),
                 savedInstanceState.getBoolean(RECOVERY_VIEW_ONLY))
-            remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
-            if (sessionHost != null) {
-                remote.status = savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed)
-                remote.retryLabel = savedInstanceState.getInt(RECOVERY_ACTION, R.string.retry_application_selection)
-                    .takeUnless { it == 0 }
-            } else remote.status = R.string.screen_failed
-            renderRemoteScreen()
+            showRecovery(savedInstanceState.getInt(RECOVERY_STATUS, R.string.screen_closed),
+                savedInstanceState.getInt(RECOVERY_ACTION, R.string.retry_application_selection).takeUnless { it == 0 })
             return
-        }
-        try {
-            val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
-                override fun onFirstFrameRendered() {
-                    val current = targetState
-                    if (!active || switching || current?.target !is Selection || current.returnToApps) return
-                    viewport?.cancelGesture()
-                    targetState = current.copy(phase = TargetPhase.SHARING)
-                    mainHandler.removeCallbacks(retryConnection)
-                    firstFrameDeadline.finish()
-                    remote.status = R.string.screen_connected
-                    updateControlAvailability()
-                    if (current.phase == TargetPhase.RECONNECTING && remote.displayPicker is DisplayPicker.Loading) showDisplays()
-                    if (current.phase != TargetPhase.SHARING && remote.statisticsMessage != null) startVideoStatistics()
-                }
-                override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
-                    if (!active || switching) return
-                    viewport?.setFrameSize(width, height, rotation)
-                    remote.zoomAvailable = width > 0 && height > 0 && rotation in listOf(0, 90, 180, 270)
-                    if (trackpadEnabled && viewport?.supportsTrackpad() != true) {
-                        trackpadEnabled = false
-                        configureControlFeatures()
-                    }
-                    updateControlAvailability()
-                }
-            })
-            renderer = video
-            viewport = VideoViewportState(this)
-            val sensitivity = trackpadSettings.load()
-            viewport?.setTrackpadSensitivity(sensitivity.cursor, sensitivity.scroll)
-            if (controlMode) viewport?.contentDescription = getString(R.string.video_control_initial_description)
-            viewport?.onVideoTap = { x, y ->
-                lastVideoTapSent = sendPointerClick(x, y, PointerClick.Button.LEFT)
-            }
-            viewport?.onVideoLongPress = { x, y -> sendPointerClick(x, y, PointerClick.Button.RIGHT) }
-            viewport?.onMouseClick = { x, y, button -> sendPointerClick(x, y, button) }
-            viewport?.onVideoDoubleTap = { x, y ->
-                sendPointerClick(x, y, PointerClick.Button.LEFT,
-                    count = if (lastVideoTapSent) 2 else 1)
-                lastVideoTapSent = false
-            }
-            viewport?.onVideoScroll = { x, y, dx, dy ->
-                if (active && remote.controlMode && firstFrameShown && dx.isFinite() && dy.isFinite()) {
-                    val horizontal = (dx / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
-                    val vertical = (dy / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
-                    if (horizontal != 0 || vertical != 0) {
-                        val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
-                        if (location != null) {
-                            val scroll = PointerScroll(location.sequence, location.captureRevision, location.x, location.y, horizontal, vertical)
-                            if (media?.sendScroll(scroll) != true) controlSendFailed()
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) { active = false; remote.status = R.string.screen_failed }
-        if (controlMode) {
-            keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
-                requestPreview = ::requestKeyboardPreview,
-                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
         val recoveryData = intent.getByteArrayExtra(RECOVERY_TARGET)
-        val recoveryTarget = decodeRecoveryTarget(recoveryData, intent.getBooleanExtra(RECOVERY_VIEW_ONLY, false))
-        showingApplicationPicker = intent.getBooleanExtra(CHOOSE_APPLICATION, false) || (recoveryData != null && recoveryTarget == null)
-        if (showingApplicationPicker) {
-            setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), remote.status, onBack = { finish() }) } }
-        } else renderRemoteScreen()
-        if (host == null || !active) {
-            stopSession(failed = true)
+        val selection = decodeRecoveryTarget(recoveryData, intent.getBooleanExtra(RECOVERY_VIEW_ONLY, false))
+        showingApplicationPicker = intent.getBooleanExtra(CHOOSE_APPLICATION, false) || (recoveryData != null && selection == null)
+        val target = selection ?: if (showingApplicationPicker) Picker.Windows() else Selection.Main
+        try {
+            prepareVideo()
+        } catch (_: Exception) {
+            runCatching { renderer?.close() }
+            renderer = null
+            recoveryTarget = target as? Selection
+            showRecovery(R.string.video_setup_failed, retryActionFor(recoveryTarget))
             return
         }
-        sessionHost = host
-        val target = recoveryTarget ?: if (showingApplicationPicker) Picker.Windows() else Selection.Main
+        if (showingApplicationPicker) {
+            setContent { SelectionTheme { ConnectingScreen(host.name, remote.status, onBack = { finish() }) } }
+        } else renderRemoteScreen()
         remote.windowSelected = target is Selection.Window
         targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
@@ -280,13 +225,77 @@ class VideoActivity : ComponentActivity() {
             } catch (error: Exception) {
                 runOnUiThread {
                     if (!active) return@runOnUiThread
-                    when {
-                        error is HostSessionEndedException -> stopAfterFailure(error)
-                        error.isConnectionFailure() -> stopAfterConnectionFailure(needsLocalNetworkPermission())
-                        else -> stopAfterAuthenticationFailure(registrationError(error))
+                    connectionAttemptFailed(error)
+                }
+            }
+        }
+    }
+
+    private fun showRecovery(message: Int, retry: Int?) {
+        active = false
+        remote.ended = true
+        remote.status = message
+        remote.retryLabel = retry
+        renderRemoteScreen()
+    }
+
+    private fun prepareVideo() {
+        val video = RemoteVideoRenderer(object : RendererCommon.RendererEvents {
+            override fun onFirstFrameRendered() {
+                val current = targetState
+                if (!active || switching || current?.target !is Selection || current.returnToApps) return
+                viewport?.cancelGesture()
+                targetState = current.copy(phase = TargetPhase.SHARING)
+                mainHandler.removeCallbacks(retryConnection)
+                firstFrameDeadline.finish()
+                remote.status = R.string.screen_connected
+                updateControlAvailability()
+                if (current.phase == TargetPhase.RECONNECTING && remote.displayPicker is DisplayPicker.Loading) showDisplays()
+                if (current.phase != TargetPhase.SHARING && remote.statisticsMessage != null) startVideoStatistics()
+            }
+            override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
+                if (!active || switching) return
+                viewport?.setFrameSize(width, height, rotation)
+                remote.zoomAvailable = width > 0 && height > 0 && rotation in listOf(0, 90, 180, 270)
+                if (trackpadEnabled && viewport?.supportsTrackpad() != true) {
+                    trackpadEnabled = false
+                    configureControlFeatures()
+                }
+                updateControlAvailability()
+            }
+        })
+        renderer = video
+        viewport = VideoViewportState(this)
+        val sensitivity = trackpadSettings.load()
+        viewport?.setTrackpadSensitivity(sensitivity.cursor, sensitivity.scroll)
+        if (controlMode) viewport?.contentDescription = getString(R.string.video_control_initial_description)
+        viewport?.onVideoTap = { x, y ->
+            lastVideoTapSent = sendPointerClick(x, y, PointerClick.Button.LEFT)
+        }
+        viewport?.onVideoLongPress = { x, y -> sendPointerClick(x, y, PointerClick.Button.RIGHT) }
+        viewport?.onMouseClick = { x, y, button -> sendPointerClick(x, y, button) }
+        viewport?.onVideoDoubleTap = { x, y ->
+            sendPointerClick(x, y, PointerClick.Button.LEFT,
+                count = if (lastVideoTapSent) 2 else 1)
+            lastVideoTapSent = false
+        }
+        viewport?.onVideoScroll = { x, y, dx, dy ->
+            if (active && remote.controlMode && firstFrameShown && dx.isFinite() && dy.isFinite()) {
+                val horizontal = (dx / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
+                val vertical = (dy / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
+                if (horizontal != 0 || vertical != 0) {
+                    val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
+                    if (location != null) {
+                        val scroll = PointerScroll(location.sequence, location.captureRevision, location.x, location.y, horizontal, vertical)
+                        if (media?.sendScroll(scroll) != true) controlSendFailed()
                     }
                 }
             }
+        }
+        if (controlMode) {
+            keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
+                requestPreview = ::requestKeyboardPreview,
+                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
     }
 
@@ -1154,8 +1163,7 @@ class VideoActivity : ComponentActivity() {
                 if (target is Selection.Display) loadPicker(established, Picker.Windows(R.string.screen_list_unavailable))
                 else chooseWindows(established, null, target as? Picker.Windows ?: Picker.Windows())
             }
-        } else if (error is EOFException || error is SocketException || error is SocketTimeoutException ||
-            (error is SSLException && error !is SSLHandshakeException)) connectionLost(established)
+        } else if (error.isConnectionFailure()) connectionLost(established)
         else runOnUiThread { if (isCurrent(established)) stopAfterFailure(error, fallback) }
     }
 
@@ -1258,18 +1266,7 @@ class VideoActivity : ComponentActivity() {
                 val current = synchronized(lock) { connection }
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
-                    if (active && reconnecting) {
-                        val message = registrationError(error)
-                        if (error is HostSessionEndedException) {
-                            stopAfterFailure(error)
-                        } else if (error.isConnectionFailure() && needsLocalNetworkPermission()) {
-                            stopAfterConnectionFailure(missingPermission = true)
-                        } else if (message != null || error is SSLHandshakeException || error is SecurityException) {
-                            stopAfterAuthenticationFailure(message)
-                        } else {
-                            scheduleReconnect(afterFailure = true)
-                        }
-                    }
+                    if (active && reconnecting) connectionAttemptFailed(error)
                 }
             }
         }
@@ -1347,19 +1344,26 @@ class VideoActivity : ComponentActivity() {
         else -> null
     }
 
-    private fun stopAfterAuthenticationFailure(message: Int?) {
-        stopSession(failed = true, retryAction = R.string.retry_application_selection.takeIf { message == null })
-        if (message != null) {
-            remote.status = message
-            remote.retryLabel = R.string.reregister_mac
+    private fun connectionAttemptFailed(error: Exception) {
+        if (error is HostSessionEndedException || error is HostPermissionException || error is HostSessionInactiveException) {
+            stopAfterFailure(error)
+            return
         }
-    }
-
-    private fun stopAfterConnectionFailure(missingPermission: Boolean) {
+        val registration = registrationError(error)
+        if (registration != null) {
+            stopSession(failed = true, retryAction = R.string.reregister_mac)
+            remote.status = registration
+            return
+        }
+        val message = when {
+            !error.isConnectionFailure() -> R.string.mac_authentication_failed
+            needsLocalNetworkPermission() -> R.string.local_network_connection_failed
+            reconnecting -> return scheduleReconnect(afterFailure = true)
+            else -> R.string.mac_connection_failed
+        }
         recoveryTarget = resumableSelection
-        stopSession(failed = true)
-        remote.status = if (missingPermission) R.string.local_network_connection_failed else R.string.mac_connection_failed
-        remote.retryLabel = R.string.retry_connection
+        stopSession(failed = true, retryAction = R.string.retry_connection)
+        remote.status = message
     }
 
     private fun showProgress(message: Int) {
