@@ -9,7 +9,7 @@ import LiveKitWebRTC
 import XCTest
 @testable import KomadoHost
 
-final class DisplayCaptureTests: XCTestCase {
+final class DisplayCaptureTests: DesktopTestCase {
     @MainActor
     func testWindowMarkerMapsToItsScreenLocation() async throws {
         try await checkWindowMarkerMapsToItsScreenLocation(attachedSheet: false)

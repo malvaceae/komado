@@ -29,7 +29,7 @@ private final class MenuFrameProbe: NSObject, LKRTCVideoRenderer, @unchecked Sen
         return [bytes[0], bytes[1], bytes[2]]
     }
 }
-final class ApplicationInteractionTests: XCTestCase {
+final class ApplicationInteractionTests: DesktopTestCase {
     @MainActor func testMenuAndDialogAreCapturedAndCanBeClicked() async throws {
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { throw XCTSkip("Permissions unavailable") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("komado-menu-" + UUID().uuidString)
@@ -70,8 +70,18 @@ final class ApplicationInteractionTests: XCTestCase {
             app.run(); timer.invalidate()
             """, directory.path]
         helper.standardOutput = FileHandle.nullDevice; helper.standardError = FileHandle.nullDevice
+        var input = try DesktopInput()
+        let prior = NSWorkspace.shared.frontmostApplication
         try helper.run()
-        defer { if helper.isRunning { helper.terminate(); helper.waitUntilExit() } }
+        defer {
+            if helper.isRunning {
+                if input.isIdle, NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier {
+                    _ = prior?.activate(options: [])
+                }
+                helper.terminate()
+                helper.waitUntilExit()
+            }
+        }
         var content: SCShareableContent?
         for _ in 0..<150 {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -92,6 +102,7 @@ final class ApplicationInteractionTests: XCTestCase {
         route.connected()
         let capture = try await DisplayCapture.start(application: app, display: display, source: source, route: route) { _ in }
         defer { Task { try? await capture.stop() } }
+        try input.check()
         FileManager.default.createFile(atPath: openFile.path, contents: Data())
         var menuPoint: CGPoint?
         for _ in 0..<100 {
@@ -128,14 +139,17 @@ final class ApplicationInteractionTests: XCTestCase {
         let x = UInt32(((point.x - bounds.minX) / bounds.width * 1_000_000).rounded())
         let y = UInt32(((point.y - bounds.minY) / bounds.height * 1_000_000).rounded())
         let dispatcher = PointerClickDispatcher()
+        try input.check()
         guard FocusedWindow.processID(at: point) == helper.processIdentifier else { return XCTFail("Menu lost focus") }
         XCTAssertTrue(dispatcher.click(PointerClick(sequence: 1, captureRevision: 1, x: x, y: y, button: .left), geometry: geometry, mapping: mapping, sessionAllowed: true))
+        input.didClick()
         for _ in 0..<50 {
             if FileManager.default.fileExists(atPath: selectedFile.path) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: selectedFile.path), "Menu item should receive the click")
 
+        try input.check()
         FileManager.default.createFile(atPath: dialogFile.path, contents: Data())
         let applicationElement = AXUIElementCreateApplication(helper.processIdentifier)
         var button: AXUIElement?
@@ -161,9 +175,11 @@ final class ApplicationInteractionTests: XCTestCase {
         XCTAssertTrue(dialogVisible, "The dialog must appear in the application video")
         let dialogX = UInt32((dialogSample.x * 1_000_000).rounded())
         let dialogY = UInt32((dialogSample.y * 1_000_000).rounded())
+        try input.check()
         guard FocusedWindow.processID(at: dialogPoint) == helper.processIdentifier else { return XCTFail("Dialog lost focus") }
         XCTAssertTrue(dispatcher.click(PointerClick(sequence: 2, captureRevision: 1, x: dialogX, y: dialogY, button: .left),
                                        geometry: geometry, mapping: mapping, sessionAllowed: true))
+        input.didClick()
         for _ in 0..<50 {
             if FileManager.default.fileExists(atPath: dialogSelectedFile.path) { break }
             try await Task.sleep(for: .milliseconds(100))

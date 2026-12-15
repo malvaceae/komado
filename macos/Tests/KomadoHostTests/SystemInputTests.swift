@@ -5,7 +5,7 @@ import KomadoCore
 import XCTest
 @testable import KomadoHost
 
-final class SystemInputTests: XCTestCase {
+final class SystemInputTests: DesktopTestCase {
     @MainActor
     func testTextDispatcherDeliversUnicodeToOwnWindow() async throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility permission is required") }

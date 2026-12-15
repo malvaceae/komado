@@ -6,6 +6,11 @@ import XCTest
 @testable import KomadoCore
 
 final class WindowCatalogTests: XCTestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_GUI_TESTS"] == "1", "Requires an interactive desktop")
+    }
+
     @MainActor
     func testUntitledStandardWindowIsListedButOverlayIsHidden() async throws {
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {

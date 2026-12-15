@@ -7,7 +7,7 @@ import XCTest
 @testable import KomadoCore
 @testable import KomadoHost
 
-final class WindowActionsTests: XCTestCase {
+final class WindowActionsTests: DesktopTestCase {
     @MainActor func testClosingMovedUntitledWindowUsesTheListedReference() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGDisplayIsActive(CGMainDisplayID()) != 0 else {
             throw XCTSkip("Accessibility, screen capture and an active display are required")

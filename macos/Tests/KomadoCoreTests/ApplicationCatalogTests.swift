@@ -46,6 +46,7 @@ final class ApplicationCatalogTests: XCTestCase {
 
     @MainActor
     func testClosingTheLastWindowMakesTheApplicationUnshareable() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_GUI_TESTS"] == "1", "Requires an interactive desktop")
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission is required") }
         let app = NSApplication.shared
         let policy = app.activationPolicy()

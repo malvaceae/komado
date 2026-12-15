@@ -7,21 +7,11 @@ import XCTest
 @testable import KomadoCore
 @testable import KomadoHost
 
-final class FullscreenWindowTests: XCTestCase {
+final class FullscreenWindowTests: DesktopTestCase {
     @MainActor func testOtherSpaceWindowCanBeSelectedAndActivated() async throws {
-        guard ProcessInfo.processInfo.environment["KOMADO_GUI_TESTS"] == "1" else { throw XCTSkip("Requires an interactive desktop") }
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { throw XCTSkip("Screen capture and accessibility permissions are required") }
         guard let prior = NSWorkspace.shared.frontmostApplication else { throw XCTSkip("A foreground application is required") }
-        let anyInput = CGEventType(rawValue: UInt32.max)!
-        guard CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput) >= 20 else {
-            throw XCTSkip("The user is interacting with the desktop")
-        }
-        var lastInput = CGEventSource.counterForEventType(.hidSystemState, eventType: anyInput)
-        func checkUserActivity() throws {
-            guard CGEventSource.counterForEventType(.hidSystemState, eventType: anyInput) == lastInput else {
-                throw XCTSkip("The user resumed interaction")
-            }
-        }
+        var input = try DesktopInput()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("komado-fullscreen-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         let anchor = Process()
@@ -78,7 +68,7 @@ final class FullscreenWindowTests: XCTestCase {
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
         defer {
-            if CGEventSource.counterForEventType(.hidSystemState, eventType: anyInput) == lastInput,
+            if input.isIdle,
                let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier,
                (helper.isRunning && foreground == helper.processIdentifier) || (anchor.isRunning && foreground == anchor.processIdentifier) {
                 _ = prior.activate(options: [])
@@ -91,26 +81,26 @@ final class FullscreenWindowTests: XCTestCase {
             let deadline = ContinuousClock.now + .seconds(seconds)
             let file = directory.appendingPathComponent(name)
             while !FileManager.default.fileExists(atPath: file.path) {
-                try checkUserActivity()
+                try input.check()
                 guard ContinuousClock.now < deadline else { throw NSError(domain: "The test helper did not produce " + name, code: 1) }
                 try await Task.sleep(for: .milliseconds(100))
             }
         }
         try anchor.run()
         try await waitForMarker("anchor")
-        try checkUserActivity()
+        try input.check()
         try helper.run()
         try await waitForMarker("full")
         let id = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("id"), encoding: .utf8)))
         let normalID = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("normal-id"), encoding: .utf8)))
         let fullscreen = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         XCTAssertTrue(try XCTUnwrap(fullscreen.windows.first { $0.windowID == id }).isOnScreen)
-        try checkUserActivity()
+        try input.check()
         XCTAssertEqual(AXUIElementSetAttributeValue(AXUIElementCreateApplication(anchor.processIdentifier),
                                                      kAXFrontmostAttribute as CFString, kCFBooleanTrue), .success)
         var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         for _ in 0..<50 {
-            try checkUserActivity()
+            try input.check()
             if content.windows.first(where: { $0.windowID == id })?.isOnScreen == false { break }
             try await Task.sleep(for: .milliseconds(100))
             content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -121,12 +111,12 @@ final class FullscreenWindowTests: XCTestCase {
         XCTAssertTrue(listed)
         let retained = try XCTUnwrap(WindowActions.visibleElements(processID: helper.processIdentifier,
                                                                   among: content.windows)[normalID])
-        try checkUserActivity()
+        try input.check()
         let active = try await FocusedWindow.bringOnScreen(window, windows: content.windows)
         let activeWindow = try XCTUnwrap(active)
         XCTAssertTrue(activeWindow.isOnScreen)
         XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, helper.processIdentifier)
-        try checkUserActivity()
+        try input.check()
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let track = factory.videoTrack(with: source, trackId: "fullscreen-test")
@@ -138,7 +128,7 @@ final class FullscreenWindowTests: XCTestCase {
         let capture = try await DisplayCapture.start(window: activeWindow, source: source, route: route) { _ in }
         defer { route.close(); Task { try? await capture.stop() } }
         for _ in 0..<50 {
-            try checkUserActivity()
+            try input.check()
             if capture.frameMapping != nil && frames.value > 0 { break }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -166,12 +156,12 @@ final class FullscreenWindowTests: XCTestCase {
             XCTFail("The test button is not the active click target")
             return
         }
-        try checkUserActivity()
+        try input.check()
         XCTAssertTrue(PointerClickDispatcher().click(click, geometry: geometry, mapping: mapping, sessionAllowed: true))
-        lastInput = CGEventSource.counterForEventType(.hidSystemState, eventType: anyInput)
+        input.didClick()
         try await waitForMarker("clicked", seconds: 3)
 
-        try checkUserActivity()
+        try input.check()
         let otherSpace = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let inactiveNormal = try XCTUnwrap(otherSpace.windows.first { $0.windowID == normalID })
         XCTAssertFalse(inactiveNormal.isOnScreen)

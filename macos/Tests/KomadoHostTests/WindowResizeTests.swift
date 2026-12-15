@@ -5,7 +5,7 @@ import KomadoCore
 import XCTest
 @testable import KomadoHost
 
-final class WindowResizeTests: XCTestCase {
+final class WindowResizeTests: DesktopTestCase {
     @MainActor
     func testResizesOtherProcessAndRestoresFrame() async throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { throw XCTSkip("Accessibility and screen capture permissions are required") }

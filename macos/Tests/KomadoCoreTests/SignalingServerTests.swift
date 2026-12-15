@@ -394,6 +394,79 @@ final class SignalingServerTests: XCTestCase {
         XCTAssertEqual(box.hasService(), found)
     }
 
+    @MainActor private func checkWindowChanges(_ first: ServerTestPeer) async throws {
+        try await first.send(.watchWindows)
+        let watchStarted = try await first.receive()
+        XCTAssertEqual(watchStarted, .windowsWatching)
+        let testTitle = "komado-window-watch-\(UUID().uuidString)"
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        app.setActivationPolicy(.accessory)
+        defer { app.setActivationPolicy(previousPolicy) }
+        var testWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 320, height: 240),
+                                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        testWindow?.isReleasedWhenClosed = false
+        testWindow?.title = testTitle
+        testWindow?.orderBack(nil)
+        defer { testWindow?.close() }
+        let testWindowID = CGWindowID(try XCTUnwrap(testWindow?.windowNumber))
+        let watchTimeout = Task {
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { first.connection.cancel() }
+        }
+        defer { watchTimeout.cancel() }
+        let created = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.title == testTitle } }
+        XCTAssertTrue(created)
+        testWindow?.title = "\(testTitle)-updated"
+        let renamed = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.title == "\(testTitle)-updated" } }
+        XCTAssertTrue(renamed)
+        var frame = try XCTUnwrap(testWindow?.frame)
+        frame.size.width += 80
+        testWindow?.setFrame(frame, display: true)
+        let resized = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.width >= 400 } }
+        XCTAssertTrue(resized)
+        testWindow?.close()
+        testWindow = nil
+        let removedWindow = try await first.awaitWindowChange { !$0.contains { $0.id == testWindowID } }
+        XCTAssertTrue(removedWindow)
+        try await first.send(.stopWatchingWindows)
+        var watchResponse = try await first.receiveWatchMessage()
+        while watchResponse == .windowsChanged { watchResponse = try await first.receiveWatchMessage() }
+        XCTAssertEqual(watchResponse, .windowsWatchStopped)
+        XCTAssertEqual(first.windowIconIDs.filter { $0 == UInt32(ProcessInfo.processInfo.processIdentifier) }.count, 1)
+        watchTimeout.cancel()
+        var closingWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 300, height: 200),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        closingWindow?.isReleasedWhenClosed = false
+        closingWindow?.title = testTitle
+        closingWindow?.orderBack(nil)
+        defer { closingWindow?.close() }
+        let closingID = CGWindowID(try XCTUnwrap(closingWindow?.windowNumber))
+        var offset: UInt16 = 0
+        var listed = false
+        repeat {
+            try await first.send(.listWindows(offset))
+            guard case let .windows(next, values) = try await first.receive() else { return XCTFail("Expected window list") }
+            listed = listed || values.contains { $0.id == closingID }
+            offset = next
+        } while offset != 0
+        XCTAssertTrue(listed)
+        closingWindow?.close()
+        closingWindow = nil
+        for _ in 0..<30 {
+            if try await !WindowCatalog.all().contains(where: { $0.info.id == closingID }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await first.send(.startWindow(closingID))
+        let missing = try await first.receive()
+        XCTAssertEqual(missing, .targetUnavailable)
+        try await first.send(.windowAction(closingID, .close))
+        let failedAction = try await first.receive()
+        XCTAssertEqual(failedAction, .windowActionResult(closingID, false))
+        try await first.send(.listWindows(0))
+        guard case .windows = try await first.receive() else { return XCTFail("Expected a refreshed window list") }
+    }
+
     @MainActor func testLocalServerPairsAndAuthenticatesAgain() async throws {
         guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { throw XCTSkip("Display selection requires an active display") }
         let box = ServerTestBox(), pathReady = expectation(description: "network path")
@@ -556,76 +629,9 @@ final class SignalingServerTests: XCTestCase {
             }
             offset = next
         } while offset != 0
-        try await first.send(.watchWindows)
-        let watchStarted = try await first.receive()
-        XCTAssertEqual(watchStarted, .windowsWatching)
-        let testTitle = "komado-window-watch-\(UUID().uuidString)"
-        let app = NSApplication.shared
-        let previousPolicy = app.activationPolicy()
-        app.setActivationPolicy(.accessory)
-        defer { app.setActivationPolicy(previousPolicy) }
-        var testWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 320, height: 240),
-                                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        testWindow?.isReleasedWhenClosed = false
-        testWindow?.title = testTitle
-        testWindow?.orderBack(nil)
-        defer { testWindow?.close() }
-        let testWindowID = CGWindowID(try XCTUnwrap(testWindow?.windowNumber))
-        let watchTimeout = Task {
-            try? await Task.sleep(for: .seconds(20))
-            if !Task.isCancelled { first.connection.cancel() }
+        if ProcessInfo.processInfo.environment["KOMADO_GUI_TESTS"] == "1" {
+            try await checkWindowChanges(first)
         }
-        defer { watchTimeout.cancel() }
-        let created = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.title == testTitle } }
-        XCTAssertTrue(created)
-        testWindow?.title = "\(testTitle)-updated"
-        let renamed = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.title == "\(testTitle)-updated" } }
-        XCTAssertTrue(renamed)
-        var frame = try XCTUnwrap(testWindow?.frame)
-        frame.size.width += 80
-        testWindow?.setFrame(frame, display: true)
-        let resized = try await first.awaitWindowChange { $0.contains { $0.id == testWindowID && $0.width >= 400 } }
-        XCTAssertTrue(resized)
-        testWindow?.close()
-        testWindow = nil
-        let removedWindow = try await first.awaitWindowChange { !$0.contains { $0.id == testWindowID } }
-        XCTAssertTrue(removedWindow)
-        try await first.send(.stopWatchingWindows)
-        var watchResponse = try await first.receiveWatchMessage()
-        while watchResponse == .windowsChanged { watchResponse = try await first.receiveWatchMessage() }
-        XCTAssertEqual(watchResponse, .windowsWatchStopped)
-        XCTAssertEqual(first.windowIconIDs.filter { $0 == UInt32(ProcessInfo.processInfo.processIdentifier) }.count, 1)
-        watchTimeout.cancel()
-        var closingWindow: NSWindow? = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 300, height: 200),
-                                     styleMask: [.titled], backing: .buffered, defer: false)
-        closingWindow?.isReleasedWhenClosed = false
-        closingWindow?.title = testTitle
-        closingWindow?.orderBack(nil)
-        defer { closingWindow?.close() }
-        let closingID = CGWindowID(try XCTUnwrap(closingWindow?.windowNumber))
-        offset = 0
-        var listed = false
-        repeat {
-            try await first.send(.listWindows(offset))
-            guard case let .windows(next, values) = try await first.receive() else { return XCTFail("Expected window list") }
-            listed = listed || values.contains { $0.id == closingID }
-            offset = next
-        } while offset != 0
-        XCTAssertTrue(listed)
-        closingWindow?.close()
-        closingWindow = nil
-        for _ in 0..<30 {
-            if try await !WindowCatalog.all().contains(where: { $0.info.id == closingID }) { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try await first.send(.startWindow(closingID))
-        let missing = try await first.receive()
-        XCTAssertEqual(missing, .targetUnavailable)
-        try await first.send(.windowAction(closingID, .close))
-        let failedAction = try await first.receive()
-        XCTAssertEqual(failedAction, .windowActionResult(closingID, false))
-        try await first.send(.listWindows(0))
-        guard case .windows = try await first.receive() else { return XCTFail("Expected a refreshed window list") }
         let localCandidate = "a=candidate:1 1 udp 1 \(address) 54321 typ host\r\n"
         let otherCandidate = "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n"
         let offer = "v=0\r\ns=offer\r\nc=IN IP4 192.0.2.5\r\n" + localCandidate + otherCandidate
