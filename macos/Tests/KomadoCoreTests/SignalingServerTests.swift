@@ -549,7 +549,7 @@ final class SignalingServerTests: XCTestCase {
         await fulfillment(of: [listening], timeout: 10)
         let port = try XCTUnwrap(box.getPort()).asPort()
         do {
-            try await server.sendOffer("v=0\r\n")
+            try await server.sendOffer("v=0\r\n", sessionID: UUID())
             XCTFail("Offer must not be sent without an authenticated connection")
         } catch { }
         let key = P256.Signing.PrivateKey()
@@ -637,7 +637,7 @@ final class SignalingServerTests: XCTestCase {
         let offer = "v=0\r\ns=offer\r\nc=IN IP4 192.0.2.5\r\n" + localCandidate + otherCandidate
         let answer = "v=0\r\ns=answer\r\n"
         do {
-            try await server.sendOffer(offer)
+            try await server.sendOffer(offer, sessionID: try XCTUnwrap(box.getLastAuthenticated()))
             XCTFail("Offer must wait for an explicit media request")
         } catch { }
         try await first.send(.startMedia)
@@ -654,7 +654,7 @@ final class SignalingServerTests: XCTestCase {
             XCTFail("An old connection must not affect the active session")
         } catch { }
         do {
-            try await server.sendOffer("invalid SDP")
+            try await server.sendOffer("invalid SDP", sessionID: currentConnection)
             XCTFail("Invalid SDP must be rejected")
         } catch { }
         try await server.sendOffer(offer, sessionID: currentConnection)
@@ -664,7 +664,7 @@ final class SignalingServerTests: XCTestCase {
         await fulfillment(of: [answerReceived], timeout: 10)
         XCTAssertEqual(box.getAnswer(), answer)
         do {
-            try await server.sendOffer(offer)
+            try await server.sendOffer(offer, sessionID: currentConnection)
             XCTFail("A second offer must not be accepted")
         } catch { }
         try await server.sendCaptureNotice(.captureChanged, sessionID: currentConnection)

@@ -185,8 +185,8 @@ public actor SignalingServer {
         publishListeners(failed: failed && listeners.isEmpty)
     }
 
-    public func sendOffer(_ sdp: String, sessionID: UUID? = nil) async throws {
-        guard let current = active, !stopped, sessionID == nil || sessionID == current.id else { throw ServerError.noConnection }
+    public func sendOffer(_ sdp: String, sessionID: UUID) async throws {
+        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
         try await current.session.sendOffer(sdp)
     }
 
