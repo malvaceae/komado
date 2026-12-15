@@ -43,7 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HostHome() {
-        val compact = LocalConfiguration.current.screenHeightDp < 480
+        val compact = LocalWindowInfo.current.containerDpSize.height < 480.dp
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 8.dp else 24.dp),
@@ -241,8 +241,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeDialogs() {
-        val configuration = LocalConfiguration.current
-        val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+        val shortLandscape = LocalWindowInfo.current.containerDpSize.isShortLandscape
         val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
         val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
         val registrationState = registration.state

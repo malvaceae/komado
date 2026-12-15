@@ -1,14 +1,14 @@
 package me.mallows.komado
 
-import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,11 +36,11 @@ class CompactSelectionTest {
         val launch: () -> Unit = { selected.add(R.string.launch_application) }
         val desktop: () -> Unit = { selected.add(R.string.open_desktop) }
         compose.setContent {
-            val configuration = Configuration(LocalConfiguration.current).apply {
-                screenWidthDp = 640
-                screenHeightDp = 144
+            val windowInfo = LocalWindowInfo.current
+            val compact = object : WindowInfo by windowInfo {
+                override val containerDpSize = DpSize(640.dp, 144.dp)
             }
-            CompositionLocalProvider(LocalConfiguration provides configuration,
+            CompositionLocalProvider(LocalWindowInfo provides compact,
                 LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 KomadoTheme {
                     Box(Modifier.fillMaxWidth().height(144.dp)) {

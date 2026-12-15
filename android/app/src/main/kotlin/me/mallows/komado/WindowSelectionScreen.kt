@@ -19,7 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -52,8 +52,7 @@ internal fun WindowSelectionScreen(
     onWindow: (WindowInfo) -> Unit,
     onWindowAction: (WindowInfo, WindowAction) -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-    val configuration = LocalConfiguration.current
-    val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+    val shortLandscape = LocalWindowInfo.current.containerDpSize.isShortLandscape
     val compact = shortLandscape || maxHeight < 480.dp
     val condensed = if (shortLandscape) maxHeight < 240.dp else maxHeight < 320.dp
     val density = LocalDensity.current

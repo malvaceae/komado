@@ -46,7 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -94,8 +94,7 @@ internal fun ApplicationSelectionScreen(
     onApplication: (ApplicationInfo) -> Unit,
     onIcon: (ApplicationInfo) -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-    val configuration = LocalConfiguration.current
-    val shortLandscape = configuration.screenHeightDp < 480 && configuration.screenWidthDp > configuration.screenHeightDp
+    val shortLandscape = LocalWindowInfo.current.containerDpSize.isShortLandscape
     val condensed = if (shortLandscape) maxHeight < 240.dp else maxHeight < 320.dp
     val largeText = LocalDensity.current.fontScale >= 1.5f
     val keyboard = LocalSoftwareKeyboardController.current

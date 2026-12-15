@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-import android.content.res.Configuration
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -64,7 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -155,9 +154,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val shortcutOpen = canSendInput && modifiers != 0
     val showRecovery = state.ended
     val showReturnToMacs = showRecovery && state.retryLabel == null
-    val configuration = LocalConfiguration.current
-    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val shortLandscape = landscape && configuration.screenHeightDp < 480
+    val size = LocalWindowInfo.current.containerDpSize
+    val landscape = size.width > size.height
+    val shortLandscape = size.isShortLandscape
     val root = LocalView.current.rootView
     var imeVisible by remember(root) { mutableStateOf(false) }
     DisposableEffect(root) {

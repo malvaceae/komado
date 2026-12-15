@@ -9,6 +9,10 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+
+internal val DpSize.isShortLandscape get() = height < 480.dp && width > height
 
 @Composable
 fun KomadoTheme(content: @Composable () -> Unit) {
