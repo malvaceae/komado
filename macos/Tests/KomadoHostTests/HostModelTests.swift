@@ -7,6 +7,24 @@ import XCTest
 
 final class HostModelTests: XCTestCase {
     @MainActor
+    func testListenerFailureCanRecoverWithoutRestartingTheServer() {
+        let endpoint = PairingEndpoint(interfaceName: "en0", address: "192.0.2.1", port: 48365)
+        var state = HostModel.ListenerState.ready([endpoint])
+        state.update(endpoints: [], failed: true)
+        XCTAssertEqual(state, .failed)
+        state.update(endpoints: [], failed: false)
+        XCTAssertEqual(state, .starting)
+        state.update(endpoints: [endpoint], failed: false)
+        XCTAssertEqual(state, .ready([endpoint]))
+        state = .waitingForNetwork
+        state.update(endpoints: [], failed: true)
+        XCTAssertEqual(state, .waitingForNetwork)
+        state = .stopped
+        state.update(endpoints: [endpoint], failed: false)
+        XCTAssertEqual(state, .stopped)
+    }
+
+    @MainActor
     func testEnablingListeningBeforeTheNetworkAppearsCanBeCanceled() async throws {
         let service = "me.mallows.komado.test.offline.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))

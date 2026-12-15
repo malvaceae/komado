@@ -9,11 +9,7 @@ struct KomadoHostApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            if model.connectedDevice != nil { Text("接続中") }
-            else if model.waitingForNetwork { Text("ネットワーク接続待ち") }
-            else if model.connectionsThrottled { Text("接続受付を一時停止中") }
-            else if model.running { Text(model.ready ? "接続待機中" : "準備中") }
-            else { Text(model.restoreListening ? "接続の再開待ち" : "停止中") }
+            Text(model.connectionStatus)
             if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
             if model.controllingScreen { Text("端末から操作中") }
             if let device = model.connectedDevice { Text("接続中: \(device.name)") }
@@ -22,6 +18,9 @@ struct KomadoHostApp: App {
                 model.refresh()
                 openWindow(id: "host")
                 NSApp.activate(ignoringOtherApps: true)
+            }
+            if model.canRetryListening {
+                Button("接続の受付を再試行") { Task { await model.start() } }.disabled(model.busy)
             }
             if model.running || model.restoreListening {
                 if model.connectedDevice != nil {
@@ -44,6 +43,40 @@ struct KomadoHostApp: App {
                 .frame(minWidth: 520, minHeight: 480)
                 .onAppear { model.refresh() }
         }
+    }
+}
+
+private extension HostModel {
+    var connectionStatus: String {
+        if connectedDevice != nil { return "端末と接続中" }
+        if connectionsThrottled { return "接続受付を一時停止中" }
+        switch listenerState {
+        case .stopped: return restoreListening ? "接続の再開待ち" : "停止中"
+        case .starting: return "準備中"
+        case .waitingForNetwork: return "ネットワーク接続待ち"
+        case .failed: return "接続の受付に失敗"
+        case .ready: return "接続待機中"
+        }
+    }
+
+    var connectionDetail: String {
+        if let device = connectedDevice { return "\(device.name)が接続中です。受付をオフにすると接続も切断されます。" }
+        if connectionsThrottled { return "接続の試行が多いため、しばらくしてから自動で受付を再開します。" }
+        switch listenerState {
+        case .stopped: return restoreListening ? "接続の準備をしています。" : "接続を受け付けていません。"
+        case .starting: return "接続の準備をしています。"
+        case .waitingForNetwork: return "ネットワークにつながると接続を受け付けます。"
+        case .failed: return "ネットワークとポートを確認し、接続の受付を再試行してください。"
+        case .ready: return "登録済みの端末からの接続を待っています。"
+        }
+    }
+
+    var addDeviceHelp: String {
+        if connectedDevice != nil { return "接続中の端末を切断すると、新しい端末を追加できます。" }
+        if canIssueInvitation { return "接続する端末でQRコードを読み取ります。" }
+        if busy { return "処理が終わるまでお待ちください。" }
+        if !restoreListening { return "接続の受付をオンにしてください。" }
+        return connectionDetail
     }
 }
 
@@ -70,7 +103,7 @@ private struct HostView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 360)
-            if let error = model.error, !model.waitingForNetwork {
+            if let error = model.error {
                 Text(error.rawValue).foregroundStyle(.red)
             }
             ScrollView {
@@ -133,12 +166,12 @@ private struct HostView: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "desktopcomputer")
                         .font(.title2)
-                        .foregroundStyle(model.running && !model.connectionsThrottled ? Color.green : Color.secondary)
+                        .foregroundStyle(model.ready && !model.connectionsThrottled ? Color.green : Color.secondary)
                         .frame(width: 40, height: 40)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(connectionStatus).font(.headline)
-                        Text(connectionDetail).foregroundStyle(.secondary)
+                        Text(model.connectionStatus).font(.headline)
+                        Text(model.connectionDetail).foregroundStyle(.secondary)
                         if model.sharingScreen {
                             Label {
                                 Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")")
@@ -167,7 +200,7 @@ private struct HostView: View {
                 Text("このMacの確認情報を読み込めませんでした。キーチェーンを確認してください。情報が失われた場合は、設定からペアリングをリセットできます。")
                     .foregroundStyle(.red)
             }
-            if model.restoreListening && !model.running && !model.waitingForNetwork {
+            if model.canRetryListening {
                 Button("接続の受付を再試行") { Task { await model.start() } }
                     .disabled(model.busy || !model.networkReady || model.fingerprint == nil)
             }
@@ -226,23 +259,6 @@ private struct HostView: View {
                 }
             }
         }
-    }
-
-    private var connectionStatus: String {
-        if model.connectedDevice != nil { return "端末と接続中" }
-        if model.waitingForNetwork { return "ネットワーク接続待ち" }
-        if model.connectionsThrottled { return "接続受付を一時停止中" }
-        if model.running { return model.ready ? "接続待機中" : "準備中" }
-        return model.restoreListening ? "接続の再開待ち" : "停止中"
-    }
-
-    private var connectionDetail: String {
-        if let device = model.connectedDevice { return "\(device.name)が接続中です。受付をオフにすると接続も切断されます。" }
-        if model.waitingForNetwork { return "ネットワークにつながると接続を受け付けます。" }
-        if model.connectionsThrottled { return "接続の試行が多いため、しばらくしてから自動で受付を再開します。" }
-        if model.running && model.ready { return "登録済みの端末からの接続を待っています。" }
-        if model.running || model.restoreListening { return "接続の準備をしています。" }
-        return "接続を受け付けていません。"
     }
 
     private func permissionRow(_ title: String, symbol: String, description: String, allowed: Bool, action: @escaping () -> Void) -> some View {
@@ -348,15 +364,14 @@ private struct HostView: View {
         }
         .buttonStyle(.borderedProminent)
         .disabled(!model.canIssueInvitation)
-        .help(model.connectionsThrottled ? connectionDetail
-            : (model.ready ? "接続する端末でQRコードを読み取ります" : "接続の受付をオンにしてください"))
+        .help(model.addDeviceHelp)
     }
 
     private var pairingSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("端末を追加").font(.title2.bold())
             if !model.ready || model.connectionsThrottled {
-                Text(model.error == .listener ? HostError.listener.rawValue : connectionDetail)
+                Text(model.connectionDetail)
                     .foregroundStyle(.secondary)
             } else if let invitation = model.invitation, let image = pairingImage(invitation: invitation) {
                 Text("接続する端末のKomadoでQRコードを読み取ってください。")

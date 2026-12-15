@@ -22,7 +22,7 @@ enum HostError: String {
     case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
     case identityMissing = "先にこのMacの確認情報を作成してください。"
     case pairingReset = "ペアリングをリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
-    case listener = "接続の待ち受けを開始できませんでした。ネットワークとポートを確認してください。"
+    case identityReset = "端末の登録は解除されましたが、このMacの確認情報を更新できませんでした。キーチェーンを確認し、設定からペアリングをもう一度リセットしてください。"
     case invitation = "ペアリング情報を作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
     case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
@@ -35,15 +35,30 @@ final class HostModel: ObservableObject {
     @Published private(set) var devices: [PairedDevice] = []
     @Published private(set) var identityError = false
     @Published private(set) var devicesError = false
-    @Published private(set) var running = false {
+    enum ListenerState: Equatable {
+        case stopped, starting, waitingForNetwork, failed, ready([PairingEndpoint])
+
+        mutating func update(endpoints: [PairingEndpoint], failed: Bool) {
+            guard self != .waitingForNetwork, self != .stopped else { return }
+            if !endpoints.isEmpty { self = .ready(endpoints) }
+            else { self = failed ? .failed : .starting }
+        }
+    }
+
+    @Published private(set) var listenerState: ListenerState = .stopped {
         didSet { updateWaitingSleepActivity() }
     }
     @Published private(set) var restoreListening: Bool
-    @Published private(set) var ready = false
     @Published private(set) var connectionsThrottled = false
-    @Published private(set) var waitingForNetwork = false
     @Published private(set) var busy = false
-    @Published private(set) var pairingEndpoints: [PairingEndpoint] = []
+    var running: Bool { server != nil }
+    var waitingForNetwork: Bool { listenerState == .waitingForNetwork }
+    var pairingEndpoints: [PairingEndpoint] {
+        if case let .ready(endpoints) = listenerState { return endpoints }
+        return []
+    }
+    var ready: Bool { !pairingEndpoints.isEmpty }
+    var canRetryListening: Bool { restoreListening && listenerState == .failed }
     @Published private(set) var connectedDevice: PairedDevice?
     @Published private(set) var sharingScreen = false
     @Published private(set) var sharingWindow = false
@@ -94,7 +109,7 @@ final class HostModel: ObservableObject {
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "me.mallows.komado.path")
     private var interfaces: [NWInterface] = []
-    private var server: SignalingServer?
+    @Published private var server: SignalingServer?
     private var generation = UUID()
     private var invitationGeneration = UUID()
     private var invitationExpiry: Task<Void, Never>?
@@ -182,7 +197,7 @@ final class HostModel: ObservableObject {
     }
 
     private func updateWaitingSleepActivity() {
-        if running && keepAwakeWhileListening {
+        if ready && keepAwakeWhileListening {
             if waitingSleepActivity == nil { waitingSleepActivity = IdleSleepActivity(reason: "Komado waiting for connections") }
         } else {
             waitingSleepActivity?.end()
@@ -244,22 +259,26 @@ final class HostModel: ObservableObject {
         busy = true
         defer { busy = false }
         await stop()
+        defer { refresh() }
+        do { try registry.removeAll() }
+        catch { self.error = .pairingReset; return }
         do {
-            try registry.removeAll()
             _ = try identityStore.replace()
             error = nil
         } catch {
-            self.error = .pairingReset
+            self.error = .identityReset
         }
-        refresh()
     }
 
     func start() async {
-        guard !running && !busy else { return }
+        guard !busy, !running || canRetryListening else { return }
         busy = true
         defer { busy = false }
+        if let server {
+            await updateListeners(on: server)
+            return
+        }
         error = nil
-        waitingForNetwork = false
         do {
             guard let identity = try identityStore.load() else {
                 error = .identityMissing
@@ -267,9 +286,10 @@ final class HostModel: ObservableObject {
             }
             restoreListening = true
             settings.set(true, forKey: Self.restoreListeningKey)
+            listenerState = .starting
             let selected = try selectBindings()
             guard !selected.isEmpty else {
-                waitingForNetwork = true
+                listenerState = .waitingForNetwork
                 return
             }
             let run = UUID()
@@ -280,18 +300,14 @@ final class HostModel: ObservableObject {
             }
             generation = run
             listenerRevision = 0
-            pairingEndpoints = []
             connectedDevice = nil
             connectedSession = nil
-            ready = false
-            running = true
             server = newServer
             try await newServer.start()
         } catch {
-            running = false
-            ready = false
             server = nil
-            self.error = .listener
+            if listenerState == .starting { listenerState = .failed }
+            else { identityError = true }
         }
     }
 
@@ -307,9 +323,8 @@ final class HostModel: ObservableObject {
 
     private func stopListening() async {
         restoreListening = false
-        waitingForNetwork = false
+        listenerState = .stopped
         mediaPreparationID = nil
-        if error == .listener { error = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
         let peer = mediaSession
@@ -321,10 +336,7 @@ final class HostModel: ObservableObject {
         await current?.setResumeDeviceID(nil)
         generation = UUID()
         server = nil
-        running = false
-        ready = false
         connectionsThrottled = false
-        pairingEndpoints = []
         connectedDevice = nil
         connectedSession = nil
         invalidateInvitation()
@@ -422,6 +434,7 @@ final class HostModel: ObservableObject {
         do {
             if let server { _ = try await server.removeDevice(id: device.id) }
             else { _ = try await authentication.removeDevice(id: device.id) }
+            if error == .deviceRemoval { error = nil }
             refresh()
         } catch {
             self.error = .deviceRemoval
@@ -435,9 +448,16 @@ final class HostModel: ObservableObject {
             await start()
             return
         }
-        guard running, let server else { return }
-        guard let available = try? selectBindings() else { return }
-        waitingForNetwork = restoreListening && available.isEmpty
+        if let server { await updateListeners(on: server) }
+    }
+
+    private func updateListeners(on server: SignalingServer) async {
+        guard let available = try? selectBindings() else {
+            if !ready { listenerState = .failed }
+            return
+        }
+        if available.isEmpty { listenerState = .waitingForNetwork }
+        else if !ready { listenerState = .starting }
         await server.updateListeners(available)
     }
 
@@ -474,10 +494,9 @@ final class HostModel: ObservableObject {
         case let .listenersChanged(revision, endpoints, failed):
             guard revision > listenerRevision else { return }
             listenerRevision = revision
-            pairingEndpoints = endpoints.map { PairingEndpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.port) }
-            ready = !pairingEndpoints.isEmpty
-            if failed { error = .listener }
-            else if ready && error == .listener { error = nil }
+            listenerState.update(endpoints: endpoints.map {
+                PairingEndpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.port)
+            }, failed: failed)
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device
@@ -511,8 +530,8 @@ final class HostModel: ObservableObject {
         case let .connectionThrottlingChanged(active): connectionsThrottled = active
         case .stopped:
             mediaPreparationID = nil
-            running = false
-            ready = false
+            server = nil
+            listenerState = .stopped
             connectionsThrottled = false
         }
     }
