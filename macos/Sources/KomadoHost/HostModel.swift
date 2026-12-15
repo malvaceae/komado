@@ -160,7 +160,7 @@ final class HostModel: ObservableObject {
     private var dragDispatcher: PointerDragDispatcher?
     private var moveDispatcher: PointerMoveDispatcher?
     private var lastHandledControlSequence: UInt64 = 0
-    private var discardingTextBatch = false
+    private var textBatch = KeyboardTextBatch.idle
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
@@ -1168,7 +1168,7 @@ final class HostModel: ObservableObject {
             // 別のクリックの押下と解放をドラッグ中のボタンに混ぜない。
             return
         }
-        if let confirmedText, discardingTextBatch {
+        if let confirmedText, case .discarding = textBatch {
             rejectText(confirmedText, route: route, id: id)
             return
         }
@@ -1281,14 +1281,13 @@ final class HostModel: ObservableObject {
                     if confirmedText == nil { dragDispatcher?.cancel() }
                     return
                 }
-            }
-            switch input {
-            case .text, .key:
-                guard controlApplication != nil || FocusedWindow.isOnDisplay(bounds, resolveMenu: confirmedText == nil) else {
+            } else if confirmedText != nil || input.isKey {
+                guard let focused = FocusedWindow.snapshot(resolveAttachedSheet: confirmedText != nil, resolveMenu: confirmedText == nil),
+                      bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY)) else {
                     rejectUnfocusedKeyboard(input, route: route, id: id)
                     return
                 }
-            case .click, .scroll, .drag, .move, .clipboard: break
+                if confirmedText != nil { textWindow = (focused.element, focused.resolvedSheet) }
             }
         }
         // 座標情報が欠けていても、共有先の消失は先に処理する。
@@ -1303,11 +1302,12 @@ final class HostModel: ObservableObject {
             switch (input, mapping) {
             case let (.click(click), mapping?): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
             case let (.text(text), _):
-                if let textWindow {
-                    let inserted = FocusedWindow.replaceSelectedText(text.text, of: textWindow.element,
-                                                                    sheetOnly: controlWindow == nil || textWindow.resolvedSheet)
-                    textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
-                }
+                guard let textWindow else { textInserted = false; break }
+                let field = FocusedWindow.focusedField(in: textWindow.element)
+                guard textBatch.accepts(text, window: textWindow.element, field: field) else { textInserted = false; break }
+                let inserted = FocusedWindow.replaceSelectedText(text.text, of: textWindow.element, field: field,
+                                                                sheetOnly: controlWindow == nil || textWindow.resolvedSheet)
+                textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
                 textPosted = textInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
             case let (.key(key), _):
                 let post: ((CGEvent) -> Void)?
@@ -1354,7 +1354,7 @@ final class HostModel: ObservableObject {
         var sent = false
         route.whileConnected {
             // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
-            discardingTextBatch = !text.isLastChunk
+            textBatch = text.isLastChunk ? .idle : .discarding
             lastHandledControlSequence = text.sequence
             sent = mediaSession?.sendTextResult(.init(sequence: text.sequence, status: .rejected)) == true
         }
@@ -1395,7 +1395,7 @@ final class HostModel: ObservableObject {
         dragDispatcher = nil
         moveDispatcher = nil
         lastHandledControlSequence = 0
-        discardingTextBatch = false
+        textBatch = .idle
         clipboardTransfer.reset()
         captureDisplay = nil
         captureInvalidated = false

@@ -1,9 +1,33 @@
+import ApplicationServices
 import CoreGraphics
 import KomadoCore
 import XCTest
 @testable import KomadoHost
 
 final class KeyboardTextDispatcherTests: XCTestCase {
+    func testLongInputKeepsItsOriginalWindowAndFieldUntilTheLastChunk() {
+        let window = AXUIElementCreateApplication(1)
+        let otherWindow = AXUIElementCreateApplication(2)
+        let first = AXUIElementCreateApplication(3)
+        let second = AXUIElementCreateApplication(4)
+        let more = KeyboardText(sequence: 1, captureRevision: 1, text: "あ", isLastChunk: false)
+        let last = KeyboardText(sequence: 2, captureRevision: 1, text: "い")
+        var batch = KeyboardTextBatch.idle
+
+        XCTAssertTrue(batch.accepts(more, window: window, field: first))
+        XCTAssertTrue(batch.accepts(last, window: window, field: first))
+        XCTAssertTrue(batch.accepts(more, window: window, field: first))
+        XCTAssertFalse(batch.accepts(more, window: window, field: second))
+        XCTAssertFalse(batch.accepts(last, window: window, field: first))
+        XCTAssertTrue(batch.accepts(more, window: window, field: second))
+        XCTAssertFalse(batch.accepts(last, window: otherWindow, field: second))
+        XCTAssertTrue(batch.accepts(more, window: window, field: second))
+        XCTAssertFalse(batch.accepts(last, window: window, field: nil))
+        XCTAssertFalse(batch.accepts(more, window: window, field: nil))
+        XCTAssertFalse(batch.accepts(last, window: window, field: second))
+        XCTAssertTrue(batch.accepts(last, window: window, field: nil))
+    }
+
     @MainActor
     func testUnicodeEventsAndSafetyChecks() {
         var trusted = false

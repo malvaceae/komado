@@ -38,3 +38,25 @@ final class KeyboardTextDispatcher {
 
     func close() { closed = true }
 }
+
+enum KeyboardTextBatch {
+    case idle
+    case sending(window: AXUIElement, field: AXUIElement)
+    case discarding
+
+    mutating func accepts(_ input: KeyboardText, window: AXUIElement, field: AXUIElement?) -> Bool {
+        let allowed: Bool
+        switch self {
+        case .idle:
+            allowed = input.isLastChunk || field != nil
+        case let .sending(originalWindow, originalField):
+            allowed = CFEqual(window, originalWindow) && field.map { CFEqual($0, originalField) } == true
+        case .discarding:
+            allowed = false
+        }
+        if input.isLastChunk { self = .idle }
+        else if allowed, let field { self = .sending(window: window, field: field) }
+        else { self = .discarding }
+        return allowed
+    }
+}

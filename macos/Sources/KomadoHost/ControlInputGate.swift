@@ -23,6 +23,11 @@ enum ControlInput: Equatable, Sendable {
     var sequence: UInt64 {
         switch self { case let .click(value): value.sequence; case let .text(value): value.sequence; case let .key(value): value.sequence; case let .scroll(value): value.sequence; case let .drag(value): value.sequence; case let .move(value): value.sequence; case let .clipboard(value): value.sequence }
     }
+    var isKey: Bool {
+        if case .key = self { return true }
+        return false
+    }
+
     var captureRevision: UInt64 {
         switch self { case let .click(value): value.captureRevision; case let .text(value): value.captureRevision; case let .key(value): value.captureRevision; case let .scroll(value): value.captureRevision; case let .drag(value): value.captureRevision; case let .move(value): value.captureRevision; case let .clipboard(value): value.captureRevision }
     }
