@@ -260,6 +260,31 @@ class MainActivityComposeTest {
         assertTrue(HostStore(activity).load().all { it.id in before })
     }
 
+    @Test fun changingTheMacIdentityRequiresConfirmationEvenAfterRecreation() {
+        TestTlsServer().use { server ->
+            val store = HostStore(compose.activity)
+            val pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}")
+            val host = Host(UUID.randomUUID().toString(), "Original Mac", "registered.local", pairing = pairing)
+            val invitation = PairingInvitation("Other Mac", "127.0.0.1", server.listener.localPort,
+                server.fingerprint.hex(), "CD".repeat(32))
+            assertTrue(store.add(host))
+            createdHosts.add(host.id)
+            val key = DeviceSigningKey(pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            val scenario = compose.activityRule.scenario
+            scenario.onActivity { activity ->
+                androidx.lifecycle.ViewModelProvider(activity)[MacRegistration::class.java].start(invitation, host)
+            }
+            scenario.recreate()
+            compose.onNodeWithText(compose.activity.getString(R.string.replace_registration_title)).assertIsDisplayed()
+            compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
+            server.listener.soTimeout = 1_000
+            assertThrows(SocketTimeoutException::class.java) { server.listener.accept().close() }
+            assertEquals(host, store.load().single { it.id == host.id })
+            assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
+        }
+    }
+
     @Test fun scanningAnAlreadyRegisteredMacKeepsTheExistingRegistration() {
         TestTlsServer().use { server ->
             val store = HostStore(compose.activity)

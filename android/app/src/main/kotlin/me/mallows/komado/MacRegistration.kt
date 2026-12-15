@@ -18,16 +18,30 @@ import me.mallows.komado.security.DeviceSigningKey
 import java.util.UUID
 
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
-    enum class State { REGISTERING, REGISTERED, ALREADY_REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
+    enum class State { CONFIRM_REPLACEMENT, REGISTERING, REGISTERED, ALREADY_REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
 
     private data class Request(val invitation: PairingInvitation, val replacing: Host?)
     private var pending: Request? = null
+    val replacingHost get() = pending?.replacing
+    val scannedName get() = pending?.invitation?.name
+    val scannedEndpoint get() = pending?.invitation?.let { HostEndpoint(it.host, it.port) }
     var state by mutableStateOf<State?>(null)
         private set
 
     fun start(invitation: PairingInvitation, replacing: Host? = null) {
         if (state != null) return
-        val request = Request(invitation, replacing)
+        pending = Request(invitation, replacing)
+        if (replacing != null && replacing.pairing?.fingerprint != invitation.fingerprint) {
+            state = State.CONFIRM_REPLACEMENT
+        } else registerPending()
+    }
+
+    fun confirmReplacement() {
+        if (state == State.CONFIRM_REPLACEMENT) registerPending()
+    }
+
+    private fun registerPending() {
+        val request = pending ?: return
         state = State.REGISTERING
         viewModelScope.launch {
             val result = registrationLock.withLock { withContext(Dispatchers.IO) { register(request) } }
@@ -42,9 +56,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     }
 
     fun retry() {
-        val request = pending ?: return
-        acknowledgeResult()
-        start(request.invitation, request.replacing)
+        if (state == State.NETWORK_PERMISSION_REQUIRED || state == State.CONNECTION_UNAVAILABLE) registerPending()
     }
 
     fun acknowledgeResult() {

@@ -213,6 +213,31 @@ class MainActivity : ComponentActivity() {
         val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
         val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
         val registrationState = registration.state
+        if (registrationState == MacRegistration.State.CONFIRM_REPLACEMENT) {
+            val original = requireNotNull(registration.replacingHost)
+            val cancel = {
+                replacingHostId = null
+                registration.acknowledgeResult()
+            }
+            AlertDialog(
+                onDismissRequest = cancel,
+                title = { Text(stringResource(R.string.replace_registration_title)) },
+                text = {
+                    Text(stringResource(R.string.replace_registration_message, original.name, original.displayAddress,
+                        registration.scannedName.orEmpty(), requireNotNull(registration.scannedEndpoint).displayAddress),
+                        modifier = Modifier.verticalScroll(rememberScrollState()))
+                },
+                confirmButton = {
+                    TextButton(onClick = registration::confirmReplacement) {
+                        Text(stringResource(R.string.replace_registration), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = { TextButton(onClick = cancel) { Text(stringResource(R.string.cancel)) } },
+                modifier = dialogModifier,
+                properties = dialogProperties,
+            )
+            return
+        }
         if (registrationState == MacRegistration.State.NETWORK_PERMISSION_REQUIRED ||
             registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE || registrationState == MacRegistration.State.FAILED) {
             val (message, actionLabel) = when (registrationState) {
@@ -255,10 +280,7 @@ class MainActivity : ComponentActivity() {
                             if (index > 0) HorizontalDivider()
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text(host.name, style = MaterialTheme.typography.titleMedium)
-                                val endpoint = host.lastConnectedEndpoint ?: host.endpoint
-                                val address = endpoint.address.removeSurrounding("[", "]")
-                                Text(if (':' in address) "[$address]:${endpoint.port}" else "$address:${endpoint.port}",
-                                    style = MaterialTheme.typography.bodyMedium)
+                                Text(host.displayAddress, style = MaterialTheme.typography.bodyMedium)
                                 host.lastConnectedAt?.let { at ->
                                     val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
                                         DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)

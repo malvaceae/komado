@@ -7,11 +7,18 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal data class Pairing(val deviceID: String, val fingerprint: String, val keyAlias: String)
-internal data class HostEndpoint(val address: String, val port: Int)
+internal data class HostEndpoint(val address: String, val port: Int) {
+    val displayAddress: String
+        get() {
+            val host = address.removeSurrounding("[", "]")
+            return if (':' in host) "[$host]:$port" else "$host:$port"
+        }
+}
 internal data class Host(val id: String, val name: String, val address: String, val port: Int = 48365,
                          val pairing: Pairing? = null, val lastConnectedAt: Long? = null,
                          val lastConnectedEndpoint: HostEndpoint? = null) {
     val endpoint get() = HostEndpoint(address, port)
+    val displayAddress get() = (lastConnectedEndpoint ?: endpoint).displayAddress
 }
 
 internal class HostStore(context: Context, preferenceName: String = "hosts") {

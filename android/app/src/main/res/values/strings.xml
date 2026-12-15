@@ -8,6 +8,9 @@
     <string name="last_connected">最終接続：%1$s</string>
     <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
+    <string name="replace_registration_title">Macの登録を置き換えますか？</string>
+    <string name="replace_registration_message">登録済みのMacと確認情報が異なります。別のMacのQRコードを読み取った可能性があります。\n\n登録済み\n%1$s\n%2$s\n\n読み取ったMac\n%3$s\n%4$s\n\n置き換えると、元の登録では接続できなくなります。</string>
+    <string name="replace_registration">置き換える</string>
     <string name="remove_registration_title">登録解除の確認</string>
     <string name="remove_registration_error">登録を解除できませんでした。</string>
     <string name="add_host">Macを追加</string>
