@@ -4,6 +4,27 @@ import XCTest
 @testable import KomadoHost
 
 final class CaptureFrameStatusPolicyTests: XCTestCase {
+    func testOldFramesCannotProvideCoordinatesAfterMenuOrSheetResizesTheContent() throws {
+        let frame = CGSize(width: 1280, height: 720)
+        let content = CGRect(origin: .zero, size: frame)
+        let initial = try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect: content, pixelsPerSourcePoint: 2))
+        for next in [try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect: content.insetBy(dx: 0, dy: 20), pixelsPerSourcePoint: 2)),
+                     try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect: content, pixelsPerSourcePoint: 1.75))] {
+            var layout = CaptureLayout()
+            layout.update(initial)
+            layout.update(nil)
+            layout.update(initial)
+            XCTAssertFalse(layout.changed)
+            layout.update(next)
+            XCTAssertTrue(layout.changed)
+            layout.update(initial)
+            XCTAssertTrue(layout.changed)
+            var refreshed = CaptureLayout()
+            refreshed.update(next)
+            XCTAssertFalse(refreshed.changed)
+        }
+    }
+
     func testStreamStopDistinguishesUserActionFromPermissionDenial() {
         func reason(_ code: SCStreamError.Code) -> DisplayCapture.StopReason {
             .init(error: NSError(domain: SCStreamError.errorDomain, code: code.rawValue))

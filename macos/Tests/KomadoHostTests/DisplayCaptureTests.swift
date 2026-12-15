@@ -231,14 +231,15 @@ final class DisplayCaptureTests: DesktopTestCase {
             if capture.frameMapping != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        let originalMapping = try XCTUnwrap(capture.frameMapping)
+        XCTAssertNotNil(capture.frameMapping)
         var frame = window.frame
         frame.size.width += 60
         frame.size.height += 40
         window.setFrame(frame, display: true)
         await fulfillment(of: [layout], timeout: 5)
         XCTAssertTrue(route.isAllowed)
-        XCTAssertNotEqual(try XCTUnwrap(capture.frameMapping), originalMapping)
+        XCTAssertNil(capture.frameMapping)
+        XCTAssertTrue(capture.needsNewWindowMapping)
         try await capture.stop()
     }
 

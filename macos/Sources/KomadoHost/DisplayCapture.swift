@@ -55,7 +55,11 @@ final class DisplayCapture {
     private let windowResolution: (scale: Double, maximumMacroblocks: Int)?
     private var stopped = false
     private var audioOutputAdded = false
-    var frameMapping: CaptureFrameMapping? { bridge.frameMapping }
+    var frameMapping: CaptureFrameMapping? {
+        guard let layout = bridge.activeLayout, windowResolution == nil || !layout.changed else { return nil }
+        return layout.current
+    }
+    var needsNewWindowMapping: Bool { windowResolution != nil && bridge.activeLayout?.changed == true }
 
     private init(stream: SCStream, bridge: DisplayFrameBridge, configuration: SCStreamConfiguration,
                  windowResolution: (scale: Double, maximumMacroblocks: Int)?) {
@@ -254,10 +258,27 @@ final class DisplayCapture {
     }
 }
 
+struct CaptureLayout {
+    private var initial: CaptureFrameMapping?
+    private(set) var current: CaptureFrameMapping?
+    private(set) var changed = false
+
+    mutating func update(_ mapping: CaptureFrameMapping?) {
+        current = mapping
+        guard let mapping else { return }
+        if let initial {
+            // 以前の映像への操作が遅れて届くため、元の寸法に戻っても同じ接続で座標を再利用しない。
+            if mapping != initial { changed = true }
+        } else {
+            initial = mapping
+        }
+    }
+}
+
 private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var active = true
-    private var mapping: CaptureFrameMapping?
+    private var layout = CaptureLayout()
     private var lastFrame: (buffer: LKRTCCVPixelBuffer, time: CMTime)?
     private var firstFrameTime: CMTime?
     private let source: LKRTCVideoSource
@@ -286,7 +307,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
             lastFrame = nil
         }
     }
-    var frameMapping: CaptureFrameMapping? { lock.withLock { active ? mapping : nil } }
+    var activeLayout: CaptureLayout? { lock.withLock { active ? layout : nil } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         captureFailed(.init(error: error))
@@ -311,7 +332,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
             lock.withLock {
                 lastFrame = nil
                 firstFrameTime = nil
-                mapping = nil
+                layout.update(nil)
             }
             return
         case .repeatIfIdle:
@@ -335,8 +356,8 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
                                            contentScale: mapsWindowContent ? scale : nil)
         let layoutChanged = lock.withLock {
             guard active else { return false }
-            let changed = mapping != newMapping || contentScale != scale
-            mapping = newMapping
+            let changed = layout.current != newMapping || contentScale != scale
+            layout.update(newMapping)
             contentScale = scale
             deliver(LKRTCCVPixelBuffer(pixelBuffer: image), at: timestamp)
             return changed

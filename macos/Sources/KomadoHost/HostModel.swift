@@ -150,8 +150,8 @@ final class HostModel: ObservableObject {
     private var captureInvalidated = false
     private var applicationWindowWatch: Task<Void, Never>?
     private var controlWindow: WindowControlSafety?
-    private var resizedWindow: ControlWindowSnapshot?
-    private var resizeNotice: Task<Void, Never>?
+    private var refreshingWindow: ControlWindowSnapshot?
+    private var windowRefreshNotice: Task<Void, Never>?
     private var controlApplication: (id: Int32, bundleIdentifier: String)?
     private var pointerDispatcher: PointerClickDispatcher?
     private var textDispatcher: KeyboardTextDispatcher?
@@ -560,7 +560,7 @@ final class HostModel: ObservableObject {
             if mediaConnection == id { stopMedia(rememberManualResize: true) }
             if connectedSession == id {
                 mediaPreparationID = nil
-                resizedWindow = nil
+                refreshingWindow = nil
                 allowClipboardSharing = false
                 resetAudioSharing()
                 connectedSession = nil
@@ -733,8 +733,8 @@ final class HostModel: ObservableObject {
                 try await route.waitUntilConnected()
                 guard let self, self.mediaID == id, !Task.isCancelled else { return }
                 guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
-                let previousWindow = self.resizedWindow
-                self.resizedWindow = nil
+                let previousWindow = self.refreshingWindow
+                self.refreshingWindow = nil
                 let maximumMacroblocks = min(self.captureResolution.maximumMacroblocks,
                                              session.sendsVP8 ? CaptureResolution.standard.maximumMacroblocks : CaptureResolution.h264Level31Macroblocks)
                 let capturesDisplay: Bool
@@ -846,8 +846,8 @@ final class HostModel: ObservableObject {
                             guard let self, self.mediaID == id, !self.captureInvalidated else { return }
                             if let window = self.controlWindow,
                                let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
-                               current.bounds.size != window.target.bounds.size {
-                                self.windowDidResize(current, id: id)
+                               current.bounds.size != window.target.bounds.size || self.capture?.needsNewWindowMapping == true {
+                                self.scheduleWindowRefresh(current, id: id)
                             } else if self.windowCaptureNeedsRefresh() {
                                 await self.invalidateCapture(id: id, notifying: .captureChanged)
                             }
@@ -875,7 +875,9 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
-                if self.windowCaptureNeedsRefresh() {
+                if let window = self.controlWindow, captured.needsNewWindowMapping {
+                    self.scheduleWindowRefresh(window.target, id: id)
+                } else if self.windowCaptureNeedsRefresh() {
                     await self.invalidateCapture(id: id, notifying: .captureChanged)
                     return
                 }
@@ -1013,7 +1015,7 @@ final class HostModel: ObservableObject {
         applicationWindowWatch?.cancel()
         applicationWindowWatch = nil
         mediaGate?.endCapture()
-        resizeNotice?.cancel()
+        windowRefreshNotice?.cancel()
         dragDispatcher?.close()
         keyDispatcher?.close()
         mediaSession?.audioCapture.setEnabled(false)
@@ -1021,12 +1023,12 @@ final class HostModel: ObservableObject {
         catch { mediaFailed(id: id, reason: .connection) }
     }
 
-    private func windowDidResize(_ current: ControlWindowSnapshot, id: UUID) {
-        guard resizedWindow?.bounds.size != current.bounds.size, let connection = mediaConnection, let server else { return }
+    private func scheduleWindowRefresh(_ current: ControlWindowSnapshot, id: UUID) {
+        guard refreshingWindow?.bounds.size != current.bounds.size, let connection = mediaConnection, let server else { return }
         if dragDispatcher?.isDragging == true { dragDispatcher?.close() }
-        resizedWindow = current
-        resizeNotice?.cancel()
-        resizeNotice = Task {
+        refreshingWindow = current
+        windowRefreshNotice?.cancel()
+        windowRefreshNotice = Task {
             // Macでサイズを変えている間は最後の変更を待ち、映像の再交渉を繰り返さない。
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard mediaID == id else { return }
@@ -1186,8 +1188,8 @@ final class HostModel: ObservableObject {
                 Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
                 return
             }
-            if current.bounds.size != window.target.bounds.size { windowDidResize(current, id: id) }
-            if resizedWindow != nil, coordinate != nil { return }
+            if current.bounds.size != window.target.bounds.size || capture.needsNewWindowMapping { scheduleWindowRefresh(current, id: id) }
+            if refreshingWindow != nil, coordinate != nil { return }
             let bounds: CGRect?
             if let mapping { bounds = window.captureBounds(for: current, mapping: mapping, windows: windows) }
             else { bounds = current.bounds }
@@ -1291,7 +1293,7 @@ final class HostModel: ObservableObject {
             }
         }
         // 座標情報が欠けていても、共有先の消失は先に処理する。
-        guard !missingMapping else { return }
+        guard !missingMapping, coordinate == nil || capture.frameMapping == mapping else { dragDispatcher?.cancel(); return }
         var invalidDrag = false
         var executed = false
         var textPosted = false
@@ -1402,9 +1404,9 @@ final class HostModel: ObservableObject {
         applicationWindowWatch?.cancel()
         applicationWindowWatch = nil
         controlWindow = nil
-        resizeNotice?.cancel()
-        resizeNotice = nil
-        if !preserveControl { resizedWindow = nil }
+        windowRefreshNotice?.cancel()
+        windowRefreshNotice = nil
+        if !preserveControl { refreshingWindow = nil }
         controlApplication = nil
         let resize = windowResize
         windowResize = nil
