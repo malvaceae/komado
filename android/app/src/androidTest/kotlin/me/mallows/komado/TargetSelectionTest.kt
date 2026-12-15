@@ -133,11 +133,6 @@ class TargetSelectionTest {
                         val fit = minOf(width / 320f, height / 240f)
                         click(center + Offset(80f * fit, 0f))
                     }
-                    fun openApplicationList() {
-                        compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                        compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
-                        compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
-                    }
                     waitFor(keyboard)
                     video.performTouchInput {
                         down(0, center + Offset(-80f, 0f))
@@ -2104,17 +2099,23 @@ class TargetSelectionTest {
         recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed)
 
     @Test fun reloadingTheWindowListKeepsTheUnconfirmedTextWarning() =
-        recoverAfterUnconfirmedText(SignalMessage.TargetUnavailable, R.string.target_unavailable_text_unconfirmed, reloadCatalog = true)
+        recoverAfterUnconfirmedText(SignalMessage.TargetUnavailable, R.string.target_unavailable_text_unconfirmed, TextLossAction.RELOAD_CATALOG)
 
     @Test fun canReopenOriginalWindowToCheckUnconfirmedText() =
         recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed)
 
     @Test fun recreatingThePickerAfterCaptureFailureKeepsTheUnconfirmedTextWarning() =
-        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, recreatePicker = true)
+        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, TextLossAction.RECREATE_PICKER)
 
-    private fun recoverAfterUnconfirmedText(
-        failure: SignalMessage?, notice: Int, reloadCatalog: Boolean = false, recreatePicker: Boolean = false,
-    ) {
+    @Test fun disconnectingInTheApplicationPickerKeepsTheOriginalWindowAndTextWarning() =
+        recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed, TextLossAction.PICK_APPLICATION)
+
+    @Test fun captureFailureInTheApplicationPickerShowsTheTextWarningBeforeAnotherSelection() =
+        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, TextLossAction.PICK_APPLICATION)
+
+    private enum class TextLossAction { NONE, RELOAD_CATALOG, RECREATE_PICKER, PICK_APPLICATION }
+
+    private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int, action: TextLossAction = TextLossAction.NONE) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -2148,6 +2149,10 @@ class TargetSelectionTest {
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val text = TestHost.read<KeyboardText>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals("元の入力", text.text)
+                            if (action == TextLossAction.PICK_APPLICATION) {
+                                assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                                if (failure != null) sendSignal(socket, SignalMessage.Applications(0, emptyList()))
+                            }
                             if (failure == null) {
                                 socket.close()
                                 return@streamTestVideo
@@ -2158,13 +2163,13 @@ class TargetSelectionTest {
                             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(late), false)))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        if (recreatePicker) {
+                        if (action == TextLossAction.RECREATE_PICKER) {
                             socket.listWindow(replacement)
                             assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.WindowsWatching)
                             assertTrue(resumeRequested.await(15, TimeUnit.SECONDS))
                         } else if (failure != null) {
-                            if (reloadCatalog) {
+                            if (action == TextLossAction.RELOAD_CATALOG) {
                                 assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                                 sendSignal(socket, SignalMessage.CatalogUnavailable)
                             }
@@ -2211,12 +2216,13 @@ class TargetSelectionTest {
                     }
                     open(original)
                     type("元の入力")
+                    if (action == TextLossAction.PICK_APPLICATION) openApplicationList()
                     val warning = context.getString(notice)
-                    val status = if (reloadCatalog) context.getString(R.string.capture_catalog_unavailable) else warning
+                    val status = if (action == TextLossAction.RELOAD_CATALOG) context.getString(R.string.capture_catalog_unavailable) else warning
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(hasText(status)).fetchSemanticsNodes().isNotEmpty()
                     }
-                    if (recreatePicker) {
+                    if (action == TextLossAction.RECREATE_PICKER) {
                         scenario.recreate()
                         compose.onNodeWithText(context.getString(R.string.text_delivery_unconfirmed)).assertIsDisplayed()
                         compose.onNodeWithText(context.getString(R.string.retry_application_selection)).assertIsDisplayed()
@@ -2230,7 +2236,7 @@ class TargetSelectionTest {
                         compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                             .performTouchInput { click(center) }
                     } else {
-                        if (reloadCatalog) {
+                        if (action == TextLossAction.RELOAD_CATALOG) {
                             compose.onNodeWithText(warning).assertIsDisplayed()
                             compose.onNodeWithText(context.getString(R.string.retry_capture_catalog)).performClick()
                             compose.waitUntil(15_000) {
@@ -2590,6 +2596,12 @@ class TargetSelectionTest {
                 key.delete()
             }
         }
+    }
+
+    private fun openApplicationList() {
+        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+        compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+        compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
     }
 
     private fun waitForControls() {

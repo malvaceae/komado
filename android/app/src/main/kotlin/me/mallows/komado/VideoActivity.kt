@@ -40,9 +40,7 @@ import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.SignalMessage
-import me.mallows.komado.protocol.SignalMessageCodec
 import me.mallows.komado.network.AuthenticatedHostConnection
-import me.mallows.komado.protocol.DisplayInfo
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.protocol.WindowSize
@@ -113,19 +111,6 @@ class VideoActivity : ComponentActivity() {
     private val clipboard = ClipboardSharing(this, remote, ::sendClipboard)
     private val manualClipboardPending get() = media?.pendingClipboardAction?.automatic == false
 
-    private sealed interface Target
-    private sealed interface Picker : Target {
-        data class Windows(val notice: Int? = null, val failedWindow: WindowInfo? = null) : Picker
-        class Applications(val returnTo: Target, val returnSize: WindowSize? = null) : Picker {
-            var query by mutableStateOf("")
-        }
-    }
-    private sealed interface Selection : Target {
-        data object Main : Selection
-        data class Display(val info: DisplayInfo) : Selection
-        data class Application(val info: ApplicationInfo) : Selection
-        data class Window(val info: WindowInfo, val viewOnly: Boolean = false) : Selection
-    }
     private var recoveryTarget: Selection? = null
     private var sessionHost: Host? = null
     private val hostConnector by lazy { HostConnector(applicationContext) }
@@ -136,22 +121,11 @@ class VideoActivity : ComponentActivity() {
             reopenConnection(controlMode)
         }
     }
-    private enum class TargetPhase { STOPPING, OPENING, WAITING_FOR_FRAME, PICKING, RECONNECTING, SHARING }
-    private data class TargetState(val target: Target, val size: WindowSize?, val phase: TargetPhase,
-                                   val returnToApps: Boolean = false, val refreshingWindow: Boolean = false)
     @Volatile private var targetState: TargetState? = null
     private val selected get() = targetState?.target as? Selection
     private val switching get() = targetState?.phase == TargetPhase.STOPPING
     private val reconnecting get() = targetState?.phase == TargetPhase.RECONNECTING
     private val firstFrameShown get() = targetState?.phase == TargetPhase.SHARING
-    private val resumableSelection: Selection?
-        get() {
-            val state = targetState ?: return null
-            if (state.returnToApps) return null
-            var target = state.target
-            while (target is Picker.Applications) target = target.returnTo
-            return target as? Selection
-        }
     private val hasUnconfirmedText get() = remote.textDeliveryUnconfirmed || media?.hasUnconfirmedText() == true
     private val returningToApps get() = targetState?.returnToApps == true
     private var lastVideoTapSent = false
@@ -300,7 +274,7 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
-    private fun prepareTarget(established: AuthenticatedHostConnection, target: Target, size: WindowSize? = null) {
+    private fun prepareTarget(established: AuthenticatedHostConnection, target: ShareTarget, size: WindowSize? = null) {
         if (!isCurrent(established)) return
         val request = targetState
         try {
@@ -370,13 +344,13 @@ class VideoActivity : ComponentActivity() {
         if (active && !switching) remote.choosingTarget = true
     }
 
-    private var pendingCaptureTarget: Target? = null
+    private var pendingCaptureTarget: ShareTarget? = null
     private val refreshCapture = Runnable {
         val target = pendingCaptureTarget ?: return@Runnable
         beginTargetSwitch(target, captureRefresh = true)
     }
 
-    private fun requestCaptureRefresh(target: Target) {
+    private fun requestCaptureRefresh(target: ShareTarget) {
         pendingCaptureTarget = target
         viewport?.cancelGesture()
         captureRevision = null
@@ -385,7 +359,7 @@ class VideoActivity : ComponentActivity() {
         refreshCapture.run()
     }
 
-    private fun beginTargetSwitch(target: Target, captureRefresh: Boolean = false) {
+    private fun beginTargetSwitch(target: ShareTarget, captureRefresh: Boolean = false) {
         if (!active || switching) return
         val current = synchronized(lock) { connection } ?: return
         if (media?.hasUnconfirmedText() != false ||
@@ -949,24 +923,6 @@ class VideoActivity : ComponentActivity() {
         finish()
     }
 
-    private fun Selection.encodeRecoveryTarget(): ByteArray = SignalMessageCodec.encode(when (this) {
-        Selection.Main -> SignalMessage.StartMedia
-        is Selection.Display -> SignalMessage.Displays(listOf(info))
-        is Selection.Application -> SignalMessage.Applications(0, listOf(info))
-        is Selection.Window -> SignalMessage.Windows(0, listOf(info))
-    })
-
-    private fun decodeRecoveryTarget(data: ByteArray?, viewOnly: Boolean): Selection? {
-        val message = data?.let { runCatching { SignalMessageCodec.decode(it) }.getOrNull() }
-        return when (message) {
-            SignalMessage.StartMedia -> Selection.Main
-            is SignalMessage.Displays -> message.values.singleOrNull()?.let { Selection.Display(it) }
-            is SignalMessage.Applications -> message.values.singleOrNull()?.let { Selection.Application(it) }
-            is SignalMessage.Windows -> message.values.singleOrNull()?.let { Selection.Window(it, viewOnly) }
-            else -> null
-        }
-    }
-
     @Composable
     private fun SelectionTheme(content: @Composable () -> Unit) {
         val dark = isSystemInDarkTheme()
@@ -1049,6 +1005,7 @@ class VideoActivity : ComponentActivity() {
                                                 captureRevision = null
                                                 val textUnconfirmed = owner?.endCapture() == true || remote.textDeliveryUnconfirmed
                                                 remote.textDeliveryUnconfirmed = textUnconfirmed
+                                                if (textUnconfirmed) dismissStreamingApplications()
                                                 val picker = when {
                                                     notice != SignalMessage.CaptureFailed -> pickerAfterUnavailable(textUnconfirmed)
                                                     textUnconfirmed -> Picker.Windows(R.string.capture_failed_text_unconfirmed)
@@ -1174,7 +1131,7 @@ class VideoActivity : ComponentActivity() {
         val reason = (error as? HostSessionEndedException)?.reason
         val stoppedByHost = reason == HostSessionEndReason.HOST_STOPPED
         if (error is HostPermissionException || error is HostSessionInactiveException || reason == HostSessionEndReason.CAPTURE_FAILED) {
-            recoveryTarget = resumableSelection
+            recoveryTarget = targetState?.resumableSelection
         }
         val action = when {
             stoppedByHost -> RecoveryAction.RETURN_TO_MACS
@@ -1200,26 +1157,28 @@ class VideoActivity : ComponentActivity() {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
             val openApplicationList = streamingApplicationPicker?.target
-            val target = openApplicationList ?: pendingCaptureTarget ?: if (returningToApps) Picker.Windows() else current?.target
-            if (target == null || (target is Selection && hasUnconfirmedText)) {
+            val next = current?.afterDisconnect(openApplicationList, pendingCaptureTarget, hasUnconfirmedText)
+            if (next == null) {
                 stopAfterMediaFailure()
                 return@runOnUiThread
             }
-            val retryFailed = current?.phase == TargetPhase.RECONNECTING
-            val size = if (target is Selection && target == current?.target) current.size else null
-            targetState = TargetState(target, size, TargetPhase.RECONNECTING)
+            val retryFailed = current.phase == TargetPhase.RECONNECTING
+            val target = next.target
+            targetState = next
             pauseVideoStatistics()
             showRemoteView()
             remote.windowSelected = target is Selection.Window
             if (remote.displayPicker != null) remote.displayPicker = DisplayPicker.Loading()
             remote.choosingTarget = false
-            if (target !is Selection || target != current?.target) setFullscreen(false)
+            if (target !is Selection || target != current.target) {
+                setFullscreen(false)
+                if (openApplicationList == null) trackpadEnabled = false
+            }
             lastVideoTapSent = false
             captureRevision = null
             firstFrameDeadline.finish()
             keyboard?.clearFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            if (openApplicationList == null && (target !is Selection || target != current?.target)) trackpadEnabled = false
             viewport?.clearFrame()
             remote.zoomAvailable = false
             clipboard.close()
@@ -1321,7 +1280,7 @@ class VideoActivity : ComponentActivity() {
             textUnconfirmed -> R.string.text_delivery_unconfirmed
             else -> R.string.screen_closed
         }
-        val target = if (active) resumableSelection else recoveryTarget
+        val target = if (active) targetState?.resumableSelection else recoveryTarget
         val action = if (active) retryActionFor(target) else remote.recoveryAction
         outState.putInt(RECOVERY_STATUS, status)
         outState.putString(RECOVERY_ACTION, action?.name)
@@ -1332,7 +1291,7 @@ class VideoActivity : ComponentActivity() {
 
     override fun onStop() {
         if (active) {
-            recoveryTarget = resumableSelection
+            recoveryTarget = targetState?.resumableSelection
             stopSession(failed = false, retryAction = if (isFinishing) RecoveryAction.RETURN_TO_MACS else retryActionFor(recoveryTarget))
         }
         super.onStop()
@@ -1369,7 +1328,7 @@ class VideoActivity : ComponentActivity() {
             reconnecting -> return scheduleReconnect(afterFailure = true)
             else -> R.string.mac_connection_failed to RecoveryAction.RECONNECT
         }
-        recoveryTarget = resumableSelection
+        recoveryTarget = targetState?.resumableSelection
         stopSession(failed = true, retryAction = action)
         remote.status = message
     }
