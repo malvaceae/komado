@@ -159,7 +159,7 @@ class MainActivityComposeTest {
             settings.assertDoesNotExist()
         }
         assertEquals(listOf(other), store.load().filter { it.id in createdHosts })
-        assertThrows(KeyStoreException::class.java) { key.signChallenge(ByteArray(32)) }
+        compose.waitUntil(5_000) { runCatching { key.signChallenge(ByteArray(32)) }.exceptionOrNull() is KeyStoreException }
         assertTrue(otherKey.signChallenge(ByteArray(32)).isNotEmpty())
     }
 

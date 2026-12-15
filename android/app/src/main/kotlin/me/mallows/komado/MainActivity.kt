@@ -52,7 +52,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import me.mallows.komado.protocol.PairingInvitation
-import me.mallows.komado.security.DeviceSigningKey
 
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
@@ -124,6 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        registration.retryKeyCleanup()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -167,6 +167,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (registration.keyCleanupFailed && records?.hasInvalidEntries == false) {
+                        item {
+                            Text(stringResource(R.string.key_delete_error), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = registration::retryKeyCleanup) { Text(stringResource(R.string.retry_key_delete)) }
+                        }
+                    }
                     if (records?.hasInvalidEntries == true) {
                         item {
                             Text(stringResource(if (records?.damagedFile == true) R.string.storage_damaged else R.string.registration_damaged),
@@ -322,6 +328,7 @@ class MainActivity : ComponentActivity() {
                             toast(R.string.remove_registration_error)
                         }
                         refresh()
+                        registration.retryKeyCleanup()
                         dialog = HomeDialog.Manage
                     }) { Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error) }
                 },
@@ -384,9 +391,7 @@ class MainActivity : ComponentActivity() {
 
     private fun removeHost(host: Host) {
         val removed = runCatching { store.remove(host) }.getOrDefault(false)
-        if (removed) {
-            if (runCatching { DeviceSigningKey(host.pairing.keyAlias).delete() }.isFailure) toast(R.string.key_delete_error)
-        } else toast(R.string.remove_registration_error)
+        if (removed) registration.retryKeyCleanup() else toast(R.string.remove_registration_error)
         refresh()
         dialog = if (readable) HomeDialog.Manage else null
     }

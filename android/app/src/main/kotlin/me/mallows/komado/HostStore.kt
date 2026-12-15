@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import android.content.Context
+import me.mallows.komado.security.DeviceSigningKey
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -132,11 +133,38 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val array = JSONArray()
         hosts.forEach { array.put(encode(it)) }
         if (!removeInvalid) current.invalid.forEach { array.put(it) }
-        return preferences.edit().putString("entries", array.toString()).commit()
+        val previous = preferences.getString("entries", null)
+        val before = pendingKeys()
+        val unused = (before + current.hosts.map { it.pairing.keyAlias }) - hosts.map { it.pairing.keyAlias }.toSet()
+        if (preferences.edit().putString("entries", array.toString()).putStringSet(UNUSED_KEYS, unused).commit()) return true
+        // commitが失敗してもメモリ上の値は変わるため、登録と削除予定を一緒に戻す。
+        preferences.edit().putString("entries", previous).putStringSet(UNUSED_KEYS, before).commit()
+        return false
+    }
+
+    private fun pendingKeys() = preferences.getStringSet(UNUSED_KEYS, emptySet()).orEmpty()
+
+    fun reserveSigningKey(): String = synchronized(lock) {
+        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
+        check(preferences.edit().putStringSet(UNUSED_KEYS, pendingKeys() + alias).commit())
+        alias
+    }
+
+    fun deleteUnusedKeys(): Boolean = synchronized(lock) {
+        val pending = pendingKeys()
+        if (pending.isEmpty()) return true
+        val current = snapshot()
+        if (current.hasInvalidEntries) return false
+        val used = current.hosts.mapTo(mutableSetOf()) { it.pairing.keyAlias }
+        val failed = (pending - used).filterTo(mutableSetOf()) { alias ->
+            validAlias(alias) && runCatching { DeviceSigningKey(alias).delete() }.isFailure
+        }
+        preferences.edit().putStringSet(UNUSED_KEYS, failed).commit() && failed.isEmpty()
     }
 
     companion object {
         private val lock = Any()
+        private const val UNUSED_KEYS = "unusedSigningKeys"
         private const val MAX_TIMESTAMP = 253_402_300_799_999L
         fun validName(value: String) = value.length <= 256 && value.isNotBlank() && value.toByteArray(Charsets.UTF_8).size <= 256 &&
             value.none { it.isISOControl() } && String(value.toByteArray(Charsets.UTF_8), Charsets.UTF_8) == value

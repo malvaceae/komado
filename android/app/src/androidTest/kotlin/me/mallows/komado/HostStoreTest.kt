@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.security.DeviceSigningKey
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,35 @@ class HostStoreTest {
         assertTrue(store.snapshot().hasInvalidEntries)
         assertTrue(store.load().isEmpty())
         assertEquals(broken, preferences.getString("entries", null))
+    }
+
+    @Test fun retriesOnlyAbandonedKeysAndDefersDeletionWhileRegistrationsAreUnreadable() {
+        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
+        val alias = store.reserveSigningKey()
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
+            Pairing(UUID.randomUUID().toString(), "AB".repeat(32), alias))
+        val key = DeviceSigningKey(alias)
+        val abandoned = DeviceSigningKey(store.reserveSigningKey())
+        try {
+            key.getOrCreatePublicKeyDER()
+            abandoned.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            val entries = preferences.getString("entries", null)
+            assertTrue(preferences.edit().putString("entries", "[").commit())
+            assertFalse(store.deleteUnusedKeys())
+            assertTrue(abandoned.signChallenge(ByteArray(32)).isNotEmpty())
+            assertTrue(preferences.edit().putString("entries", entries).commit())
+            val reopened = HostStore(context, preferenceName)
+            assertTrue(reopened.deleteUnusedKeys())
+            assertTrue(runCatching { abandoned.signChallenge(ByteArray(32)) }.isFailure)
+            assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
+            assertTrue(reopened.remove(host))
+            assertTrue(store.deleteUnusedKeys())
+            assertTrue(runCatching { key.signChallenge(ByteArray(32)) }.isFailure)
+        } finally {
+            key.delete()
+            abandoned.delete()
+        }
     }
 
     @Test fun quarantinesOnlyBrokenEntriesUntilExplicitRemoval() {
