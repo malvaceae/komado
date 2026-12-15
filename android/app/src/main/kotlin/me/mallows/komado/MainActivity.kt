@@ -57,12 +57,14 @@ import me.mallows.komado.security.DeviceSigningKey
 class MainActivity : ComponentActivity() {
     private sealed interface HomeDialog {
         data object Manage : HomeDialog
+        data class RemoveInvalid(val damagedFile: Boolean) : HomeDialog
         data class Delete(val host: Host) : HomeDialog
     }
     private val store by lazy { HostStore(applicationContext) }
     private val registration by viewModels<MacRegistration>()
-    private var hosts by mutableStateOf(emptyList<Host>())
-    private var readable by mutableStateOf(true)
+    private var records by mutableStateOf<HostStore.Snapshot?>(null)
+    private val hosts get() = records?.hosts.orEmpty()
+    private val readable get() = records != null
     private val busy get() = registration.state == MacRegistration.State.REGISTERING
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private var pendingHostId: String? = null
@@ -134,13 +136,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        try {
-            hosts = store.load()
-            readable = true
-        } catch (_: Exception) {
-            hosts = emptyList()
-            readable = false
-        }
+        records = runCatching { store.snapshot() }.getOrNull()
     }
 
     @Composable
@@ -171,15 +167,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!readable || (hosts.isEmpty() && !busy)) {
+                    if (records?.hasInvalidEntries == true) {
                         item {
+                            Text(stringResource(if (records?.damagedFile == true) R.string.storage_damaged else R.string.registration_damaged),
+                                color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.host_settings)) }
+                        }
+                    } else if (!readable || (hosts.isEmpty() && !busy)) {
+                        item {
+                            if (!readable) TextButton(onClick = ::refresh) { Text(stringResource(R.string.reload_hosts)) }
                             Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                     items(hosts, key = { it.id }) { host ->
-                        Card(onClick = { openHost(host) }, enabled = !busy && host.pairing != null, modifier = Modifier.fillMaxWidth()) {
+                        Card(onClick = { openHost(host) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -191,14 +194,14 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(host.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(stringResource(if (host.pairing == null) R.string.not_paired else R.string.paired),
+                                    Text(stringResource(R.string.paired),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
                     }
                 }
-                Button(onClick = { openScanner() }, enabled = readable && !busy,
+                Button(onClick = { openScanner() }, enabled = records?.damagedFile == false && !busy,
                     modifier = Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 0.dp, bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
@@ -275,7 +278,13 @@ class MainActivity : ComponentActivity() {
                 title = { Text(stringResource(R.string.host_settings)) },
                 text = {
                     Column(Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
-                        if (hosts.isEmpty()) Text(stringResource(R.string.empty_hosts))
+                        val entries = records
+                        if (entries?.hasInvalidEntries == true) {
+                            Text(stringResource(if (entries.damagedFile) R.string.storage_damaged else R.string.registration_damaged))
+                            TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(entries.damagedFile) }) {
+                                Text(stringResource(R.string.remove_invalid_hosts), color = MaterialTheme.colorScheme.error)
+                            }
+                        } else if (hosts.isEmpty()) Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error))
                         hosts.forEachIndexed { index, host ->
                             if (index > 0) HorizontalDivider()
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -300,14 +309,33 @@ class MainActivity : ComponentActivity() {
                 modifier = dialogModifier,
                 properties = dialogProperties,
             )
+            is HomeDialog.RemoveInvalid -> AlertDialog(
+                onDismissRequest = { dialog = HomeDialog.Manage },
+                title = { Text(stringResource(R.string.remove_invalid_hosts)) },
+                text = {
+                    Text(stringResource(if (current.damagedFile) R.string.reset_hosts_message else R.string.remove_invalid_hosts_message),
+                        modifier = Modifier.verticalScroll(rememberScrollState()))
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (!runCatching { store.removeInvalidEntries(current.damagedFile) }.getOrDefault(false)) {
+                            toast(R.string.remove_registration_error)
+                        }
+                        refresh()
+                        dialog = HomeDialog.Manage
+                    }) { Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
+                modifier = dialogModifier,
+                properties = dialogProperties,
+            )
             is HomeDialog.Delete -> {
                 AlertDialog(
                     onDismissRequest = { dialog = HomeDialog.Manage },
                     title = { Text(stringResource(R.string.remove_registration_title)) },
                     text = {
                         Text(
-                            if (current.host.pairing == null) current.host.name else
-                                stringResource(R.string.remove_registration_message, current.host.name),
+                            stringResource(R.string.remove_registration_message, current.host.name),
                             modifier = Modifier.verticalScroll(rememberScrollState()),
                         )
                     },
@@ -357,9 +385,7 @@ class MainActivity : ComponentActivity() {
     private fun removeHost(host: Host) {
         val removed = runCatching { store.remove(host) }.getOrDefault(false)
         if (removed) {
-            host.pairing?.let {
-                if (runCatching { DeviceSigningKey(it.keyAlias).delete() }.isFailure) toast(R.string.key_delete_error)
-            }
+            if (runCatching { DeviceSigningKey(host.pairing.keyAlias).delete() }.isFailure) toast(R.string.key_delete_error)
         } else toast(R.string.remove_registration_error)
         refresh()
         dialog = if (readable) HomeDialog.Manage else null

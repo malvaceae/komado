@@ -31,7 +31,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     fun start(invitation: PairingInvitation, replacing: Host? = null) {
         if (state != null) return
         pending = Request(invitation, replacing)
-        if (replacing != null && replacing.pairing?.fingerprint != invitation.fingerprint) {
+        if (replacing != null && replacing.pairing.fingerprint != invitation.fingerprint) {
             state = State.CONFIRM_REPLACEMENT
         } else registerPending()
     }
@@ -70,7 +70,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         val store = HostStore(app)
         if (replacing?.pairing?.fingerprint != invitation.fingerprint) {
             val hosts = runCatching { store.load() }.getOrElse { return State.FAILED }
-            if (hosts.any { it.pairing?.fingerprint == invitation.fingerprint }) return State.ALREADY_REGISTERED
+            if (hosts.any { it.pairing.fingerprint == invitation.fingerprint }) return State.ALREADY_REGISTERED
         }
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -87,7 +87,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
                 pairing, lastConnectedAt = System.currentTimeMillis(),
                 lastConnectedEndpoint = connection.endpoint.takeUnless { it == initial })
             saved = if (replacing == null) store.add(host) else store.replaceRegistration(replacing, host)
-            if (saved) replacing?.pairing?.let { runCatching { DeviceSigningKey(it.keyAlias).delete() } }
+            if (saved) replacing?.let { runCatching { DeviceSigningKey(it.pairing.keyAlias).delete() } }
             return if (saved) State.REGISTERED else State.FAILED
         } catch (_: PairingConnectionUnavailable) {
             return if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE

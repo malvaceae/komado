@@ -83,7 +83,7 @@ class HostConnectorTest {
 
                     val peer = executor.submit { server.acceptAuthenticated(device).use { assertEquals(-1, it.inputStream.read()) } }
                     HostConnector(context).use { connector ->
-                        connector.connect(host, pairing).session.use { assertEquals(device, it.deviceID) }
+                        connector.connect(host).session.use { assertEquals(device, it.deviceID) }
                     }
                     peer.get(12, TimeUnit.SECONDS)
 

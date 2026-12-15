@@ -65,7 +65,7 @@ class MainActivityComposeTest {
     @After fun cleanup() {
         val hosts = HostStore(compose.activity)
         hosts.load().filter { it.id in createdHosts }.forEach {
-            it.pairing?.let { pairing -> DeviceSigningKey(pairing.keyAlias).delete() }
+            DeviceSigningKey(it.pairing.keyAlias).delete()
             hosts.remove(it)
         }
     }
@@ -109,7 +109,7 @@ class MainActivityComposeTest {
         assertTrue(store.add(host))
         createdHosts.add(id)
         val key = DeviceSigningKey(pairing.keyAlias)
-        val otherKey = DeviceSigningKey(requireNotNull(other.pairing).keyAlias)
+        val otherKey = DeviceSigningKey(other.pairing.keyAlias)
         key.getOrCreatePublicKeyDER()
         otherKey.getOrCreatePublicKeyDER()
         scenario.recreate()
@@ -206,14 +206,14 @@ class MainActivityComposeTest {
                     add.assertIsNotEnabled()
                     scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                     compose.waitUntil(7_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                    assertTrue(HostStore(activity).load().none { it.pairing?.deviceID == deviceID.toString() })
+                    assertTrue(HostStore(activity).load().none { it.pairing.deviceID == deviceID.toString() })
                     add.assertIsNotEnabled()
                     val progress = compose.onNodeWithText(activity.getString(R.string.pairing_in_progress))
                     progress.assertIsDisplayed()
                     accept.countDown()
                     task.get(15, TimeUnit.SECONDS)
                     compose.waitUntil(10_000) {
-                        val saved = HostStore(activity).load().singleOrNull { it.pairing?.deviceID == deviceID.toString() }
+                        val saved = HostStore(activity).load().singleOrNull { it.pairing.deviceID == deviceID.toString() }
                         if (saved != null && saved.id !in createdHosts) createdHosts.add(saved.id)
                         saved != null && compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled())
                             .fetchSemanticsNodes().isNotEmpty()
@@ -313,7 +313,7 @@ class MainActivityComposeTest {
             }
             add.assertIsEnabled()
             compose.onNodeWithText(activity.getString(R.string.pairing_failed_title)).assertDoesNotExist()
-            assertEquals(listOf(host), store.load().filter { it.pairing?.fingerprint == pairing.fingerprint })
+            assertEquals(listOf(host), store.load().filter { it.pairing.fingerprint == pairing.fingerprint })
             assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
         }
     }

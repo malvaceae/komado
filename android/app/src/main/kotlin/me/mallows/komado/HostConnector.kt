@@ -59,7 +59,8 @@ internal class HostConnector(private val context: Context) : Closeable {
         throw failure
     }
 
-    fun connect(host: Host, pairing: Pairing): Connection {
+    fun connect(host: Host): Connection {
+        val pairing = host.pairing
         val fingerprint = fingerprintBytes(pairing.fingerprint)
         val deviceID = UUID.fromString(pairing.deviceID)
         val key = DeviceSigningKey(pairing.keyAlias)

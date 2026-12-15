@@ -52,7 +52,7 @@ class VideoActivityConnectionFailureTest {
             val closedPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
             val host = host(closedPort, server.fingerprint.joinToString("") { "%02X".format(it) }).copy(
                 lastConnectedAt = System.currentTimeMillis(), lastConnectedEndpoint = HostEndpoint("127.0.0.1", activePort))
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             key.getOrCreatePublicKeyDER()
             assertTrue(store.add(host))
@@ -101,7 +101,7 @@ class VideoActivityConnectionFailureTest {
         val application = ApplicationInfo(71, "Test application")
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             key.getOrCreatePublicKeyDER()
             assertTrue(store.add(host))
@@ -159,7 +159,7 @@ class VideoActivityConnectionFailureTest {
         val picker = hasText(context.getString(R.string.application_search))
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             val device = UUID.fromString(pairing.deviceID)
             key.getOrCreatePublicKeyDER()
@@ -243,7 +243,7 @@ class VideoActivityConnectionFailureTest {
         TestTlsServer().use { server ->
             server.listener.soTimeout = 25_000
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             key.getOrCreatePublicKeyDER()
             assertTrue(store.add(host))
@@ -284,7 +284,7 @@ class VideoActivityConnectionFailureTest {
         val requested = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val device = UUID.fromString(pairing.deviceID)
             val key = DeviceSigningKey(pairing.keyAlias)
             key.getOrCreatePublicKeyDER()
@@ -338,7 +338,7 @@ class VideoActivityConnectionFailureTest {
         val executor = Executors.newSingleThreadExecutor()
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             val device = UUID.fromString(pairing.deviceID)
             key.getOrCreatePublicKeyDER()
@@ -383,7 +383,7 @@ class VideoActivityConnectionFailureTest {
         val disconnect = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             val device = UUID.fromString(pairing.deviceID)
             key.getOrCreatePublicKeyDER()
@@ -432,7 +432,7 @@ class VideoActivityConnectionFailureTest {
         val disconnect = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             val device = UUID.fromString(pairing.deviceID)
             key.getOrCreatePublicKeyDER()
@@ -477,7 +477,7 @@ class VideoActivityConnectionFailureTest {
         val disconnect = CountDownLatch(1)
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = requireNotNull(host.pairing)
+            val pairing = host.pairing
             val key = DeviceSigningKey(pairing.keyAlias)
             val device = UUID.fromString(pairing.deviceID)
             key.getOrCreatePublicKeyDER()

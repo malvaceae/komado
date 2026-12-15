@@ -5,7 +5,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,12 +19,11 @@ class HostStoreTest {
     @After fun cleanup() { context.deleteSharedPreferences(preferenceName) }
 
     @Test fun addsOnlyPairedHostsAndRejectsDuplicates() {
-        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local")
         val paired = Pairing(UUID.randomUUID().toString(), "AB".repeat(32),
             "me.mallows.komado.pair.${UUID.randomUUID()}")
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing = paired)
+        assertTrue(store.add(host))
         assertFalse(store.add(host))
-        assertTrue(store.add(host.copy(pairing = paired)))
-        assertFalse(store.add(host.copy(pairing = paired)))
         val secondPairing = paired.copy(deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}")
         val secondHost = host.copy(id = UUID.randomUUID().toString(), address = "other.local", pairing = secondPairing)
         assertFalse(store.add(secondHost))
@@ -57,19 +55,43 @@ class HostStoreTest {
     }
 
     @Test fun rejectsCorruptedPairingMetadataWithoutOverwritingIt() {
-        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local")
         val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
-        val broken = """[{"id":"${host.id}","name":"Mac","address":"mac.local","port":48365,"pairing":{"deviceID":"bad","fingerprint":"AB","keyAlias":"other"}}]"""
+        val broken = """[{"id":"${UUID.randomUUID()}","name":"Mac","address":"mac.local","port":48365,"pairing":{"deviceID":"bad","fingerprint":"AB","keyAlias":"other"}}]"""
         assertTrue(preferences.edit().putString("entries", broken).commit())
-        assertThrows(Exception::class.java) { store.load() }
+        assertTrue(store.snapshot().hasInvalidEntries)
+        assertTrue(store.load().isEmpty())
         assertEquals(broken, preferences.getString("entries", null))
+    }
+
+    @Test fun quarantinesOnlyBrokenEntriesUntilExplicitRemoval() {
+        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
+            Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
+        assertTrue(store.add(host))
+        val mixed = requireNotNull(preferences.getString("entries", null)).dropLast(1) + """,{"name":"Broken"}]"""
+        assertTrue(preferences.edit().putString("entries", mixed).commit())
+        assertEquals(listOf(host), store.load())
+        assertTrue(store.recordConnection(host, host.endpoint, 1))
+        assertTrue(store.snapshot().hasInvalidEntries)
+        assertFalse(store.removeInvalidEntries(damagedFile = true))
+        assertTrue(store.removeInvalidEntries(damagedFile = false))
+        assertEquals(host.copy(lastConnectedAt = 1), store.load().single())
+        assertFalse(store.snapshot().hasInvalidEntries)
+        assertTrue(preferences.edit().putString("entries", "[").commit())
+        assertTrue(store.snapshot().damagedFile)
+        assertFalse(store.add(host))
+        assertFalse(store.removeInvalidEntries(damagedFile = false))
+        assertEquals("[", preferences.getString("entries", null))
+        assertTrue(store.removeInvalidEntries(damagedFile = true))
+        assertTrue(store.add(host))
     }
 
     @Test fun rejectsMissingPortWithoutOverwritingData() {
         val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
         val broken = """[{"id":"${UUID.randomUUID()}","name":"Mac","address":"mac.local"}]"""
         assertTrue(preferences.edit().putString("entries", broken).commit())
-        assertThrows(Exception::class.java) { store.load() }
+        assertTrue(store.snapshot().hasInvalidEntries)
+        assertTrue(store.load().isEmpty())
         assertEquals(broken, preferences.getString("entries", null))
     }
 
@@ -102,12 +124,14 @@ class HostStoreTest {
         for (value in listOf("\"yesterday\"", "0", "1.5", "253402300800000")) {
             val broken = """[{"id":"$id","name":"Mac","address":"mac.local","port":48365,"pairing":{"deviceID":"$deviceID","fingerprint":"${"AB".repeat(32)}","keyAlias":"$alias"},"lastConnectedAt":$value}]"""
             assertTrue(preferences.edit().putString("entries", broken).commit())
-            assertThrows(Exception::class.java) { store.load() }
+            assertTrue(store.snapshot().hasInvalidEntries)
+            assertTrue(store.load().isEmpty())
             assertEquals(broken, preferences.getString("entries", null))
         }
         val unpaired = """[{"id":"$id","name":"Mac","address":"mac.local","port":48365,"lastConnectedAt":1}]"""
         assertTrue(preferences.edit().putString("entries", unpaired).commit())
-        assertThrows(Exception::class.java) { store.load() }
+        assertTrue(store.snapshot().hasInvalidEntries)
+        assertTrue(store.load().isEmpty())
         assertEquals(unpaired, preferences.getString("entries", null))
     }
 }

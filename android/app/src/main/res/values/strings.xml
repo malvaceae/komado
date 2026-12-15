@@ -28,9 +28,14 @@
     <string name="save">保存</string>
     <string name="cancel">キャンセル</string>
     <string name="close_dialog">閉じる</string>
-    <string name="storage_error">接続先を読み込めません。保存データを確認してください。</string>
+    <string name="storage_error">登録情報を読み込めませんでした。時間をおいてもう一度お試しください。</string>
+    <string name="reload_hosts">再読み込み</string>
+    <string name="storage_damaged">登録情報が壊れているため、Macの一覧を読み込めません。</string>
+    <string name="registration_damaged">一部のMacの登録情報が壊れています。</string>
+    <string name="remove_invalid_hosts">読み込めない登録を削除</string>
+    <string name="reset_hosts_message">この端末のMacの登録情報をすべて削除します。接続するにはMacをもう一度登録してください。</string>
+    <string name="remove_invalid_hosts_message">正常なMacの登録は残ります。削除したMacはもう一度登録してください。</string>
     <string name="save_error">接続先を保存できませんでした。</string>
-    <string name="not_paired">未ペアリング</string>
     <string name="paired">ペアリング済み</string>
     <string name="keyboard">キーボード</string>
     <string name="trackpad">トラックパッド</string>

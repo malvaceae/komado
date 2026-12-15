@@ -1,8 +1,8 @@
 package me.mallows.komado
 
 import android.content.Context
-import me.mallows.komado.security.DeviceSigningKey
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.UUID
 
@@ -15,7 +15,7 @@ internal data class HostEndpoint(val address: String, val port: Int) {
         }
 }
 internal data class Host(val id: String, val name: String, val address: String, val port: Int = 48365,
-                         val pairing: Pairing? = null, val lastConnectedAt: Long? = null,
+                         val pairing: Pairing, val lastConnectedAt: Long? = null,
                          val lastConnectedEndpoint: HostEndpoint? = null) {
     val endpoint get() = HostEndpoint(address, port)
     val displayAddress get() = (lastConnectedEndpoint ?: endpoint).displayAddress
@@ -24,98 +24,114 @@ internal data class Host(val id: String, val name: String, val address: String, 
 internal class HostStore(context: Context, preferenceName: String = "hosts") {
     private val preferences = context.applicationContext.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
 
-    fun load(): List<Host> = synchronized(lock) { read() }
+    class Snapshot internal constructor(
+        val hosts: List<Host>,
+        internal val invalid: List<Any>,
+        val damagedFile: Boolean = false,
+    ) {
+        val hasInvalidEntries get() = damagedFile || invalid.isNotEmpty()
+    }
+
+    fun load() = snapshot().hosts
+
+    fun snapshot(): Snapshot = synchronized(lock) {
+        val stored = preferences.getString("entries", null) ?: return Snapshot(emptyList(), emptyList())
+        val array = try { JSONArray(stored) } catch (_: JSONException) {
+            return Snapshot(emptyList(), emptyList(), damagedFile = true)
+        }
+        val decoded = List(array.length()) { index ->
+            val item = array.optJSONObject(index) ?: return@List null
+            runCatching { decode(item) }.getOrNull()
+        }
+        val valid = decoded.filterNotNull()
+        val ids = valid.groupingBy { it.id }.eachCount()
+        val keys = valid.groupingBy { it.pairing.keyAlias }.eachCount()
+        val fingerprints = valid.groupingBy { it.pairing.fingerprint }.eachCount()
+        val hosts = mutableListOf<Host>()
+        val invalid = mutableListOf<Any>()
+        decoded.forEachIndexed { index, host ->
+            if (host == null || ids[host.id] != 1 || keys[host.pairing.keyAlias] != 1 || fingerprints[host.pairing.fingerprint] != 1) {
+                invalid.add(array.opt(index) ?: JSONObject.NULL)
+            } else hosts.add(host)
+        }
+        Snapshot(hosts, invalid)
+    }
 
     fun add(host: Host): Boolean = synchronized(lock) {
-        val pairing = host.pairing ?: return false
-        val current = read()
-        if (current.any { it.id == host.id || it.pairing?.fingerprint == pairing.fingerprint }) return false
-        write(current + host)
+        val current = snapshot()
+        write(current, current.hosts + host)
     }
 
     fun replaceRegistration(expected: Host, replacement: Host): Boolean = synchronized(lock) {
-        if (replacement.id != expected.id || replacement.pairing == null) return false
-        val current = read()
-        val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (!host.hasSameRegistration(expected)) return false
-        val fingerprint = replacement.pairing.fingerprint
-        if (host.pairing?.fingerprint != fingerprint && current.any { it.pairing?.fingerprint == fingerprint }) return false
-        write(current.map { if (it.id == host.id) replacement else it })
+        val current = snapshot()
+        if (replacement.id != expected.id || current.hosts.none { it.hasSameRegistration(expected) }) return false
+        write(current, current.hosts.map { if (it.id == expected.id) replacement else it })
     }
 
     fun recordConnection(expected: Host, endpoint: HostEndpoint, at: Long): Boolean = synchronized(lock) {
-        if (at !in 1..MAX_TIMESTAMP || expected.pairing == null || !validEndpoint(endpoint)) return false
-        val current = read()
-        val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (host.endpoint != expected.endpoint || host.pairing != expected.pairing) return false
+        val current = snapshot()
+        val host = current.hosts.firstOrNull { it.hasSameRegistration(expected) } ?: return false
         val connected = host.copy(lastConnectedAt = at, lastConnectedEndpoint = endpoint.takeUnless { it == host.endpoint })
-        write(current.map { if (it.id == host.id) connected else it })
+        write(current, current.hosts.map { if (it.id == host.id) connected else it })
     }
 
     fun remove(expected: Host): Boolean = synchronized(lock) {
-        val current = read()
-        val host = current.firstOrNull { it.id == expected.id } ?: return false
-        if (!host.hasSameRegistration(expected)) return false
-        write(current.filterNot { it.id == host.id })
+        val current = snapshot()
+        if (current.hosts.none { it.hasSameRegistration(expected) }) return false
+        write(current, current.hosts.filterNot { it.id == expected.id })
+    }
+
+    fun removeInvalidEntries(damagedFile: Boolean): Boolean = synchronized(lock) {
+        val current = snapshot()
+        if (!current.hasInvalidEntries || current.damagedFile != damagedFile) return false
+        write(current, current.hosts, removeInvalid = true)
     }
 
     private fun Host.hasSameRegistration(expected: Host) = this == expected.copy(
         lastConnectedAt = lastConnectedAt, lastConnectedEndpoint = lastConnectedEndpoint)
 
-    private fun read(): List<Host> {
-        val stored = preferences.getString("entries", null) ?: return emptyList()
-        val array = JSONArray(stored)
-        val ids = mutableSetOf<String>()
-        val aliases = mutableSetOf<String>()
-        return (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            val id = item.getString("id")
-            val name = item.getString("name")
-            val address = item.getString("address")
-            val port = item.getInt("port")
-            require(canonicalUUID(id) && ids.add(id) && validName(name) && validAddress(address) && port in 1..65535)
-            val pairing = if (item.has("pairing")) {
-                val saved = item.getJSONObject("pairing")
-                val result = Pairing(saved.getString("deviceID"), saved.getString("fingerprint"), saved.getString("keyAlias"))
-                require(canonicalUUID(result.deviceID) && validHex(result.fingerprint) && validAlias(result.keyAlias) && aliases.add(result.keyAlias))
-                DeviceSigningKey(result.keyAlias) // 保存済みの鍵がこのアプリの名前空間に属するかを初期化時に検査する。
-                result
-            } else null
-            val lastConnectedAt = if (item.has("lastConnectedAt")) {
-                require(item.get("lastConnectedAt") is Long || item.get("lastConnectedAt") is Int)
-                item.getLong("lastConnectedAt").also { require(it in 1..MAX_TIMESTAMP && pairing != null) }
-            } else null
-            val lastConnectedEndpoint = if (item.has("lastConnectedEndpoint")) {
-                val saved = item.getJSONObject("lastConnectedEndpoint")
-                HostEndpoint(saved.getString("address"), saved.getInt("port")).also {
-                    require(lastConnectedAt != null && validEndpoint(it))
-                }
-            } else null
-            Host(id, name, address, port, pairing, lastConnectedAt, lastConnectedEndpoint)
-        }
+    private fun decode(item: JSONObject): Host {
+        val pairing = item.getJSONObject("pairing")
+        val last = if (item.has("lastConnectedAt")) {
+            val value = item.get("lastConnectedAt")
+            require(value is Long || value is Int)
+            (value as Number).toLong()
+        } else null
+        val endpoint = if (item.has("lastConnectedEndpoint")) {
+            val saved = item.getJSONObject("lastConnectedEndpoint")
+            HostEndpoint(saved.get("address") as String, saved.get("port") as Int)
+        } else null
+        val host = Host(item.get("id") as String, item.get("name") as String, item.get("address") as String, item.get("port") as Int,
+            Pairing(pairing.get("deviceID") as String, pairing.get("fingerprint") as String, pairing.get("keyAlias") as String),
+            last, endpoint)
+        require(host.valid())
+        return host
     }
 
-    private fun write(hosts: List<Host>): Boolean {
-        val array = JSONArray()
-        val ids = mutableSetOf<String>()
-        val aliases = mutableSetOf<String>()
-        hosts.forEach { host ->
-            require(canonicalUUID(host.id) && ids.add(host.id) && validName(host.name) && validAddress(host.address) && host.port in 1..65535)
-            require(host.lastConnectedAt == null || (host.lastConnectedAt in 1..MAX_TIMESTAMP && host.pairing != null))
-            val item = JSONObject().put("id", host.id).put("name", host.name).put("address", host.address).put("port", host.port)
-            host.lastConnectedAt?.let { item.put("lastConnectedAt", it) }
-            host.lastConnectedEndpoint?.let {
-                require(host.lastConnectedAt != null && validEndpoint(it))
-                item.put("lastConnectedEndpoint", JSONObject().put("address", it.address).put("port", it.port))
-            }
-            host.pairing?.let {
-                require(canonicalUUID(it.deviceID) && validHex(it.fingerprint) && validAlias(it.keyAlias) && aliases.add(it.keyAlias))
-                DeviceSigningKey(it.keyAlias)
-                item.put("pairing", JSONObject().put("deviceID", it.deviceID)
-                    .put("fingerprint", it.fingerprint).put("keyAlias", it.keyAlias))
-            }
-            array.put(item)
+    private fun Host.valid(): Boolean =
+        canonicalUUID(id) && validName(name) && validEndpoint(endpoint) &&
+            canonicalUUID(pairing.deviceID) && validHex(pairing.fingerprint) && validAlias(pairing.keyAlias) &&
+            (lastConnectedAt == null || lastConnectedAt in 1..MAX_TIMESTAMP) &&
+            (lastConnectedEndpoint == null || lastConnectedAt != null && validEndpoint(lastConnectedEndpoint))
+
+    private fun encode(host: Host): JSONObject {
+        val item = JSONObject().put("id", host.id).put("name", host.name).put("address", host.address).put("port", host.port)
+        host.lastConnectedAt?.let { item.put("lastConnectedAt", it) }
+        host.lastConnectedEndpoint?.let {
+            item.put("lastConnectedEndpoint", JSONObject().put("address", it.address).put("port", it.port))
         }
+        return item.put("pairing", JSONObject().put("deviceID", host.pairing.deviceID)
+            .put("fingerprint", host.pairing.fingerprint).put("keyAlias", host.pairing.keyAlias))
+    }
+
+    private fun write(current: Snapshot, hosts: List<Host>, removeInvalid: Boolean = false): Boolean {
+        if (current.damagedFile && !removeInvalid) return false
+        if (hosts.any { !it.valid() } || hosts.distinctBy { it.id }.size != hosts.size ||
+            hosts.distinctBy { it.pairing.keyAlias }.size != hosts.size ||
+            hosts.distinctBy { it.pairing.fingerprint }.size != hosts.size) return false
+        val array = JSONArray()
+        hosts.forEach { array.put(encode(it)) }
+        if (!removeInvalid) current.invalid.forEach { array.put(it) }
         return preferences.edit().putString("entries", array.toString()).commit()
     }
 

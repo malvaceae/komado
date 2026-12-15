@@ -192,13 +192,12 @@ class VideoActivity : ComponentActivity() {
         windowQuery = (savedInstanceState?.getString(WINDOW_QUERY) ?: intent.getStringExtra(WINDOW_QUERY)).orEmpty()
         controlMode = intent.getBooleanExtra(CONTROL_MODE, false)
         val host = runCatching { HostStore(applicationContext).load().firstOrNull { it.id == intent.getStringExtra(HOST_ID) } }.getOrNull()
-        val pairing = host?.pairing
         remote.hostName = host?.name.orEmpty()
         remote.controlMode = controlMode
         if (savedInstanceState != null) {
             active = false
             remote.ended = true
-            sessionHost = host?.takeIf { it.pairing != null }
+            sessionHost = host
             recoveryTarget = decodeRecoveryTarget(savedInstanceState.getByteArray(RECOVERY_TARGET),
                 savedInstanceState.getBoolean(RECOVERY_VIEW_ONLY))
             remote.textDeliveryUnconfirmed = savedInstanceState.getBoolean(TEXT_DELIVERY_UNCONFIRMED)
@@ -274,7 +273,7 @@ class VideoActivity : ComponentActivity() {
         if (showingApplicationPicker) {
             setContent { SelectionTheme { ConnectingScreen(host?.name.orEmpty(), remote.status, onBack = { finish() }) } }
         } else renderRemoteScreen()
-        if (host == null || pairing == null || !active) {
+        if (host == null || !active) {
             stopSession(failed = true)
             return
         }
@@ -284,7 +283,7 @@ class VideoActivity : ComponentActivity() {
         targetState = TargetState(target, null, TargetPhase.OPENING)
         executor.execute {
             try {
-                val (established, endpoint) = hostConnector.connect(host, pairing)
+                val (established, endpoint) = hostConnector.connect(host)
                 val keep = synchronized(lock) {
                     if (!active) false else { connection = established; true }
                 }
@@ -1242,12 +1241,11 @@ class VideoActivity : ComponentActivity() {
     private fun reconnect() {
         if (!active || !reconnecting) return
         val host = sessionHost ?: return stopSession(failed = true)
-        val pairing = host.pairing ?: return stopSession(failed = true)
         remote.status = R.string.screen_reconnecting
         remote.retryLabel = null
         executor.execute {
             try {
-                val (established, endpoint) = hostConnector.connect(host, pairing)
+                val (established, endpoint) = hostConnector.connect(host)
                 val keep = synchronized(lock) {
                     if (!active || !reconnecting || connection != null) false else { connection = established; true }
                 }
