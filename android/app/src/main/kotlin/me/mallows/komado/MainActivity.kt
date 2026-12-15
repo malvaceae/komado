@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (busy) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.pairing_in_progress),
+                        Text(stringResource(if (registration.verifying) R.string.registration_verifying else R.string.pairing_in_progress),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
@@ -271,20 +271,22 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (registrationState == MacRegistration.State.NETWORK_PERMISSION_REQUIRED ||
-            registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE || registrationState == MacRegistration.State.FAILED) {
+            registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE ||
+            registrationState == MacRegistration.State.VERIFICATION_FAILED || registrationState == MacRegistration.State.FAILED) {
             val (message, actionLabel) = when (registrationState) {
                 MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> R.string.pairing_network_failed_message to R.string.open_app_settings
                 MacRegistration.State.CONNECTION_UNAVAILABLE -> R.string.pairing_connection_unavailable to R.string.retry_connection
+                MacRegistration.State.VERIFICATION_FAILED -> R.string.verification_failed to R.string.retry_connection
                 else -> R.string.pair_failed to R.string.scan_title
             }
             AlertDialog(
                 onDismissRequest = registration::acknowledgeResult,
-                title = { Text(stringResource(R.string.pairing_failed_title)) },
+                title = { Text(stringResource(if (registration.verifying) R.string.verification_failed_title else R.string.pairing_failed_title)) },
                 text = { Text(stringResource(message), Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = { TextButton(onClick = {
                     when (registrationState) {
                         MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> pairingSettings.launch(appSettingsIntent())
-                        MacRegistration.State.CONNECTION_UNAVAILABLE -> registration.retry()
+                        MacRegistration.State.CONNECTION_UNAVAILABLE, MacRegistration.State.VERIFICATION_FAILED -> registration.retry()
                         else -> {
                             registration.acknowledgeResult()
                             openScanner(network.replacingHostId)

@@ -19,13 +19,22 @@ import me.mallows.komado.security.DeviceSigningKey
 import java.util.UUID
 
 internal class MacRegistration(private val app: Application) : AndroidViewModel(app) {
-    enum class State { CONFIRM_REPLACEMENT, REGISTERING, UNCONFIRMED, REGISTERED, ALREADY_REGISTERED, NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, FAILED }
+    enum class State {
+        CONFIRM_REPLACEMENT, REGISTERING, UNCONFIRMED, REGISTERED, ALREADY_REGISTERED,
+        NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, VERIFICATION_FAILED, FAILED
+    }
 
-    private data class Request(val invitation: PairingInvitation, val replacing: Host?)
+    private sealed interface Request {
+        data class Register(val invitation: PairingInvitation, val replacing: Host?) : Request
+        data class Verify(val host: Host) : Request
+    }
+
     private var pending: Request? = null
-    val replacingHost get() = pending?.replacing
-    val scannedName get() = pending?.invitation?.name
-    val scannedEndpoint get() = pending?.invitation?.let { HostEndpoint(it.host, it.port) }
+    private val registering get() = pending as? Request.Register
+    val replacingHost get() = registering?.replacing
+    val scannedName get() = registering?.invitation?.name
+    val scannedEndpoint get() = registering?.invitation?.let { HostEndpoint(it.host, it.port) }
+    val verifying get() = pending is Request.Verify
     var state by mutableStateOf<State?>(null)
         private set
 
@@ -42,7 +51,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
 
     fun start(invitation: PairingInvitation, replacing: Host? = null) {
         if (state != null) return
-        pending = Request(invitation, replacing)
+        pending = Request.Register(invitation, replacing)
         if (replacing != null && replacing.pairing.fingerprint != invitation.fingerprint) {
             state = State.CONFIRM_REPLACEMENT
         } else registerPending()
@@ -52,38 +61,57 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         if (state == State.CONFIRM_REPLACEMENT) registerPending()
     }
 
-    private fun registerPending() {
-        val request = pending ?: return
-        runRegistration { register(request) }
-    }
-
     fun verify(host: Host) {
         if (state != null) return
-        runRegistration {
-            val store = HostStore(app)
-            if (store.snapshot().pending != host) return@runRegistration State.FAILED
-            try {
-                HostConnector(app).use { it.connect(host) }.session.close()
-                complete(store, host, accepted = true)
-            } catch (_: DeviceAuthenticationRejected) {
-                complete(store, host, accepted = false)
-            } catch (_: Exception) {
-                State.UNCONFIRMED
-            }
-        }
+        pending = Request.Verify(host)
+        registerPending()
     }
 
-    private fun runRegistration(operation: () -> State) {
+    private fun verifyRegistration(host: Host): State {
+        val store = HostStore(app)
+        if (store.snapshot().pending != host) return State.FAILED
+        val accepted = try {
+            HostConnector(app).use { it.connect(host) }.session.close()
+            true
+        } catch (_: DeviceAuthenticationRejected) {
+            false
+        } catch (error: Exception) {
+            return when {
+                error.isConnectionFailure() -> connectionUnavailable()
+                else -> State.VERIFICATION_FAILED
+            }
+        }
+        val result = complete(store, host, accepted)
+        return if (result == State.UNCONFIRMED) State.VERIFICATION_FAILED else result
+    }
+
+    private fun connectionUnavailable() =
+        if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE
+
+    private fun registerPending() {
+        val request = pending ?: return
         state = State.REGISTERING
         viewModelScope.launch {
             val result = registrationLock.withLock {
-                withContext(Dispatchers.IO) { runCatching(operation).getOrDefault(State.FAILED) }
+                withContext(Dispatchers.IO) {
+                    try {
+                        when (request) {
+                            is Request.Register -> register(request)
+                            is Request.Verify -> verifyRegistration(request.host)
+                        }
+                    } catch (_: Exception) {
+                        if (request is Request.Verify) State.VERIFICATION_FAILED else State.FAILED
+                    }
+                }
             }
-            if (result != State.NETWORK_PERMISSION_REQUIRED && result != State.CONNECTION_UNAVAILABLE) pending = null
+            if (!result.retryable) pending = null
             state = result
             retryKeyCleanup()
         }
     }
+
+    private val State.retryable get() =
+        this == State.NETWORK_PERMISSION_REQUIRED || this == State.CONNECTION_UNAVAILABLE || this == State.VERIFICATION_FAILED
 
     fun continueAfterPermissionGranted() {
         if (app.needsLocalNetworkPermission()) return
@@ -91,7 +119,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     }
 
     fun retry() {
-        if (state == State.NETWORK_PERMISSION_REQUIRED || state == State.CONNECTION_UNAVAILABLE) registerPending()
+        if (state?.retryable == true) registerPending()
     }
 
     fun acknowledgeResult() {
@@ -105,7 +133,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         return if (accepted) State.REGISTERED else State.FAILED
     }
 
-    private fun register(request: Request): State {
+    private fun register(request: Request.Register): State {
         val (invitation, replacing) = request
         val store = HostStore(app)
         val records = store.snapshot()
@@ -135,7 +163,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         } catch (_: DeviceAuthenticationRejected) {
             return complete(store, staged ?: return State.FAILED, accepted = false)
         } catch (_: PairingConnectionUnavailable) {
-            return if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE
+            return connectionUnavailable()
         } catch (_: Exception) {
             return if (staged != null) State.UNCONFIRMED else State.FAILED
         } finally {

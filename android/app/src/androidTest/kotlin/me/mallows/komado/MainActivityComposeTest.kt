@@ -197,6 +197,11 @@ class MainActivityComposeTest {
                         assertEquals(id.toString(), store.snapshot().pending?.pairing?.deviceID)
                         assertTrue(store.load().none { it.pairing.deviceID == id.toString() })
                     }
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertEquals(SignalMessage.Authenticate(id), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.SessionInactive)
+                    }
                     server.acceptAuthenticated(id).use { assertEquals(-1, it.inputStream.read()) }
                 }
                 val invitation = PairingInvitation("Test Mac", "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), "AB".repeat(32))
@@ -209,6 +214,11 @@ class MainActivityComposeTest {
                 createdHosts.add(staged.id)
                 scenario.recreate()
                 compose.onNode(check).performClick()
+                val failure = hasText(activity.getString(R.string.verification_failed_title))
+                compose.waitUntil(10_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(staged, store.snapshot().pending)
+                scenario.recreate()
+                compose.onNodeWithText(activity.getString(R.string.retry_connection)).performClick()
                 task.get(10, TimeUnit.SECONDS)
                 compose.waitUntil(10_000) { store.load().any { it.id == staged.id } }
                 assertEquals(staged.pairing, store.load().single { it.id == staged.id }.pairing)
