@@ -135,7 +135,7 @@ class HostConnectorTest {
                             acceptPicker(loopback = true, opened)
                         }
                     } finally {
-                        store.load().singleOrNull { it.id == closingHost.id }?.let(store::remove)
+                        store.snapshot().hosts.singleOrNull { it.id == closingHost.id }?.let(store::remove)
                     }
                 } finally {
                     manager.unregisterService(registration)

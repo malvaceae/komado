@@ -55,7 +55,7 @@ class MainActivityComposeTest {
 
     @After fun cleanup() {
         val hosts = HostStore(compose.activity)
-        hosts.load().filter { it.id in createdHosts }.forEach {
+        hosts.snapshot().hosts.filter { it.id in createdHosts }.forEach {
             DeviceSigningKey(it.pairing.keyAlias).delete()
             hosts.remove(it)
         }
@@ -106,7 +106,7 @@ class MainActivityComposeTest {
         compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, label)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(R.string.remove_registration_message, label)).assertIsDisplayed()
         compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
-        assertEquals(listOf(hosts.first()), store.load().filter { it.id in createdHosts })
+        assertEquals(listOf(hosts.first()), store.snapshot().hosts.filter { it.id in createdHosts })
     }
 
     @Test fun registeredMacCanBeRemoved() {
@@ -158,14 +158,14 @@ class MainActivityComposeTest {
             confirmation.assertIsDisplayed()
             compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
             settings.assertIsDisplayed()
-            assertTrue(store.load().contains(host))
+            assertTrue(store.snapshot().hosts.contains(host))
 
             remove()
             confirmation.assertIsDisplayed()
             val command = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK")
             ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
             settings.assertIsDisplayed()
-            assertTrue(store.load().contains(host))
+            assertTrue(store.snapshot().hosts.contains(host))
 
             remove()
             assertTrue(store.recordConnection(host, HostEndpoint("fd00::2", 48366), at + 60_000))
@@ -175,7 +175,7 @@ class MainActivityComposeTest {
             compose.onNodeWithText(activity.getString(R.string.close_dialog)).performClick()
             settings.assertDoesNotExist()
         }
-        assertEquals(listOf(other), store.load().filter { it.id in createdHosts })
+        assertEquals(listOf(other), store.snapshot().hosts.filter { it.id in createdHosts })
         compose.waitUntil(5_000) { runCatching { key.signChallenge(ByteArray(32)) }.exceptionOrNull() is KeyStoreException }
         assertTrue(otherKey.signChallenge(ByteArray(32)).isNotEmpty())
     }
@@ -195,7 +195,7 @@ class MainActivityComposeTest {
                         sendSignal(socket, SignalMessage.PairingChallenge(id, ByteArray(32)))
                         receiveSignal(socket) as SignalMessage.Proof
                         assertEquals(id.toString(), store.snapshot().pending?.pairing?.deviceID)
-                        assertTrue(store.load().none { it.pairing.deviceID == id.toString() })
+                        assertTrue(store.snapshot().hosts.none { it.pairing.deviceID == id.toString() })
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
@@ -220,8 +220,8 @@ class MainActivityComposeTest {
                 scenario.recreate()
                 compose.onNodeWithText(activity.getString(R.string.retry_connection)).performClick()
                 task.get(10, TimeUnit.SECONDS)
-                compose.waitUntil(10_000) { store.load().any { it.id == staged.id } }
-                assertEquals(staged.pairing, store.load().single { it.id == staged.id }.pairing)
+                compose.waitUntil(10_000) { store.snapshot().hosts.any { it.id == staged.id } }
+                assertEquals(staged.pairing, store.snapshot().hosts.single { it.id == staged.id }.pairing)
                 assertEquals(null, store.snapshot().pending)
             } finally {
                 store.snapshot().pending?.takeIf { it.pairing.deviceID == id.toString() }?.let {
@@ -275,14 +275,14 @@ class MainActivityComposeTest {
                     add.assertIsNotEnabled()
                     scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                     compose.waitUntil(7_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                    assertTrue(HostStore(activity).load().none { it.pairing.deviceID == deviceID.toString() })
+                    assertTrue(HostStore(activity).snapshot().hosts.none { it.pairing.deviceID == deviceID.toString() })
                     add.assertIsNotEnabled()
                     val progress = compose.onNodeWithText(activity.getString(R.string.pairing_in_progress))
                     progress.assertIsDisplayed()
                     accept.countDown()
                     task.get(15, TimeUnit.SECONDS)
                     compose.waitUntil(10_000) {
-                        val saved = HostStore(activity).load().singleOrNull { it.pairing.deviceID == deviceID.toString() }
+                        val saved = HostStore(activity).snapshot().hosts.singleOrNull { it.pairing.deviceID == deviceID.toString() }
                         if (saved != null && saved.id !in createdHosts) createdHosts.add(saved.id)
                         saved != null && compose.onAllNodes(hasText(activity.getString(R.string.add_host)) and isEnabled())
                             .fetchSemanticsNodes().isNotEmpty()
@@ -302,7 +302,7 @@ class MainActivityComposeTest {
     @Test fun unreachableMacOffersRetryAndCancelWithoutLeavingUnpairedHost() {
         val activity = compose.activity
         val scenario = compose.activityRule.scenario
-        val before = HostStore(activity).load().map { it.id }.toSet()
+        val before = HostStore(activity).snapshot().hosts.map { it.id }.toSet()
         val invitation = PairingInvitation("Test Mac", "127.0.0.1", 1, "A".repeat(64), "B".repeat(64))
         compose.withRestoredOrientation(scenario) {
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
@@ -329,7 +329,7 @@ class MainActivityComposeTest {
             compose.onNodeWithText(retry).assertDoesNotExist()
             compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsEnabled()
         }
-        assertTrue(HostStore(activity).load().all { it.id in before })
+        assertTrue(HostStore(activity).snapshot().hosts.all { it.id in before })
     }
 
     @Test fun changingTheMacIdentityRequiresConfirmationEvenAfterRecreation() {
@@ -352,7 +352,7 @@ class MainActivityComposeTest {
             compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
             server.listener.soTimeout = 1_000
             assertThrows(SocketTimeoutException::class.java) { server.listener.accept().close() }
-            assertEquals(host, store.load().single { it.id == host.id })
+            assertEquals(host, store.snapshot().hosts.single { it.id == host.id })
             assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
         }
     }
@@ -384,7 +384,7 @@ class MainActivityComposeTest {
             }
             add.assertIsEnabled()
             compose.onNodeWithText(activity.getString(R.string.pairing_failed_title)).assertDoesNotExist()
-            assertEquals(listOf(host), store.load().filter { it.pairing.fingerprint == pairing.fingerprint })
+            assertEquals(listOf(host), store.snapshot().hosts.filter { it.pairing.fingerprint == pairing.fingerprint })
             assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
         }
     }

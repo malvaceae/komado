@@ -1,13 +1,12 @@
 package me.mallows.komado
 
 import android.content.Context
-import androidx.core.content.edit
+import android.content.SharedPreferences
 import me.mallows.komado.security.DeviceSigningKey
 
-internal class HostStore(context: Context, preferenceName: String = "hosts") {
-    private val preferences = context.applicationContext.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
+internal class HostStore(private val preferences: SharedPreferences) {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences("hosts", Context.MODE_PRIVATE))
 
-    fun load() = snapshot().hosts
     fun snapshot() = synchronized(lock) { HostRecords.decode(storedEntries()) }
     fun stageRegistration(host: Host, replacing: Host?) = update { it.stageRegistration(host, replacing) }
     fun finishRegistration(host: Host, accepted: Boolean) = update { it.finishRegistration(host, accepted) }
@@ -29,18 +28,26 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val next = change(current) ?: return false
         val before = pendingKeys()
         val unused = (before + current.signingKeys) - next.signingKeys
-        if (preferences.edit().putString(ENTRIES, next.encode()).putStringSet(UNUSED_KEYS, unused).commit()) return true
-        // commitが失敗してもメモリ上の値は変わるため、登録と削除予定を一緒に戻す。
-        preferences.edit(commit = true) {
-            putString(ENTRIES, previous)
-            putStringSet(UNUSED_KEYS, before)
+        save(before, unused, previous, next.encode())
+    }
+
+    private fun save(previousKeys: Set<String>, keys: Set<String>, previousEntries: String? = null, entries: String? = null): Boolean {
+        fun commit(pending: Set<String>, records: String?): Boolean {
+            val editor = preferences.edit()
+            editor.putStringSet(UNUSED_KEYS, pending)
+            if (records != null) editor.putString(ENTRIES, records)
+            return editor.commit()
         }
-        false
+        if (commit(keys, entries)) return true
+        // commitが失敗してもメモリ上の値は変わるため、登録と削除予定を一緒に戻す。
+        commit(previousKeys, previousEntries)
+        return false
     }
 
     fun reserveSigningKey(): String = synchronized(lock) {
         val alias = Pairing.newKeyAlias()
-        check(preferences.edit().putStringSet(UNUSED_KEYS, pendingKeys() + alias).commit())
+        val pending = pendingKeys()
+        check(save(pending, pending + alias))
         alias
     }
 
@@ -52,7 +59,7 @@ internal class HostStore(context: Context, preferenceName: String = "hosts") {
         val failed = (pending - current.signingKeys).filterTo(mutableSetOf()) { alias ->
             Pairing.validAlias(alias) && runCatching { DeviceSigningKey(alias).delete() }.isFailure
         }
-        preferences.edit().putStringSet(UNUSED_KEYS, failed).commit() && failed.isEmpty()
+        save(pending, failed) && failed.isEmpty()
     }
 
     private companion object {

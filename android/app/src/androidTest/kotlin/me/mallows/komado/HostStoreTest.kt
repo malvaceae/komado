@@ -1,5 +1,7 @@
 package me.mallows.komado
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.security.DeviceSigningKey
@@ -17,9 +19,37 @@ internal fun HostStore.add(host: Host) = stageRegistration(host, null) && finish
 class HostStoreTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val preferenceName = "komado-test-${UUID.randomUUID()}"
-    private val store = HostStore(context, preferenceName)
+    private val preferences = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
+    private val store = HostStore(preferences)
 
     @After fun cleanup() { context.deleteSharedPreferences(preferenceName) }
+
+    @Test fun failedWritesKeepTheRegistrationAndTheCleanupQueueTogether() {
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing = Pairing(
+            UUID.randomUUID().toString(), "AB".repeat(32), store.reserveSigningKey()))
+        assertTrue(store.add(host))
+        val reserved = store.reserveSigningKey()
+        val failing = HostStore(object : SharedPreferences by preferences {
+            override fun edit(): SharedPreferences.Editor {
+                val editor = preferences.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun commit(): Boolean {
+                        editor.commit()
+                        return false
+                    }
+                }
+            }
+        })
+        assertFalse(failing.remove(host))
+        assertEquals(listOf(host), store.snapshot().hosts)
+        assertEquals(setOf(reserved), preferences.getStringSet("unusedSigningKeys", null))
+        assertTrue(runCatching { failing.reserveSigningKey() }.isFailure)
+        assertEquals(setOf(reserved), preferences.getStringSet("unusedSigningKeys", null))
+        assertFalse(failing.deleteUnusedKeys())
+        assertEquals(setOf(reserved), preferences.getStringSet("unusedSigningKeys", null))
+        assertTrue(store.deleteUnusedKeys())
+        assertEquals(emptySet<String>(), preferences.getStringSet("unusedSigningKeys", null))
+    }
 
     @Test fun addsOnlyPairedHostsAndRejectsDuplicates() {
         val paired = Pairing(UUID.randomUUID().toString(), "AB".repeat(32),
@@ -30,10 +60,10 @@ class HostStoreTest {
         val secondPairing = paired.copy(deviceID = UUID.randomUUID().toString(), keyAlias = "me.mallows.komado.pair.${UUID.randomUUID()}")
         val secondHost = host.copy(id = UUID.randomUUID().toString(), address = "other.local", pairing = secondPairing)
         assertFalse(store.add(secondHost))
-        val saved = store.load().single()
+        val saved = store.snapshot().hosts.single()
         assertEquals(paired, saved.pairing)
         assertTrue(store.remove(saved))
-        assertTrue(store.load().isEmpty())
+        assertTrue(store.snapshot().hosts.isEmpty())
     }
 
     @Test fun replacesOnlyTheExpectedRegistration() {
@@ -50,24 +80,23 @@ class HostStoreTest {
         assertTrue(store.recordConnection(host, HostEndpoint("last-mac.local", host.port), 1_700_000_000_000))
         assertFalse(store.stageRegistration(replacement.copy(id = UUID.randomUUID().toString()), host))
         assertTrue(store.stageRegistration(replacement, host))
-        val reopened = HostStore(context, preferenceName)
+        val reopened = HostStore(preferences)
         assertEquals(replacement, reopened.snapshot().pending)
-        assertEquals(host.pairing, reopened.load().first().pairing)
+        assertEquals(host.pairing, reopened.snapshot().hosts.first().pairing)
         assertFalse(reopened.remove(host))
         assertFalse(reopened.finishRegistration(host, accepted = true))
         assertTrue(reopened.finishRegistration(replacement, accepted = false))
-        assertEquals(host.pairing, reopened.load().first().pairing)
+        assertEquals(host.pairing, reopened.snapshot().hosts.first().pairing)
         assertTrue(store.stageRegistration(replacement, host))
         assertTrue(reopened.finishRegistration(replacement, accepted = true))
         assertFalse(store.stageRegistration(replacement.copy(address = "stale.local"), host))
-        assertEquals(listOf(replacement, other), store.load())
+        assertEquals(listOf(replacement, other), store.snapshot().hosts)
         assertTrue(store.remove(replacement))
         assertFalse(store.stageRegistration(host, replacement))
-        assertEquals(listOf(other), store.load())
+        assertEquals(listOf(other), store.snapshot().hosts)
     }
 
     @Test fun recoversEntriesAndKeyListWithUnexpectedPreferenceTypes() {
-        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
         assertTrue(preferences.edit().putBoolean("entries", true).putString("unusedSigningKeys", "bad").commit())
         assertTrue(store.snapshot().damagedFile)
         assertFalse(store.removeInvalidEntries(damagedFile = false))
@@ -77,12 +106,11 @@ class HostStoreTest {
         val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local",
             pairing = Pairing(UUID.randomUUID().toString(), "AB".repeat(32), alias))
         assertTrue(store.add(host))
-        assertEquals(listOf(host), store.load())
+        assertEquals(listOf(host), store.snapshot().hosts)
         assertTrue(store.deleteUnusedKeys())
     }
 
     @Test fun retriesOnlyAbandonedKeysAndDefersDeletionWhileRegistrationsAreUnreadable() {
-        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
         val alias = store.reserveSigningKey()
         val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
             Pairing(UUID.randomUUID().toString(), "AB".repeat(32), alias))
@@ -97,7 +125,7 @@ class HostStoreTest {
             assertFalse(store.deleteUnusedKeys())
             assertTrue(abandoned.signChallenge(ByteArray(32)).isNotEmpty())
             assertTrue(preferences.edit().putString("entries", entries).commit())
-            val reopened = HostStore(context, preferenceName)
+            val reopened = HostStore(preferences)
             assertTrue(reopened.deleteUnusedKeys())
             assertTrue(runCatching { abandoned.signChallenge(ByteArray(32)) }.isFailure)
             assertTrue(key.signChallenge(ByteArray(32)).isNotEmpty())
@@ -111,18 +139,17 @@ class HostStoreTest {
     }
 
     @Test fun quarantinesOnlyBrokenEntriesUntilExplicitRemoval() {
-        val preferences = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
         val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
             Pairing(UUID.randomUUID().toString(), "AB".repeat(32), "me.mallows.komado.pair.${UUID.randomUUID()}"))
         assertTrue(store.add(host))
         val mixed = requireNotNull(preferences.getString("entries", null)).dropLast(1) + """,{"name":"Broken"}]"""
         assertTrue(preferences.edit().putString("entries", mixed).commit())
-        assertEquals(listOf(host), store.load())
+        assertEquals(listOf(host), store.snapshot().hosts)
         assertTrue(store.recordConnection(host, host.endpoint, 1))
         assertTrue(store.snapshot().hasInvalidEntries)
         assertFalse(store.removeInvalidEntries(damagedFile = true))
         assertTrue(store.removeInvalidEntries(damagedFile = false))
-        assertEquals(host.copy(lastConnectedAt = 1), store.load().single())
+        assertEquals(host.copy(lastConnectedAt = 1), store.snapshot().hosts.single())
         assertFalse(store.snapshot().hasInvalidEntries)
         assertTrue(preferences.edit().putString("entries", "[").commit())
         assertTrue(store.snapshot().damagedFile)
@@ -142,15 +169,15 @@ class HostStoreTest {
         assertFalse(store.recordConnection(host, discovered, 0))
         assertFalse(store.recordConnection(host, discovered.copy(port = 0), 1_700_000_000_000))
         assertTrue(store.recordConnection(host, discovered, 1_700_000_000_000))
-        val connected = store.load().single()
+        val connected = store.snapshot().hosts.single()
         assertEquals(1_700_000_000_000L, connected.lastConnectedAt)
         assertEquals(host.endpoint, connected.endpoint)
         assertEquals(discovered, connected.lastConnectedEndpoint)
         assertTrue(store.recordConnection(host, host.endpoint, 1_700_000_000_001))
-        assertEquals(null, store.load().single().lastConnectedEndpoint)
+        assertEquals(null, store.snapshot().hosts.single().lastConnectedEndpoint)
         assertFalse(store.remove(host.copy(port = host.port + 1)))
         assertTrue(store.remove(host))
         assertFalse(store.recordConnection(host, discovered, 1_700_000_000_002))
-        assertTrue(store.load().isEmpty())
+        assertTrue(store.snapshot().hosts.isEmpty())
     }
 }

@@ -791,7 +791,7 @@ class TargetSelectionTest {
             } finally {
                 releaseStop.countDown()
                 executor.shutdownNow()
-                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
+                store.snapshot().hosts.firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()
             }
         }
@@ -1391,7 +1391,7 @@ class TargetSelectionTest {
             } finally {
                 changeVisibility.countDown()
                 executor.shutdownNow()
-                store.load().firstOrNull { it.id == host.id }?.let(store::remove)
+                store.snapshot().hosts.firstOrNull { it.id == host.id }?.let(store::remove)
                 key.delete()
             }
         }

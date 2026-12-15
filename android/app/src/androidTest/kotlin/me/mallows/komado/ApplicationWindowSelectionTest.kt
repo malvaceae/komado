@@ -157,7 +157,7 @@ class ApplicationWindowSelectionTest {
             server.close()
             executor.shutdownNow()
             executor.awaitTermination(10, TimeUnit.SECONDS)
-            HostStore(context).load().firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
+            HostStore(context).snapshot().hosts.firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
             key.delete()
         }
     }
@@ -314,7 +314,7 @@ class ApplicationWindowSelectionTest {
             server.close()
             executor.shutdownNow()
             executor.awaitTermination(10, TimeUnit.SECONDS)
-            HostStore(context).load().firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
+            HostStore(context).snapshot().hosts.firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
             key.delete()
         }
     }
@@ -462,7 +462,7 @@ class ApplicationWindowSelectionTest {
             server.close()
             executor.shutdownNow()
             executor.awaitTermination(10, TimeUnit.SECONDS)
-            HostStore(context).load().firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
+            HostStore(context).snapshot().hosts.firstOrNull { it.id == hostId }?.let { HostStore(context).remove(it) }
             key.delete()
         }
     }
