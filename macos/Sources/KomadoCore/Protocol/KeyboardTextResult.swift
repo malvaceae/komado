@@ -19,7 +19,7 @@ public struct KeyboardTextResult: Equatable, Sendable {
     }
 
     public func encode() throws -> Data {
-        guard (1...PointerClick.maximumSequence).contains(sequence) else { throw MessageError.invalid }
+        guard (1...ControlInput.maximumSequence).contains(sequence) else { throw MessageError.invalid }
         return try JSONSerialization.data(withJSONObject: ["1", "keyboard.text.result", String(sequence), status.rawValue])
     }
 }

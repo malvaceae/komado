@@ -57,10 +57,11 @@ final class MediaSessionGate: @unchecked Sendable {
         try Task.checkCancellation()
         guard isAllowed else { throw ConnectionError.unavailable }
     }
-    func whileConnected(_ action: () -> Void) {
+    @discardableResult
+    func whileConnected<Result>(_ action: () -> Result) -> Result? {
         lock.withLock {
-            guard state == .allowed else { return }
-            action()
+            guard state == .allowed else { return nil }
+            return action()
         }
     }
 }

@@ -5,49 +5,18 @@ public struct ClipboardRequest: Equatable, Sendable {
     public let sequence: UInt64
     public let captureRevision: UInt64
     public let operation: Operation
-    public init(sequence: UInt64, captureRevision: UInt64, operation: Operation) {
-        self.sequence = sequence; self.captureRevision = captureRevision; self.operation = operation
-    }
 
-    public static func decode(_ data: Data) throws -> ClipboardRequest {
-        let fields = try ClipboardCodec.fields(data)
-        guard let sequence = ControlFields.sequence(fields[2]),
-              let revision = ControlFields.sequence(fields[3]) else { throw ClipboardCodec.MessageError.invalid }
-        let operation: Operation
-        switch fields[1] {
-        case "clipboard.get" where fields.count == 4: operation = .get
-        case "clipboard.prepare" where fields.count == 4: operation = .prepare
-        case "clipboard.auto.start" where fields.count == 4: operation = .autoStart
-        case "clipboard.auto.poll" where fields.count == 4: operation = .autoPoll
-        case "clipboard.auto.prepare" where fields.count == 4: operation = .autoPrepare
-        case "clipboard.auto.set" where fields.count == 5 && ClipboardCodec.validText(fields[4]): operation = .autoSet(fields[4])
-        case "clipboard.set" where fields.count == 5 && ClipboardCodec.validText(fields[4]): operation = .set(fields[4])
-        default: throw ClipboardCodec.MessageError.invalid
+    static func operation(_ fields: [String]) -> Operation? {
+        switch (fields[1], fields.count) {
+        case ("clipboard.get", 4): .get
+        case ("clipboard.prepare", 4): .prepare
+        case ("clipboard.auto.start", 4): .autoStart
+        case ("clipboard.auto.poll", 4): .autoPoll
+        case ("clipboard.auto.prepare", 4): .autoPrepare
+        case ("clipboard.auto.set", 5) where ClipboardCodec.validText(fields[4]): .autoSet(fields[4])
+        case ("clipboard.set", 5) where ClipboardCodec.validText(fields[4]): .set(fields[4])
+        default: nil
         }
-        return ClipboardRequest(sequence: sequence, captureRevision: revision, operation: operation)
-    }
-
-    public func encode() throws -> Data {
-        guard (1...PointerClick.maximumSequence).contains(sequence), (1...PointerClick.maximumSequence).contains(captureRevision) else {
-            throw ClipboardCodec.MessageError.invalid
-        }
-        switch operation {
-        case let .set(text), let .autoSet(text): if !ClipboardCodec.validText(text) { throw ClipboardCodec.MessageError.invalid }
-        default: break
-        }
-        var fields = ["1", "", String(sequence), String(captureRevision)]
-        switch operation {
-        case .get: fields[1] = "clipboard.get"
-        case .prepare: fields[1] = "clipboard.prepare"
-        case let .set(text): fields[1] = "clipboard.set"; fields.append(text)
-        case .autoStart: fields[1] = "clipboard.auto.start"
-        case .autoPoll: fields[1] = "clipboard.auto.poll"
-        case .autoPrepare: fields[1] = "clipboard.auto.prepare"
-        case let .autoSet(text): fields[1] = "clipboard.auto.set"; fields.append(text)
-        }
-        let data = try ClipboardCodec.encode(fields)
-        guard try Self.decode(data) == self else { throw ClipboardCodec.MessageError.invalid }
-        return data
     }
 }
 
@@ -76,7 +45,7 @@ public struct ClipboardResponse: Equatable, Sendable {
     }
 
     public func encode() throws -> Data {
-        guard (1...PointerClick.maximumSequence).contains(sequence) else { throw ClipboardCodec.MessageError.invalid }
+        guard (1...ControlInput.maximumSequence).contains(sequence) else { throw ClipboardCodec.MessageError.invalid }
         if case let .text(text) = result, !ClipboardCodec.validText(text) { throw ClipboardCodec.MessageError.invalid }
         var fields = ["1", "clipboard.result", String(sequence), ""]
         switch result {

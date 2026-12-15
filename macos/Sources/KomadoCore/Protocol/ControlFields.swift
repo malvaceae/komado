@@ -10,7 +10,7 @@ enum ControlFields {
     }
 
     static func sequence(_ value: String) -> UInt64? {
-        guard let number = integer(value, max: PointerClick.maximumSequence), number > 0 else { return nil }
+        guard let number = integer(value, max: ControlInput.maximumSequence), number > 0 else { return nil }
         return number
     }
 

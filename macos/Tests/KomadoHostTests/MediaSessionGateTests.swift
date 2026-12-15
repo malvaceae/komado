@@ -44,6 +44,16 @@ final class MediaSessionGateTests: XCTestCase {
         XCTAssertEqual(frames, 1)
     }
 
+    func testDeliveryResultDistinguishesRejectedInputFromEndedCapture() {
+        let gate = MediaSessionGate()
+        XCTAssertNil(gate.whileConnected { true })
+        gate.connected()
+        XCTAssertEqual(gate.whileConnected { true }, true)
+        XCTAssertEqual(gate.whileConnected { false }, false)
+        gate.endCapture()
+        XCTAssertNil(gate.whileConnected { false })
+    }
+
     func testOnlyTheFirstFailureDuringConnectionOrSharingClosesTheSession() {
         for connected in [false, true] {
             let gate = MediaSessionGate()

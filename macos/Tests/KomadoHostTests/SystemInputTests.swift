@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
-import KomadoCore
+@testable import KomadoCore
 import XCTest
 @testable import KomadoHost
 
@@ -22,12 +22,12 @@ final class SystemInputTests: DesktopTestCase {
         defer { window.close() }
 
         let sendToSelf: (CGEvent) -> Void = { $0.postToPid(getpid()) }
-        let keyboard = KeyboardTextDispatcher(post: sendToSelf)
+        let keyboard = KeyboardDispatcher(post: sendToSelf)
         let samples = ["入力テスト😀", String(repeating: "あ", count: 170), "1\n2", "1\t2"]
         for (index, expected) in samples.enumerated() {
             view.string = ""
             XCTAssertTrue(keyboard.send(KeyboardText(sequence: UInt64(index + 1), captureRevision: 1, text: expected),
-                                        captureRevision: 1, sessionAllowed: true))
+                                        captureRevision: 1))
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             while view.string != expected, ContinuousClock.now < deadline {
                 if let event = NSApp.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.05),
@@ -57,12 +57,12 @@ final class SystemInputTests: DesktopTestCase {
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: CGRect(x: global.x - 50, y: global.y - 50, width: 100, height: 100)))
         let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: CGSize(width: 100, height: 100), contentRect: CGRect(x: 0, y: 0, width: 100, height: 100)))
         let marker: Int64 = 0x4b4f4d41444f
-        let dispatcher = PointerClickDispatcher(post: { event in
+        let dispatcher = PointerDispatcher(post: { event in
             event.setIntegerValueField(.eventSourceUserData, value: marker)
             event.postToPid(getpid())
         })
-        XCTAssertTrue(dispatcher.click(PointerClick(sequence: 1, captureRevision: 1, x: 500_000, y: 500_000, button: .left),
-                                       geometry: geometry, mapping: mapping, sessionAllowed: true))
+        XCTAssertTrue(dispatcher.dispatch(PointerInput(sequence: 1, captureRevision: 1, x: 500_000, y: 500_000, action: .click(.left)),
+                                       geometry: geometry, mapping: mapping))
         var observed: [CGEventType] = []
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while observed.count < 2 && ContinuousClock.now < deadline {

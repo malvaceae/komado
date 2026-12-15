@@ -1,0 +1,48 @@
+import Foundation
+
+public struct KeyboardKey: Equatable, Sendable {
+    public enum Key: String, CaseIterable, Sendable {
+        case backspace, delete, enter, keypadenter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash
+        case space, minus, equal, leftbracket, rightbracket, backslash, semicolon, apostrophe, grave
+        case a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z
+        case digit0, digit1, digit2, digit3, digit4, digit5, digit6, digit7, digit8, digit9
+        case f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+    }
+    public let sequence: UInt64
+    public let captureRevision: UInt64
+    public let key: Key
+    // 修飾キーのビットは両端でCommand、Option、Control、Shiftの順に割り当てる。
+    public let modifiers: UInt8
+}
+
+public struct KeyboardText: Equatable, Sendable {
+    public let sequence: UInt64
+    public let captureRevision: UInt64
+    public let text: String
+    public let isLastChunk: Bool
+
+    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true) {
+        self.sequence = sequence
+        self.captureRevision = captureRevision
+        self.text = text
+        self.isLastChunk = isLastChunk
+    }
+
+    static func validText(_ value: String) -> Bool {
+        (1...512).contains(value.utf8.count) && !value.unicodeScalars.contains {
+            ($0.value < 32 && $0.value != 9 && $0.value != 10) || (0x7f...0x9f).contains($0.value)
+        }
+    }
+}
+
+public struct KeyboardPreview: Equatable, Sendable {
+    public enum MessageError: Error { case invalid }
+    public let sequence: UInt64
+    public let captureRevision: UInt64
+
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence),
+              (1...ControlInput.maximumSequence).contains(captureRevision) else { throw MessageError.invalid }
+        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.preview", String(sequence), String(captureRevision)])
+    }
+}

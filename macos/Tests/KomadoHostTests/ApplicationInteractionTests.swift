@@ -6,7 +6,7 @@ import CoreVideo
 import ScreenCaptureKit
 import LiveKitWebRTC
 import XCTest
-import KomadoCore
+@testable import KomadoCore
 @testable import KomadoHost
 
 private final class MenuFrameProbe: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
@@ -138,10 +138,10 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: bounds.size, contentRect: CGRect(origin: .zero, size: bounds.size)))
         let x = UInt32(((point.x - bounds.minX) / bounds.width * 1_000_000).rounded())
         let y = UInt32(((point.y - bounds.minY) / bounds.height * 1_000_000).rounded())
-        let dispatcher = PointerClickDispatcher()
+        let dispatcher = PointerDispatcher()
         try input.check()
         guard FocusedWindow.processID(at: point) == helper.processIdentifier else { return XCTFail("Menu lost focus") }
-        XCTAssertTrue(dispatcher.click(PointerClick(sequence: 1, captureRevision: 1, x: x, y: y, button: .left), geometry: geometry, mapping: mapping, sessionAllowed: true))
+        XCTAssertTrue(dispatcher.dispatch(PointerInput(sequence: 1, captureRevision: 1, x: x, y: y, action: .click(.left)), geometry: geometry, mapping: mapping))
         input.didClick()
         for _ in 0..<50 {
             if FileManager.default.fileExists(atPath: selectedFile.path) { break }
@@ -177,8 +177,8 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let dialogY = UInt32((dialogSample.y * 1_000_000).rounded())
         try input.check()
         guard FocusedWindow.processID(at: dialogPoint) == helper.processIdentifier else { return XCTFail("Dialog lost focus") }
-        XCTAssertTrue(dispatcher.click(PointerClick(sequence: 2, captureRevision: 1, x: dialogX, y: dialogY, button: .left),
-                                       geometry: geometry, mapping: mapping, sessionAllowed: true))
+        XCTAssertTrue(dispatcher.dispatch(PointerInput(sequence: 2, captureRevision: 1, x: dialogX, y: dialogY, action: .click(.left)),
+                                       geometry: geometry, mapping: mapping))
         input.didClick()
         for _ in 0..<50 {
             if FileManager.default.fileExists(atPath: dialogSelectedFile.path) { break }

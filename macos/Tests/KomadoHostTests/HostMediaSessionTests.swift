@@ -32,7 +32,7 @@ final class HostMediaSessionTests: XCTestCase {
             XCTAssertEqual(inputs.value, allowed ? 1 : 0)
             XCTAssertEqual(failures.value, allowed ? 0 : 1)
             if allowed {
-                let clipboard = try ClipboardRequest(sequence: 2, captureRevision: 1, operation: .get).encode()
+                let clipboard = Data(#"["1","clipboard.get","2","1"]"#.utf8)
                 delegate.dataChannel(channel, didReceiveMessageWith: LKRTCDataBuffer(data: clipboard, isBinary: false))
                 XCTAssertEqual(inputs.value, 2)
                 let later = LKRTCDataBuffer(data: Data("[\"1\",\"pointer.click\",\"3\",\"1\",\"500000\",\"500000\",\"left\"]".utf8), isBinary: false)

@@ -204,10 +204,11 @@ final class FullscreenWindowTests: DesktopTestCase {
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
         func clickMarker(_ marker: WindowMarkerRenderer, name: String, sequence: UInt64) throws {
             let location = try XCTUnwrap(marker.point)
-            let click = PointerClick(sequence: sequence, captureRevision: 1,
-                                     x: UInt32((location.x * 1_000_000).rounded()), y: UInt32((location.y * 1_000_000).rounded()), button: .left)
-            var validator = PointerClickValidator()
-            let point = try XCTUnwrap(validator.point(for: click, in: geometry, mapping: mapping))
+            let click = PointerInput(sequence: sequence, captureRevision: 1,
+                                     x: UInt32((location.x * 1_000_000).rounded()), y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
+            let dispatcher = PointerDispatcher()
+            let event = try XCTUnwrap(dispatcher.resolve(click, geometry: geometry, mapping: mapping))
+            let point = event.point
             let expected = try JSONDecoder().decode([CGFloat].self, from: Data(contentsOf: directory.appendingPathComponent(name)))
             guard expected.count == 2, abs(point.x - expected[0]) <= 1, abs(point.y - expected[1]) <= 1 else {
                 return XCTFail("Marker and click positions differ by more than a point")
@@ -220,7 +221,7 @@ final class FullscreenWindowTests: DesktopTestCase {
                 return XCTFail("The test button is not the active click target")
             }
             try input.check()
-            XCTAssertTrue(PointerClickDispatcher().click(click, geometry: geometry, mapping: mapping, sessionAllowed: true))
+            XCTAssertTrue(dispatcher.send(event))
             input.didClick()
         }
         try clickMarker(marker, name: "full", sequence: 1)

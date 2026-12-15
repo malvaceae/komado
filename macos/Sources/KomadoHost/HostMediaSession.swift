@@ -73,7 +73,7 @@ final class HostMediaSession {
 
     func announceCapture(revision: UInt64) throws {
         guard state == .answerApplied, pendingRevision == nil, !announced,
-              (1...PointerClick.maximumSequence).contains(revision) else { throw SessionError.unexpectedState }
+              (1...ControlInput.maximumSequence).contains(revision) else { throw SessionError.unexpectedState }
         pendingRevision = revision
         try sendCaptureIfReady()
         if pendingRevision != nil {

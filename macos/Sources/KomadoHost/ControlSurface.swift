@@ -1,0 +1,60 @@
+import AppKit
+import ApplicationServices
+import KomadoCore
+
+@MainActor
+enum ControlSurface {
+    case window(WindowControlSafety, ControlWindowSnapshot, [ControlWindowSnapshot])
+    case application(ApplicationControlSafety)
+    case desktop
+
+    enum PointerAccess { case allowed, covered, denied }
+
+    func access(at point: CGPoint, for action: PointerInput.Action, mapping: CaptureFrameMapping) -> PointerAccess {
+        switch self {
+        case let .window(window, current, windows):
+            let hit = ControlWindowSnapshot.at(point)
+            if window.permits(point: point, hit: hit, windows: windows) { return .allowed }
+            if mapping.sourceSize != nil, hit?.processID == current.processID,
+               let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID),
+               window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
+                                           focusedElement: owner.element, windows: windows) { return .allowed }
+            if case .click = action, let hit, hit.id != current.id, current.bounds.contains(point) { return .covered }
+            return .denied
+        case let .application(safety):
+            if let pid = FocusedWindow.processID(at: point), safety.permits(hitProcessID: pid) { return .allowed }
+            if case .click = action, let hit = ControlWindowSnapshot.at(point), let windows = ControlWindowSnapshot.onScreen(),
+               safety.isCovered(at: point, by: hit, windows: windows) { return .covered }
+            return .denied
+        case .desktop: return .allowed
+        }
+    }
+
+    struct KeyboardTarget {
+        let element: AXUIElement
+        let resolvedSheet: Bool
+        let sheetOwner: AXUIElement?
+    }
+
+    func keyboardTarget(for input: ControlInput, bounds: CGRect) -> KeyboardTarget? {
+        let resolveSheet: Bool
+        if case .window = self { resolveSheet = true } else { resolveSheet = input.needsTextField }
+        guard let focus = FocusedWindow.snapshot(resolveAttachedSheet: resolveSheet, resolveMenu: input.isKey) else { return nil }
+        var sheetOwner: AXUIElement?
+        switch self {
+        case let .window(window, _, windows):
+            guard window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
+                                              focusedElement: focus.element, windows: windows) else { return nil }
+            if focus.resolvedSheet { sheetOwner = focus.element }
+        case let .application(safety):
+            guard safety.permitsKeyboard(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
+                                         displayBounds: bounds) else { return nil }
+            if input.isKey, let owner = FocusedWindow.windowOwningSheet(focus.element), !CFEqual(owner, focus.element) {
+                sheetOwner = owner
+            }
+        case .desktop:
+            guard bounds.contains(CGPoint(x: focus.bounds.midX, y: focus.bounds.midY)) else { return nil }
+        }
+        return KeyboardTarget(element: focus.element, resolvedSheet: focus.resolvedSheet, sheetOwner: sheetOwner)
+    }
+}

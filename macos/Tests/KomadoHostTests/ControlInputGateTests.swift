@@ -1,52 +1,63 @@
 import Foundation
-import KomadoCore
 import XCTest
+@testable import KomadoCore
 @testable import KomadoHost
 
 final class ControlInputGateTests: XCTestCase {
     func testOnlyAcceptsCurrentCaptureAndIncreasingSequence() throws {
         let gate = ControlInputGate()
-        let first = PointerClick(sequence: 1, captureRevision: 4, x: 500_000, y: 500_000, button: .left)
-        let bytes = try first.encode()
-        XCTAssertNil(gate.accept(bytes, binary: false))
+        func message(_ type: String, _ sequence: UInt64, _ fields: [String], revision: UInt64 = 4) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["1", type, String(sequence), String(revision)] + fields)
+        }
+        let click = try message("pointer.click", 1, ["500000", "500000", "left"])
+        XCTAssertNil(gate.accept(click, binary: false))
         XCTAssertTrue(gate.enable(revision: 4))
         XCTAssertFalse(gate.enable(revision: 5))
-        XCTAssertNil(gate.accept(bytes, binary: true))
-        let stale = PointerClick(sequence: 1, captureRevision: 3, x: 500_000, y: 500_000, button: .left)
-        XCTAssertNil(gate.accept(try stale.encode(), binary: false))
-        XCTAssertEqual(gate.accept(bytes, binary: false), .click(first))
-        XCTAssertNil(gate.accept(bytes, binary: false))
-        let text = KeyboardText(sequence: 2, captureRevision: 4, text: "日本語")
-        XCTAssertEqual(gate.accept(try text.encode(), binary: false), .text(text))
-        XCTAssertNil(gate.accept(bytes, binary: false))
-        let later = PointerClick(sequence: 3, captureRevision: 4, x: 1, y: 2, button: .right)
-        XCTAssertEqual(gate.accept(try later.encode(), binary: false), .click(later))
-        let key = KeyboardKey(sequence: 4, captureRevision: 4, key: .escape, modifiers: 1)
-        XCTAssertEqual(gate.accept(try key.encode(), binary: false), .key(key))
-        XCTAssertNil(gate.accept(try key.encode(), binary: false))
-        let scroll = PointerScroll(sequence: 5, captureRevision: 4, x: 1, y: 2, horizontal: -4, vertical: 8)
-        XCTAssertEqual(gate.accept(try scroll.encode(), binary: false), .scroll(scroll))
-        XCTAssertNil(gate.accept(try key.encode(), binary: false))
-        let drag = PointerDrag(sequence: 6, captureRevision: 4, x: 1, y: 2, phase: .begin)
-        XCTAssertEqual(gate.accept(try drag.encode(), binary: false), .drag(drag))
-        let move = PointerMove(sequence: 7, captureRevision: 4, x: 1, y: 2)
-        XCTAssertEqual(gate.accept(try move.encode(), binary: false), .move(move))
-        let staleClipboard = ClipboardRequest(sequence: 8, captureRevision: 3, operation: .get)
-        XCTAssertNil(gate.accept(try staleClipboard.encode(), binary: false))
-        let clipboard = ClipboardRequest(sequence: 8, captureRevision: 4, operation: .get)
-        XCTAssertEqual(gate.accept(try clipboard.encode(), binary: false), .clipboard(clipboard))
-        XCTAssertNil(gate.accept(try clipboard.encode(), binary: false))
-        let confirmedText = KeyboardText(sequence: 9, captureRevision: 4, text: "日本語")
-        XCTAssertEqual(gate.accept(try confirmedText.encode(), binary: false), .text(confirmedText))
-        let stalePreview = KeyboardPreview(sequence: 10, captureRevision: 3)
-        XCTAssertNil(gate.accept(try stalePreview.encode(), binary: false))
-        let preview = KeyboardPreview(sequence: 10, captureRevision: 4)
-        XCTAssertEqual(gate.accept(try preview.encode(), binary: false), .preview(preview))
-        XCTAssertTrue(ControlInput.preview(preview).needsTextField)
-        XCTAssertNil(gate.accept(try preview.encode(), binary: false))
+        XCTAssertNil(gate.accept(click, binary: true))
+        XCTAssertNil(gate.accept(try message("pointer.click", 1, ["0", "0", "left"], revision: 3), binary: false))
+        XCTAssertEqual(gate.accept(click, binary: false),
+                       .pointer(PointerInput(sequence: 1, captureRevision: 4, x: 500_000, y: 500_000, action: .click(.left))))
+        XCTAssertNil(gate.accept(click, binary: false))
+        XCTAssertEqual(gate.accept(try message("keyboard.text", 2, ["日本語", "last"]), binary: false),
+                       .text(KeyboardText(sequence: 2, captureRevision: 4, text: "日本語")))
+        XCTAssertNil(gate.accept(click, binary: false))
+        XCTAssertEqual(gate.accept(try message("pointer.click", 3, ["1", "2", "right"]), binary: false),
+                       .pointer(PointerInput(sequence: 3, captureRevision: 4, x: 1, y: 2, action: .click(.right))))
+        let key = try message("keyboard.key", 4, ["escape", "1"])
+        XCTAssertEqual(gate.accept(key, binary: false), .key(KeyboardKey(sequence: 4, captureRevision: 4, key: .escape, modifiers: 1)))
+        XCTAssertNil(gate.accept(key, binary: false))
+        XCTAssertEqual(gate.accept(try message("pointer.scroll", 5, ["1", "2", "-4", "8"]), binary: false),
+                       .pointer(PointerInput(sequence: 5, captureRevision: 4, x: 1, y: 2, action: .scroll(horizontal: -4, vertical: 8))))
+        XCTAssertNil(gate.accept(key, binary: false))
+        XCTAssertEqual(gate.accept(try message("pointer.drag", 6, ["1", "2", "begin"]), binary: false),
+                       .pointer(PointerInput(sequence: 6, captureRevision: 4, x: 1, y: 2, action: .drag(.begin))))
+        XCTAssertEqual(gate.accept(try message("pointer.move", 7, ["1", "2"]), binary: false),
+                       .pointer(PointerInput(sequence: 7, captureRevision: 4, x: 1, y: 2, action: .move)))
+        XCTAssertNil(gate.accept(try message("clipboard.get", 8, [], revision: 3), binary: false))
+        let clipboard = try message("clipboard.get", 8, [])
+        XCTAssertEqual(gate.accept(clipboard, binary: false), .clipboard(ClipboardRequest(sequence: 8, captureRevision: 4, operation: .get)))
+        XCTAssertNil(gate.accept(clipboard, binary: false))
+        XCTAssertNil(gate.accept(try message("keyboard.preview", 9, [], revision: 3), binary: false))
+        let preview = try message("keyboard.preview", 9, [])
+        let input = try XCTUnwrap(gate.accept(preview, binary: false))
+        XCTAssertEqual(input, .preview(KeyboardPreview(sequence: 9, captureRevision: 4)))
+        XCTAssertTrue(input.needsTextField)
+        XCTAssertNil(gate.accept(preview, binary: false))
         gate.close()
-        let afterClose = PointerClick(sequence: 11, captureRevision: 4, x: 1, y: 2, button: .left)
-        XCTAssertNil(gate.accept(try afterClose.encode(), binary: false))
+        XCTAssertNil(gate.accept(try message("pointer.click", 10, ["1", "2", "left"]), binary: false))
         XCTAssertFalse(gate.enable(revision: 4))
+    }
+
+    func testInvalidMessagesDoNotConsumeSequence() throws {
+        let gate = ControlInputGate()
+        XCTAssertTrue(gate.enable(revision: 1))
+        for raw in [#"["1","pointer.click","1","1","0","0","right","2"]"#,
+                    #"["1","pointer.scroll","1","1","0","0","121","0"]"#,
+                    #"["1","pointer.scroll","1","1","0","0","0","0"]"#,
+                    #"["1","keyboard.key","1","1","tab","16"]"#,
+                    #"["1","keyboard.text.result","1","1"]"#] {
+            XCTAssertNil(gate.accept(Data(raw.utf8), binary: false))
+        }
+        XCTAssertNotNil(gate.accept(Data(#"["1","pointer.move","1","1","0","0"]"#.utf8), binary: false))
     }
 }

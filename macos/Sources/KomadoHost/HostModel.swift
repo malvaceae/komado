@@ -167,12 +167,8 @@ final class HostModel: ObservableObject {
     private var refreshingWindow: ControlWindowSnapshot?
     private var windowRefreshNotice: Task<Void, Never>?
     private var controlApplication: (id: Int32, bundleIdentifier: String)?
-    private var pointerDispatcher: PointerClickDispatcher?
-    private var textDispatcher: KeyboardTextDispatcher?
-    private var keyDispatcher: KeyboardKeyDispatcher?
-    private var scrollDispatcher: PointerScrollDispatcher?
-    private var dragDispatcher: PointerDragDispatcher?
-    private var moveDispatcher: PointerMoveDispatcher?
+    private var pointerDispatcher: PointerDispatcher?
+    private var keyboardDispatcher: KeyboardDispatcher?
     private var lastHandledControlSequence: UInt64 = 0
     private var textBatch = KeyboardTextBatch.idle
     private let clipboardTransfer: ClipboardTransfer
@@ -904,12 +900,8 @@ final class HostModel: ObservableObject {
                         if let keyboardProcessID { event.postToPid(keyboardProcessID) }
                         else { event.post(tap: .cghidEventTap) }
                     }
-                    self.pointerDispatcher = PointerClickDispatcher()
-                    self.textDispatcher = KeyboardTextDispatcher(post: postKey)
-                    self.keyDispatcher = KeyboardKeyDispatcher(post: postKey)
-                    self.scrollDispatcher = PointerScrollDispatcher()
-                    self.dragDispatcher = PointerDragDispatcher()
-                    self.moveDispatcher = PointerMoveDispatcher()
+                    self.pointerDispatcher = PointerDispatcher()
+                    self.keyboardDispatcher = KeyboardDispatcher(post: postKey)
                     self.controllingScreen = true
                 }
                 self.updateAudioCapture()
@@ -1067,8 +1059,8 @@ final class HostModel: ObservableObject {
         applicationWindowWatch = nil
         mediaGate?.endCapture()
         windowRefreshNotice?.cancel()
-        dragDispatcher?.close()
-        keyDispatcher?.close()
+        pointerDispatcher?.close()
+        keyboardDispatcher?.close()
         mediaSession?.audioCapture.setEnabled(false)
         do { try await server.sendCaptureNotice(message, sessionID: connection) }
         catch { mediaFailed(id: id, reason: .connection) }
@@ -1076,7 +1068,7 @@ final class HostModel: ObservableObject {
 
     private func scheduleWindowRefresh(_ current: ControlWindowSnapshot, id: UUID) {
         guard refreshingWindow?.bounds.size != current.bounds.size, let connection = mediaConnection, let server else { return }
-        if dragDispatcher?.isDragging == true { dragDispatcher?.close() }
+        pointerDispatcher?.cancel()
         refreshingWindow = current
         windowRefreshNotice?.cancel()
         windowRefreshNotice = Task {
@@ -1182,6 +1174,40 @@ final class HostModel: ObservableObject {
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
     }
 
+    private func controlSurface(id: UUID, route: MediaSessionGate, capture: DisplayCapture,
+                                mapping: CaptureFrameMapping?) -> (ControlSurface, CaptureGeometry)? {
+        if let window = controlWindow {
+            guard let windows = ControlWindowSnapshot.onScreen() else { return nil }
+            guard let current = window.currentTarget(in: windows) else {
+                route.endCapture()
+                Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
+                return nil
+            }
+            if current.bounds.size != window.target.bounds.size || capture.needsNewWindowMapping {
+                scheduleWindowRefresh(current, id: id)
+            }
+            let bounds: CGRect?
+            if let mapping { bounds = window.captureBounds(for: current, mapping: mapping, windows: windows) }
+            else { bounds = current.bounds }
+            guard let bounds, let geometry = CaptureGeometry(revision: 1, bounds: bounds) else { return nil }
+            return (.window(window, current, windows), geometry)
+        }
+        guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
+              CGDisplayBounds(display.id) == display.bounds, CGDisplayRotation(display.id) == display.rotation,
+              let geometry = CaptureGeometry(revision: 1, bounds: display.bounds) else {
+            Task { await screenConfigurationChanged(id: id) }
+            return nil
+        }
+        guard let application = controlApplication else { return (.desktop, geometry) }
+        guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
+              (running.bundleIdentifier ?? "") == application.bundleIdentifier else {
+            route.endCapture()
+            Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
+            return nil
+        }
+        return (.application(ApplicationControlSafety(processID: application.id)), geometry)
+    }
+
     private func receiveControl(_ input: ControlInput, id: UUID) {
         guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
@@ -1190,7 +1216,7 @@ final class HostModel: ObservableObject {
               sharingScreen, sessionActive,
               let capture,
               input.sequence > lastHandledControlSequence else {
-            if mediaID == id, confirmedText != nil || dragDispatcher?.isDragging == true { mediaFailed(id: id) }
+            if mediaID == id, confirmedText != nil || pointerDispatcher?.isDragging == true { mediaFailed(id: id) }
             return
         }
         guard accessibilityStatus() else {
@@ -1203,224 +1229,111 @@ final class HostModel: ObservableObject {
             }
             return
         }
-        if case .preview = input, dragDispatcher?.isDragging == true { return }
+        lastHandledControlSequence = input.sequence
         if case let .clipboard(request) = input {
-            var delivered = false
-            route.whileConnected {
-                lastHandledControlSequence = request.sequence
-                let result = clipboardTransfer.execute(request.operation, allowed: allowClipboardSharing,
-                                                       busy: dragDispatcher?.isDragging == true,
-                                                       automaticAllowed: allowClipboardAutomatic)
-                delivered = mediaSession?.sendClipboardResponse(ClipboardResponse(sequence: request.sequence, result: result)) == true
+            let result = route.whileConnected {
+                clipboardTransfer.execute(request.operation, allowed: allowClipboardSharing,
+                                          busy: pointerDispatcher?.isDragging == true, automaticAllowed: allowClipboardAutomatic)
             }
-            if !delivered, !route.captureEnded { mediaFailed(id: id) }
+            if let result, route.isAllowed,
+               mediaSession?.sendClipboardResponse(ClipboardResponse(sequence: request.sequence, result: result)) != true {
+                mediaFailed(id: id)
+            }
             return
         }
-        let coordinate = input.pointerCoordinate
-        let mapping = coordinate.flatMap { _ in capture.frameMapping }
-        let missingMapping = coordinate != nil && mapping == nil
-        if missingMapping { dragDispatcher?.cancel() }
-        if case let .drag(drag) = input {
-            if drag.phase != .begin, dragDispatcher?.isDragging != true { return }
-        } else if coordinate != nil, dragDispatcher?.isDragging == true {
-            // 別のクリックの押下と解放をドラッグ中のボタンに混ぜない。
-            return
-        }
+        if case .preview = input, pointerDispatcher?.isDragging == true { return }
         if let confirmedText, case .discarding = textBatch {
-            rejectText(confirmedText, route: route, id: id)
+            respondToText(confirmedText, posted: false, route: route, id: id)
             return
         }
-        let geometry: CaptureGeometry
-        var textWindow: (element: AXUIElement, resolvedSheet: Bool)?
-        var sheetWindow: AXUIElement?
-        if let window = controlWindow {
-            guard let windows = ControlWindowSnapshot.onScreen() else {
-                if let confirmedText { rejectText(confirmedText, route: route, id: id) }
-                else { dragDispatcher?.cancel() }
-                return
-            }
-            guard let current = window.currentTarget(in: windows) else {
-                route.endCapture()
-                Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
-                return
-            }
-            if current.bounds.size != window.target.bounds.size || capture.needsNewWindowMapping { scheduleWindowRefresh(current, id: id) }
-            if refreshingWindow != nil, coordinate != nil { return }
-            let bounds: CGRect?
-            if let mapping { bounds = window.captureBounds(for: current, mapping: mapping, windows: windows) }
-            else { bounds = current.bounds }
-            guard let bounds, let candidate = CaptureGeometry(revision: 1, bounds: bounds) else {
-                dragDispatcher?.cancel()
-                return
-            }
-            if case let .drag(drag) = input, let dispatcher = dragDispatcher {
-                geometry = dispatcher.geometry(for: drag, current: candidate)
-            } else {
-                geometry = candidate
-            }
-            let allowed: Bool
-            switch input {
-            case .text, .preview, .key:
-                if let focused = FocusedWindow.snapshot(resolveAttachedSheet: true, resolveMenu: input.isKey) {
-                    allowed = window.matchesFocusedWindow(focusedProcessID: focused.processID,
-                                                           focusedBounds: focused.bounds, focusedElement: focused.element, windows: windows)
-                    if allowed, input.needsTextField { textWindow = (focused.element, focused.resolvedSheet) }
-                    if allowed, focused.resolvedSheet { sheetWindow = focused.element }
-                } else { allowed = false }
-            case .click, .scroll, .drag, .move:
-                if let coordinate, let mapping,
-                   let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
-                                                                    y: Double(coordinate.y) / 1_000_000),
-                   let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
-                    let hit = ControlWindowSnapshot.at(point)
-                    if window.permits(point: point, hit: hit, windows: windows) {
-                        allowed = true
-                    } else if mapping.sourceSize != nil, hit?.processID == current.processID,
-                              let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID) {
-                        allowed = window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
-                                                               focusedElement: owner.element, windows: windows)
-                    } else { allowed = false }
-                    if !allowed, case .click = input, let hit, hit.id != current.id, current.bounds.contains(point) {
-                        route.whileConnected { mediaSession?.notifyInputBlocked(.pointerClick) }
-                    }
-                } else { allowed = false }
-            case .clipboard: allowed = false
-            }
-            guard allowed else {
-                rejectUnfocusedKeyboard(input, route: route, id: id)
-                if confirmedText == nil { dragDispatcher?.cancel() }
-                return
-            }
-        } else {
-            guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
-                  CGDisplayBounds(display.id) == display.bounds, CGDisplayRotation(display.id) == display.rotation,
-                  let candidate = CaptureGeometry(revision: 1, bounds: display.bounds) else {
-                Task { await screenConfigurationChanged(id: id) }
-                return
-            }
-            let bounds = display.bounds
-            geometry = candidate
-            if let application = controlApplication {
-                guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
-                      (running.bundleIdentifier ?? "") == application.bundleIdentifier else {
-                    route.endCapture()
-                    Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
-                    return
-                }
-                let allowed: Bool
-                let safety = ApplicationControlSafety(processID: application.id)
-                switch input {
-                case .text, .preview, .key:
-                    if let focused = FocusedWindow.snapshot(resolveAttachedSheet: input.needsTextField, resolveMenu: input.isKey) {
-                        allowed = safety.permitsKeyboard(focusedProcessID: focused.processID, focusedBounds: focused.bounds, displayBounds: bounds)
-                        if allowed {
-                            if input.needsTextField {
-                                textWindow = (focused.element, focused.resolvedSheet)
-                            } else if let owner = FocusedWindow.windowOwningSheet(focused.element), !CFEqual(owner, focused.element) {
-                                sheetWindow = owner
-                            }
-                        }
-                    } else { allowed = false }
-                case .click, .scroll, .drag, .move:
-                    if let coordinate, let mapping,
-                       let normalized = mapping.normalizedContentPoint(x: Double(coordinate.x) / 1_000_000,
-                                                                        y: Double(coordinate.y) / 1_000_000),
-                       let point = geometry.point(x: normalized.x, y: normalized.y, captureRevision: input.captureRevision) {
-                        allowed = FocusedWindow.processID(at: point).map { safety.permits(hitProcessID: $0) } ?? false
-                        if !allowed, case .click = input, let hit = ControlWindowSnapshot.at(point),
-                           let windows = ControlWindowSnapshot.onScreen(), safety.isCovered(at: point, by: hit, windows: windows) {
-                            route.whileConnected { mediaSession?.notifyInputBlocked(.pointerClick) }
-                        }
-                    } else { allowed = false }
-                case .clipboard: allowed = false
-                }
-                guard allowed else {
-                    rejectUnfocusedKeyboard(input, route: route, id: id)
-                    if confirmedText == nil { dragDispatcher?.cancel() }
-                    return
-                }
-            } else if input.needsTextField || input.isKey {
-                guard let focused = FocusedWindow.snapshot(resolveAttachedSheet: input.needsTextField, resolveMenu: input.isKey),
-                      bounds.contains(CGPoint(x: focused.bounds.midX, y: focused.bounds.midY)) else {
-                    rejectUnfocusedKeyboard(input, route: route, id: id)
-                    return
-                }
-                if input.needsTextField { textWindow = (focused.element, focused.resolvedSheet) }
-            }
+
+        let mapping = input.pointer.flatMap { _ in capture.frameMapping }
+        guard let (surface, geometry) = controlSurface(id: id, route: route, capture: capture, mapping: mapping) else {
+            if confirmedText == nil { pointerDispatcher?.cancel() }
+            rejectUnfocusedKeyboard(input, route: route, id: id)
+            return
         }
-        // 座標情報が欠けていても、共有先の消失は先に処理する。
-        guard !missingMapping, coordinate == nil || capture.frameMapping == mapping else { dragDispatcher?.cancel(); return }
-        var invalidDrag = false
-        var executed = false
-        var textPosted = false
-        var textInserted: Bool?
-        route.whileConnected {
-            executed = true
-            lastHandledControlSequence = input.sequence
-            switch (input, mapping) {
-            case let (.click(click), mapping?): _ = pointerDispatcher?.click(click, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case let (.preview(preview), _):
-                if let textWindow, FocusedWindow.allowsKeyboardPreview(in: textWindow.element) {
-                    mediaSession?.confirmKeyboardPreview(preview)
+        if case let .pointer(pointer) = input {
+            guard refreshingWindow == nil, let mapping else { pointerDispatcher?.cancel(); return }
+            dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, route: route, id: id)
+            return
+        }
+        guard let target = surface.keyboardTarget(for: input, bounds: geometry.bounds) else {
+            if input.isKey { pointerDispatcher?.cancel() }
+            rejectUnfocusedKeyboard(input, route: route, id: id)
+            return
+        }
+        switch input {
+        case let .preview(preview):
+            if FocusedWindow.allowsKeyboardPreview(in: target.element), route.isAllowed {
+                mediaSession?.confirmKeyboardPreview(preview)
+            }
+        case let .text(text):
+            let posted = route.whileConnected {
+                let field = FocusedWindow.focusedField(in: target.element)
+                guard textBatch.accepts(text, window: target.element, field: field) else { return false }
+                if let inserted = FocusedWindow.replaceSelectedText(text.text, of: target.element, field: field,
+                                                                    sheetOnly: controlWindow == nil || target.resolvedSheet) {
+                    return inserted
                 }
-            case let (.text(text), _):
-                guard let textWindow else { textInserted = false; break }
-                let field = FocusedWindow.focusedField(in: textWindow.element)
-                guard textBatch.accepts(text, window: textWindow.element, field: field) else { textInserted = false; break }
-                let inserted = FocusedWindow.replaceSelectedText(text.text, of: textWindow.element, field: field,
-                                                                sheetOnly: controlWindow == nil || textWindow.resolvedSheet)
-                textInserted = textWindow.resolvedSheet ? (inserted ?? false) : inserted
-                textPosted = textInserted ?? (textDispatcher?.send(text, captureRevision: geometry.revision, sessionAllowed: true) == true)
-            case let (.key(key), _):
+                return !target.resolvedSheet && keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
+            }
+            if let posted { respondToText(text, posted: posted, route: route, id: id) }
+        case let .key(key):
+            let posted = route.whileConnected {
                 let post: ((CGEvent) -> Void)?
-                if let sheetWindow {
+                if let sheet = target.sheetOwner {
                     let displayBounds = controlApplication == nil ? nil : geometry.bounds
-                    guard FocusedWindow.hasFocusedSheet(of: sheetWindow, displayBounds: displayBounds) else {
-                        mediaSession?.notifyInputBlocked(.keyboardKey)
-                        break
-                    }
+                    guard FocusedWindow.hasFocusedSheet(of: sheet, displayBounds: displayBounds) else { return false }
                     // 保存パネルは別プロセスで動くため、macOSにキーの配送を任せる。
                     post = { $0.post(tap: .cghidEventTap) }
                 } else {
                     post = nil
                 }
-                _ = keyDispatcher?.send(key, captureRevision: geometry.revision, sessionAllowed: true, post: post)
-            case let (.scroll(scroll), mapping?): _ = scrollDispatcher?.send(scroll, geometry: geometry, mapping: mapping, sessionAllowed: true)
-            case let (.drag(drag), mapping?): invalidDrag = dragDispatcher?.send(drag, geometry: geometry, mapping: mapping, sessionAllowed: true) != true
-            case let (.move(move), mapping?): _ = moveDispatcher?.send(move, geometry: geometry, mapping: mapping, sessionAllowed: true)
+                return keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
+            }
+            if posted == false, route.isAllowed { mediaSession?.notifyInputBlocked(.keyboardKey) }
+        case .pointer, .clipboard: break
+        }
+    }
+
+    private func dispatchPointer(_ pointer: PointerInput, on surface: ControlSurface, geometry: CaptureGeometry,
+                                 mapping: CaptureFrameMapping, capture: DisplayCapture, route: MediaSessionGate, id: UUID) {
+        guard let dispatcher = pointerDispatcher else { return }
+        guard let event = dispatcher.resolve(pointer, geometry: geometry, mapping: mapping) else {
+            switch pointer.action {
+            case .drag(.move), .drag(.end): dispatcher.cancel()
             default: break
             }
-        }
-        if !executed, route.captureEnded { return }
-        if let confirmedText, textInserted == false {
-            rejectText(confirmedText, route: route, id: id)
             return
         }
-        if let confirmedText, (!executed || !textPosted ||
-                              mediaSession?.sendTextResult(.init(sequence: confirmedText.sequence, status: .posted)) != true) {
-            mediaFailed(id: id)
+        let access = surface.access(at: event.point, for: pointer.action, mapping: mapping)
+        guard access == .allowed, capture.frameMapping == mapping, !capture.needsNewWindowMapping else {
+            dispatcher.cancel()
+            if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }
             return
         }
-        if invalidDrag || (!executed && dragDispatcher?.isDragging == true) { mediaFailed(id: id) }
+        let posted = route.whileConnected { dispatcher.send(event) }
+        if case .drag = pointer.action, posted != true {
+            dispatcher.cancel()
+            if !route.captureEnded { mediaFailed(id: id) }
+        }
     }
 
     private func rejectUnfocusedKeyboard(_ input: ControlInput, route: MediaSessionGate, id: UUID) {
         if case let .text(text) = input {
-            rejectText(text, route: route, id: id)
-        } else if case .key = input {
-            route.whileConnected { mediaSession?.notifyInputBlocked(.keyboardKey) }
+            respondToText(text, posted: false, route: route, id: id)
+        } else if case .key = input, route.isAllowed {
+            mediaSession?.notifyInputBlocked(.keyboardKey)
         }
     }
 
-    private func rejectText(_ text: KeyboardText, route: MediaSessionGate, id: UUID) {
-        var sent = false
-        route.whileConnected {
-            // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
-            textBatch = text.isLastChunk ? .idle : .discarding
-            lastHandledControlSequence = text.sequence
-            sent = mediaSession?.sendTextResult(.init(sequence: text.sequence, status: .rejected)) == true
-        }
-        if !sent, !route.captureEnded { mediaFailed(id: id) }
+    private func respondToText(_ text: KeyboardText, posted: Bool, route: MediaSessionGate, id: UUID) {
+        guard route.isAllowed else { return }
+        // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
+        if !posted { textBatch = text.isLastChunk ? .idle : .discarding }
+        let result = KeyboardTextResult(sequence: text.sequence, status: posted ? .posted : .rejected)
+        if mediaSession?.sendTextResult(result) != true, !route.captureEnded { mediaFailed(id: id) }
     }
 
     private func stopMediaForSwitch(connection: UUID) async {
@@ -1449,17 +1362,9 @@ final class HostModel: ObservableObject {
         if reason != .connectionLost { manuallyResizedWindow = nil }
         if wasControl && !preserveControl { allowClipboardSharing = false }
         pointerDispatcher?.close()
-        textDispatcher?.close()
-        keyDispatcher?.close()
-        scrollDispatcher?.close()
-        dragDispatcher?.close()
-        moveDispatcher?.close()
+        keyboardDispatcher?.close()
         pointerDispatcher = nil
-        textDispatcher = nil
-        keyDispatcher = nil
-        scrollDispatcher = nil
-        dragDispatcher = nil
-        moveDispatcher = nil
+        keyboardDispatcher = nil
         lastHandledControlSequence = 0
         textBatch = .idle
         clipboardTransfer.reset()

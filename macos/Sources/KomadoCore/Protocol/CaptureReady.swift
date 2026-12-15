@@ -12,7 +12,7 @@ public struct CaptureReady: Equatable, Sendable {
     }
 
     public func encode() throws -> Data {
-        guard (1...PointerClick.maximumSequence).contains(revision) else { throw MessageError.invalid }
+        guard (1...ControlInput.maximumSequence).contains(revision) else { throw MessageError.invalid }
         return try JSONSerialization.data(withJSONObject: ["1", "capture.ready", String(revision)])
     }
 }
