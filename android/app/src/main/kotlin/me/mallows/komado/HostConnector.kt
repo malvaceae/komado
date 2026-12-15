@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-import android.annotation.TargetApi
 import android.content.Context
 import android.net.Network
 import android.net.nsd.DiscoveryRequest
@@ -8,6 +7,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.PatternMatcher
+import androidx.annotation.RequiresApi
 import me.mallows.komado.network.AuthenticatedHostConnection
 import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
@@ -52,7 +52,6 @@ internal class HostConnector(private val context: Context) : Closeable {
         } catch (error: PairingConnectionUnavailable) {
             error
         }
-        if (context.needsLocalNetworkPermission()) throw failure
         for (endpoint in discover(invitation.fingerprint)) {
             if (endpoint == initial) continue
             try {
@@ -134,6 +133,7 @@ internal class HostConnector(private val context: Context) : Closeable {
     private fun fingerprintBytes(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun discover(fingerprint: String): List<Endpoint> {
+        if (context.needsLocalNetworkPermission()) return emptyList()
         val manager = nsd ?: return emptyList()
         val name = "Komado-" + fingerprint.take(40).lowercase(Locale.ROOT)
         val result = CompletableFuture<List<Endpoint>>()
@@ -150,7 +150,7 @@ internal class HostConnector(private val context: Context) : Closeable {
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.CINNAMON_BUN)
+    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun discoverCurrent(manager: NsdManager, name: String, result: CompletableFuture<List<Endpoint>>): List<Endpoint> {
         val callback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceUpdated(info: NsdServiceInfo) {

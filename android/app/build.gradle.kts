@@ -12,7 +12,7 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
     implementation("androidx.activity:activity:1.13.0")
-    implementation("androidx.core:core:1.18.0")
+    implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")
     implementation("androidx.camera:camera-view:1.6.2")

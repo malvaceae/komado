@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import android.content.Context
+import androidx.core.content.edit
 
 internal class TrackpadSettings(context: Context, name: String = "trackpad_settings") {
     data class Values(val cursor: Int, val scroll: Int)
@@ -11,6 +12,9 @@ internal class TrackpadSettings(context: Context, name: String = "trackpad_setti
 
     fun save(values: Values) {
         require(values.cursor in 50..200 && values.scroll in 50..200)
-        preferences.edit().putInt("cursor", values.cursor).putInt("scroll", values.scroll).apply()
+        preferences.edit {
+            putInt("cursor", values.cursor)
+            putInt("scroll", values.scroll)
+        }
     }
 }
