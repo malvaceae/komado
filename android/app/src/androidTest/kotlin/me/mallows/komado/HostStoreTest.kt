@@ -51,6 +51,29 @@ class HostStoreTest {
         assertEquals(emptySet<String>(), preferences.getStringSet("unusedSigningKeys", null))
     }
 
+    @Test fun onlyRestoresRemovalOfTheSameRegistrationAndDamageType() {
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing = Pairing(
+            UUID.randomUUID().toString(), "AB".repeat(32), Pairing.newKeyAlias()))
+        val confirmation = HomeDialog.Delete(host)
+        val discard = HomeDialog.Discard(host)
+        assertTrue(store.stageRegistration(host, null))
+        assertEquals(discard, HomeDialog.restore(discard.save(), store.snapshot()))
+        assertTrue(store.finishRegistration(host, true))
+        assertEquals(null, HomeDialog.restore(discard.save(), store.snapshot()))
+        assertEquals(confirmation, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        val replacement = host.copy(pairing = Pairing(UUID.randomUUID().toString(), "CD".repeat(32), Pairing.newKeyAlias()))
+        assertTrue(store.stageRegistration(replacement, host))
+        assertEquals(HomeDialog.Manage, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        assertTrue(store.finishRegistration(replacement, true))
+        assertEquals(HomeDialog.Manage, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        val invalid = HomeDialog.RemoveInvalid(false)
+        val damaged = HomeDialog.RemoveInvalid(true)
+        assertEquals(invalid, HomeDialog.restore(invalid.save(), HostRecords.decode("[{}]")))
+        assertEquals(damaged, HomeDialog.restore(damaged.save(), HostRecords.decode("[")))
+        assertEquals(HomeDialog.Manage, HomeDialog.restore(invalid.save(), HostRecords.decode("[")))
+        assertEquals(HomeDialog.Manage, HomeDialog.restore(damaged.save(), store.snapshot()))
+    }
+
     @Test fun addsOnlyPairedHostsAndRejectsDuplicates() {
         val paired = Pairing(UUID.randomUUID().toString(), "AB".repeat(32),
             "me.mallows.komado.pair.${UUID.randomUUID()}")

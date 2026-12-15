@@ -52,12 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
-    private sealed interface HomeDialog {
-        data object Manage : HomeDialog
-        data class RemoveInvalid(val damagedFile: Boolean) : HomeDialog
-        data class Discard(val host: Host) : HomeDialog
-        data class Delete(val host: Host) : HomeDialog
-    }
     private val store by lazy { HostStore(applicationContext) }
     private val registration by viewModels<MacRegistration>()
     private var records by mutableStateOf<HostRecords?>(null)
@@ -97,10 +91,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         refresh()
-        if (readable && savedInstanceState?.getBoolean(MANAGING_HOSTS) == true) {
-            val deleteHostId = savedInstanceState.getString(DELETE_HOST_ID)
-            dialog = hosts.firstOrNull { it.id == deleteHostId }?.let { HomeDialog.Delete(it) } ?: HomeDialog.Manage
-        }
+        dialog = HomeDialog.restore(savedInstanceState?.getBundle(HOME_DIALOG), records)
         setContent {
             KomadoTheme {
                 HostHome()
@@ -140,9 +131,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val current = dialog
-        outState.putBoolean(MANAGING_HOSTS, current != null)
-        outState.putString(DELETE_HOST_ID, (current as? HomeDialog.Delete)?.host?.id)
+        dialog?.let { outState.putBundle(HOME_DIALOG, it.save()) }
     }
 
     private fun isDuplicate(host: Host) = hosts.any { it.id != host.id && it.name == host.name }
@@ -428,7 +417,6 @@ class MainActivity : ComponentActivity() {
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
-        const val MANAGING_HOSTS = "managingHosts"
-        const val DELETE_HOST_ID = "deleteHostId"
+        const val HOME_DIALOG = "homeDialog"
     }
 }

@@ -216,7 +216,11 @@ class MainActivityComposeTest {
                 compose.waitUntil(15_000) { compose.onAllNodes(check).fetchSemanticsNodes().isNotEmpty() }
                 val staged = requireNotNull(store.snapshot().pending)
                 createdHosts.add(staged.id)
+                compose.onNodeWithText(activity.getString(R.string.discard_registration)).performScrollTo().performClick()
                 scenario.recreate()
+                compose.onNodeWithText(activity.getString(R.string.discard_registration_title)).assertIsDisplayed()
+                compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
+                assertEquals(staged, store.snapshot().pending)
                 compose.onNode(check).performClick()
                 val failure = hasText(activity.getString(R.string.verification_failed_title))
                 compose.waitUntil(10_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
