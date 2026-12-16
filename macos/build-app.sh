@@ -6,7 +6,7 @@ build_dir="$project_dir/.build"
 configuration=debug
 universal=false
 dmg=false
-identity=-
+identity=
 
 usage() {
     printf 'Usage: %s [--release] [--universal] [--dmg] [--sign identity]\n' "$0" >&2
@@ -23,6 +23,13 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+
+if [[ -z "$identity" ]]; then
+    identity=-
+    if [[ "$configuration" == debug && -e "$project_dir/../.git" ]]; then
+        identity="$(git -C "$project_dir" config --local --get --default - komado.developmentIdentity)"
+    fi
+fi
 
 args=(--package-path "$project_dir" --only-use-versions-from-resolved-file --configuration "$configuration")
 if [[ "$universal" == true ]]; then
@@ -53,7 +60,7 @@ if [[ "$universal" == true ]]; then
     done
 fi
 sign=(--force --sign "$identity")
-if [[ "$identity" != - ]]; then sign+=(--options runtime --timestamp); fi
+if [[ "$identity" != - && "$configuration" == release ]]; then sign+=(--options runtime --timestamp); fi
 codesign "${sign[@]}" "$framework"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"

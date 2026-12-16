@@ -26,6 +26,8 @@ Android端末からMacの画面を見たり操作したりするためのアプ�
 open macos/.build/Komado.app
 ```
 
+Macの開発版は標準でアドホック署名を使うため、更新後に権限の再許可が必要になることがあります。署名用の証明書を用意し、`git config --local komado.developmentIdentity "証明書の名前またはSHA-1ハッシュ"` で指定すると、開発版を毎回同じ証明書で署名できます。
+
 ```sh
 ./android/gradlew -p android :app:assembleDebug
 ```
