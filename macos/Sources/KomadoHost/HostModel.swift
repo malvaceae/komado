@@ -1156,6 +1156,10 @@ final class HostModel: ObservableObject {
 
     private func visibleWindow(_ window: WindowControlSafety, action: PointerInput.Action?,
                                id: UUID, route: MediaSessionGate) async -> (ControlWindowSnapshot, [ControlWindowSnapshot])? {
+        if let action, !window.canStart(action) {
+            await invalidateCapture(id: id, notifying: .targetUnavailable)
+            return nil
+        }
         guard let windows = ControlWindowSnapshot.onScreen() else { return nil }
         if let current = window.currentTarget(in: windows) { return (current, windows) }
         // ポインターの移動や文字入力だけで別のデスクトップに切り替えない。

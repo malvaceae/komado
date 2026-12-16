@@ -69,6 +69,16 @@ struct WindowControlSafety {
         return current
     }
 
+    @MainActor
+    func canStart(_ action: PointerInput.Action) -> Bool {
+        guard let accessibilityElement else { return true }
+        // 同じアプリがウインドウIDを再利用しても、閉じたウインドウへの操作を新しく始めない。
+        switch action {
+        case .click, .drag(.begin), .scroll: return !WindowActions.isClosed(accessibilityElement)
+        case .move, .drag(.move), .drag(.end): return true
+        }
+    }
+
     func permits(point: CGPoint, hit: ControlWindowSnapshot?, windows: [ControlWindowSnapshot]) -> Bool {
         guard let current = currentTarget(in: windows), current == hit else { return false }
         return point.x.isFinite && point.y.isFinite && current.bounds.contains(point)

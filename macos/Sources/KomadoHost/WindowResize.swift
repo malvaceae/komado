@@ -54,8 +54,7 @@ final class WindowResize {
     func restore() -> Result {
         guard NSRunningApplication(processIdentifier: target.processID) != nil else { return .finished }
         guard AXIsProcessTrusted() else { return .retry }
-        var role: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement { return .finished }
+        if WindowActions.isClosed(element) { return .finished }
         guard let bounds = FocusedWindow.bounds(of: element),
               let windows = ControlWindowSnapshot.onScreen(),
               let current = WindowControlSafety(target: target).currentTarget(in: windows),

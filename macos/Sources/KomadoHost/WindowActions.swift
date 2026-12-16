@@ -57,6 +57,11 @@ enum WindowActions {
         attribute("AXFullScreen", of: element) == true
     }
 
+    static func isClosed(_ element: AXUIElement) -> Bool {
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement
+    }
+
     static func visibleElements(processID: Int32, among windows: [SCWindow]) -> [CGWindowID: AXUIElement] {
         let owned = windows.filter { $0.owningApplication?.processID == processID }
         guard let owner = owned.first?.owningApplication,

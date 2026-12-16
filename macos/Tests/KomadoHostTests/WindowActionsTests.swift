@@ -348,11 +348,16 @@ final class WindowActionsTests: DesktopTestCase {
         try await capture.stop()
         content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
+        let element = try XCTUnwrap(WindowActions.element(for: window, among: content.windows))
+        let control = WindowControlSafety(target: try XCTUnwrap(initial), accessibilityElement: element)
+        let actions: [PointerInput.Action] = [.click(.left), .drag(.begin), .scroll(horizontal: 0, vertical: 1)]
+        for action in actions { XCTAssertTrue(control.canStart(action)) }
         XCTAssertTrue(WindowActions.perform(.close, window: window, windows: content.windows))
         for _ in 0..<50 {
             if ControlWindowSnapshot.onScreen()?.contains(where: { $0.id == id }) == false { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertFalse(try XCTUnwrap(ControlWindowSnapshot.onScreen()).contains { $0.id == id })
+        for action in actions { XCTAssertFalse(control.canStart(action)) }
     }
 }
