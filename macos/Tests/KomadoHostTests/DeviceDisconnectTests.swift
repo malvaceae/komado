@@ -38,7 +38,7 @@ final class DeviceDisconnectTests: XCTestCase {
         settings.set(device.id.uuidString, forKey: "resumeDeviceID")
         let identity = HostTLSIdentityStore(service: service)
         let fingerprint = try identity.create().fingerprintSHA256
-        let model = HostModel(identityStore: identity, registry: registry,
+        let model = HostModel(port: .any, identityStore: identity, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         defer { Task { await model.stop() } }
@@ -94,7 +94,8 @@ final class DeviceDisconnectTests: XCTestCase {
             }
             XCTAssertTrue(model.ready)
         }
-        let second = DisconnectTestPeer(host: endpoint.address, port: endpoint.port, fingerprint: fingerprint)
+        let current = try XCTUnwrap(model.pairingEndpoints.first(where: { !$0.address.contains(":") }))
+        let second = DisconnectTestPeer(host: current.address, port: current.port, fingerprint: fingerprint)
         defer { second.close() }
         try await second.authenticate(device.id, key: key)
         try await second.send(.resumeCheck)

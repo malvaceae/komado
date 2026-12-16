@@ -176,7 +176,7 @@ final class HostModel: ObservableObject {
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
-    private static let port: NWEndpoint.Port = 48365
+    private let port: NWEndpoint.Port
     private static let keepAwakeKey = "keepAwakeWhileListening"
     private static let resumeDeviceKey = "resumeDeviceID"
     private static let restoreListeningKey = "restoreListening"
@@ -184,11 +184,11 @@ final class HostModel: ObservableObject {
     private static let captureFrameRateKey = "captureFrameRate"
 
     convenience init() {
-        self.init(identityStore: HostTLSIdentityStore(), registry: PairedDeviceRegistry(),
+        self.init(port: 48365, identityStore: HostTLSIdentityStore(), registry: PairedDeviceRegistry(),
                   pairing: PairingCoordinator(), authentication: DeviceAuthenticationCoordinator())
     }
 
-    init(identityStore: HostTLSIdentityStore, registry: PairedDeviceRegistry,
+    init(port: NWEndpoint.Port, identityStore: HostTLSIdentityStore, registry: PairedDeviceRegistry,
          pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator, settings: UserDefaults = .standard,
          clipboardTransfer: ClipboardTransfer = ClipboardTransfer(),
          accessibilityStatus: @escaping () -> Bool = { AXIsProcessTrusted() },
@@ -207,6 +207,7 @@ final class HostModel: ObservableObject {
         self.captureResolution = settings.string(forKey: Self.captureResolutionKey).flatMap(CaptureResolution.init(rawValue:)) ?? .standard
         self.captureFrameRate = CaptureFrameRate(rawValue: settings.integer(forKey: Self.captureFrameRateKey)) ?? .standard
         self.keepAwakeWhileListening = settings.bool(forKey: Self.keepAwakeKey)
+        self.port = port
         self.identityStore = identityStore
         self.registry = registry
         self.pairing = pairing
@@ -318,7 +319,7 @@ final class HostModel: ObservableObject {
                 return
             }
             let run = UUID()
-            let newServer = try SignalingServer.create(identity: identity, bindings: selected, port: Self.port,
+            let newServer = try SignalingServer.create(identity: identity, bindings: selected, port: port,
                                                 pairing: pairing, authentication: authentication,
                                                 resumeDeviceID: resumeDeviceID, sessionActive: { [weak self] in
                 self?.sessionActive == true

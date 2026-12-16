@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import CryptoKit
 import Security
 import XCTest
@@ -39,7 +40,7 @@ final class HostModelTests: XCTestCase {
         let identity = HostTLSIdentityStore(service: service)
         _ = try identity.create()
         let registry = PairedDeviceRegistry(service: "\(service).devices")
-        let model = HostModel(identityStore: identity, registry: registry,
+        let model = HostModel(port: .any, identityStore: identity, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings,
                               accessibilityStatus: { false }, accessibilityPrompt: {})
@@ -84,25 +85,29 @@ final class HostModelTests: XCTestCase {
         let deviceID = UUID()
         settings.set(deviceID.uuidString, forKey: "resumeDeviceID")
         settings.set(true, forKey: "restoreListening")
-        let restored = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let restored = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { restored.ready || restored.waitingForNetwork || restored.error != nil }
         if restored.waitingForNetwork { throw XCTSkip("No active local interface") }
         XCTAssertNil(restored.error)
         XCTAssertTrue(restored.running)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), deviceID.uuidString)
+        let port = try XCTUnwrap(restored.pairingEndpoints.first?.port)
+        XCTAssertNotEqual(port, 0)
         await restored.shutdown()
         XCTAssertFalse(restored.running)
         XCTAssertFalse(restored.ready)
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
 
-        let reopened = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let reopened = HostModel(port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), identityStore: identity,
+                                 registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { reopened.ready || reopened.error != nil }
         XCTAssertTrue(reopened.ready)
+        XCTAssertEqual(Set(reopened.pairingEndpoints.map(\.port)), [port])
         XCTAssertNil(reopened.error)
         await reopened.stop()
         XCTAssertFalse(settings.bool(forKey: "restoreListening"))
-        let stopped = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let stopped = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { stopped.networkReady }
         XCTAssertFalse(stopped.running)
         XCTAssertFalse(stopped.restoreListening)
@@ -122,7 +127,7 @@ final class HostModelTests: XCTestCase {
         try registry.add(first)
         try registry.add(second)
         settings.set(first.id.uuidString, forKey: "resumeDeviceID")
-        let model = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         model.refresh()
@@ -164,7 +169,7 @@ final class HostModelTests: XCTestCase {
         let pending = try await auth.issue(sessionID: session, deviceID: device.id)
         let challenge = try XCTUnwrap(pending)
         XCTAssertEqual(SecItemDelete(keyQuery as CFDictionary), errSecSuccess)
-        let model = HostModel(identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let model = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         model.refresh()
         XCTAssertTrue(model.identityError)
 
@@ -202,7 +207,7 @@ final class HostModelTests: XCTestCase {
         let registry = PairedDeviceRegistry(service: service)
         var trusted = false
         var requests = 0
-        let model = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings,
                               accessibilityStatus: { trusted }, accessibilityPrompt: { requests += 1 })
@@ -237,7 +242,7 @@ final class HostModelTests: XCTestCase {
         let registry = PairedDeviceRegistry(service: registryService)
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
-        let model = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: pairing, authentication: auth, settings: settings)
         XCTAssertFalse(model.allowAudioSharing)
         XCTAssertFalse(model.keepAwakeWhileListening)
@@ -246,13 +251,13 @@ final class HostModelTests: XCTestCase {
         model.captureFrameRate = .reduced
         model.captureResolution = .reduced
         XCTAssertEqual(settings.string(forKey: "captureResolution"), "reduced")
-        let restored = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let restored = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                                  pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(restored.captureResolution, .reduced)
         XCTAssertEqual(restored.captureFrameRate, .reduced)
         settings.set(0, forKey: "captureFrameRate")
         settings.set("invalid", forKey: "captureResolution")
-        let invalid = HostModel(identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let invalid = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                                 pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(invalid.captureResolution, .standard)
         XCTAssertEqual(invalid.captureFrameRate, .standard)
@@ -271,7 +276,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertNil(model.error)
         XCTAssertTrue(model.ready)
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
-        XCTAssertEqual(Set(model.pairingEndpoints.map(\.port)).count, 1)
+        XCTAssertTrue(model.pairingEndpoints.allSatisfy { $0.port != 0 })
         XCTAssertTrue(try waitingAssertionExists())
         model.keepAwakeWhileListening = false
         XCTAssertFalse(try waitingAssertionExists())
