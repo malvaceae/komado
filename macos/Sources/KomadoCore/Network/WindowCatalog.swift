@@ -76,8 +76,8 @@ public enum WindowCatalog {
             let needsStandardWindow = policy == .accessory && !hasNormalLayer
             // 閉じたシートも収録一覧に残るため、どのデスクトップにもない候補は最小化中のものを含めてAXで照合する。
             let needsVisibilityCheck = !window.isOnScreen &&
-                (!hasNormalLayer || policy == .accessory || visibleIDs?.contains(window.windowID) == false)
-            let inspect = title.isEmpty || needsStandardWindow || needsVisibilityCheck
+                (policy == .accessory || visibleIDs?.contains(window.windowID) == false)
+            let inspect = title.isEmpty || !hasNormalLayer || needsVisibilityCheck
             let reference = keepingAccessibilityReferences && canInspectWindows && (title.isEmpty || (titleCounts[processID]?[title] ?? 0) > 1)
             if inspect && !canInspectWindows { continue }
             if inspect || reference { processes.insert(processID) }
@@ -112,10 +112,9 @@ public enum WindowCatalog {
                     return subrole
                 }.makeIterator()
                 guard let subrole = matches.next() else { continue }
-                // AXで対応先が1件しか見つからないときは、同じ位置に重なる通常のレイヤーを優先する。
-                if subrole == standardSubrole, !hasNormalLayer, normalWindows[processID]?.contains(where: {
-                    $0.frame == window.frame && $0.isOnScreen == window.isOnScreen && ($0.title ?? "") == (window.title ?? "")
-                }) == true, matches.next() == nil { continue }
+                // フルスクリーンの補助ウインドウは本体と別のタイトルでも同じ位置に残る。
+                if !hasNormalLayer, subrole == standardSubrole, matches.next() == nil,
+                   normalWindows[processID]?.contains(where: { $0.frame == bounds }) == true { continue }
             }
             if reference {
                 let matches = entries.filter { $0.bounds == window.frame }

@@ -80,6 +80,7 @@ final class WindowCatalogTests: XCTestCase {
                 window.orderBack(nil)
                 window.display()
             }
+            overlappingOverlay.title = "Overlay"
             overlappingOverlay.setFrame(standard.frame, display: true)
             third.setFrame(second.frame, display: true)
             let move = URL(fileURLWithPath: CommandLine.arguments.last!)
