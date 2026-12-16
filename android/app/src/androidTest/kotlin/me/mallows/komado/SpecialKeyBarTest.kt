@@ -171,6 +171,7 @@ class SpecialKeyBarTest {
                     command().assertIsSelected()
                     waitForKeyboard(false)
                     compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
+                    command().assertIsSelected()
                     if (videoBeforeShortcut != null) {
                         val videoDuringShortcut = video.getUnclippedBoundsInRoot()
                         val letterBounds = compose.onNode(letter).getUnclippedBoundsInRoot()

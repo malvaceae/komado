@@ -292,7 +292,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                       .background(MaterialTheme.colorScheme.surface).navigationBarsPadding(), contentAlignment = Alignment.Center) {
                       keyBar()
                   }
-              } else if (landscape && !state.fullscreen && !shortcutOpen && !showReturnToMacs) {
+              } else if (landscape && !state.fullscreen && !showReturnToMacs) {
                   if (keyboardOpen && state.controlMode && !showRecovery) {
                       BoxWithConstraints(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight()) {
                           val toolbar: @Composable (Modifier) -> Unit = { modifier ->
