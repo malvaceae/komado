@@ -16,7 +16,7 @@ class ControlResponseTest {
         assertNull(ControlResponse.decode(ByteArray(257)))
     }
 
-    @Test fun previewsOnlyEchoSequenceAndCaptureRevision() {
+    @Test fun previewsConfirmTheEditAndItsComposition() {
         val fixture = readFixture("keyboard-preview.json")
         for (sample in fixture.getAsJsonArray("valid")) {
             val message = ControlResponse.decode(sample.asString.encodeToByteArray()) as KeyboardPreview

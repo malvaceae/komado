@@ -270,6 +270,7 @@ class VideoActivity : ComponentActivity() {
         if (controlMode) {
             keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
                 requestPreview = ::requestKeyboardPreview,
+                onTextRejected = { Toast.makeText(this, R.string.text_rejected, Toast.LENGTH_LONG).show() },
                 onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
         }
     }
@@ -1361,20 +1362,20 @@ class VideoActivity : ComponentActivity() {
         scheduleWindowResize()
     }
 
-    private fun requestKeyboardPreview(): Long? {
+    private fun requestKeyboardPreview(composition: Long?): Long? {
         if (!active || !remote.available || !remote.controlMode || !hasWindowFocus()) return null
         val revision = captureRevision ?: return null
         val sequence = controlSequence.next() ?: return null
-        return sequence.takeIf { media?.requestPreview(KeyboardPreview(it, revision)) == true }
+        return sequence.takeIf { media?.requestPreview(KeyboardPreview(it, revision, composition ?: it)) == true }
     }
 
-    private fun sendCommittedText(text: String): Boolean {
+    private fun sendCommittedText(text: String, composition: Long?): Boolean {
         if (!active || !remote.controlMode) return false
         val revision = captureRevision
         val session = media
         val result = if (!firstFrameShown || revision == null || session == null) AndroidMediaSession.TextSubmission.UNAVAILABLE
         else {
-            val batch = textMapper.messages(text, revision)
+            val batch = textMapper.messages(text, revision, composition)
             if (batch == null) AndroidMediaSession.TextSubmission.INVALID else session.sendText(batch)
         }
         val message = when (result) {
@@ -1390,8 +1391,8 @@ class VideoActivity : ComponentActivity() {
     private fun sendRemoteKey(key: SpecialKey, modifiers: Int): Boolean {
         val revision = captureRevision ?: return false
         if (!active || !remote.controlMode || !firstFrameShown) return false
+        if (keyboard?.finishComposition() == false) return false
         val sequence = controlSequence.next()
-        keyboard?.hidePreview()
         val sent = sequence != null && media?.sendKey(KeyboardKey(sequence, revision, key, modifiers)) == true
         if (!sent) controlSendFailed()
         return sent
@@ -1470,11 +1471,11 @@ class VideoActivity : ComponentActivity() {
             }
         }
         viewport?.onVideoDrag = { phase, x, y ->
-            if (!active || !firstFrameShown) false else {
+            if (!active || !firstFrameShown ||
+                phase == PointerDrag.Phase.BEGIN && keyboard?.finishComposition() == false) false else {
                 val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
                 if (location == null) false else {
                     val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
-                    if (phase == PointerDrag.Phase.BEGIN) keyboard?.hidePreview()
                     val sent = media?.sendPointer(drag) == true
                     if (!sent) controlSendFailed()
                     sent
@@ -1485,8 +1486,8 @@ class VideoActivity : ComponentActivity() {
 
     private fun sendPointerClick(x: Float, y: Float, button: PointerClick.Button, count: Int = 1): Boolean {
         if (!active || !remote.controlMode || !firstFrameShown) return false
+        if (keyboard?.finishComposition() == false) return false
         val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
-        keyboard?.hidePreview()
         val sent = media?.sendPointer(click) == true
         if (!sent) controlSendFailed()
         return sent

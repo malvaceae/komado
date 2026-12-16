@@ -22,8 +22,9 @@ object TestHost {
         fun clipboard(operation: ClipboardOperation) = ClipboardRequest(sequence, revision, operation)
         return when (fields[1].asString) {
             "keyboard.key" -> KeyboardKey(sequence, revision, SpecialKey.valueOf(fields[4].asString.uppercase()), fields[5].asInt)
-            "keyboard.text" -> KeyboardText(sequence, revision, fields[4].asString, fields[5].asString == "last")
-            "keyboard.preview" -> KeyboardPreview(sequence, revision)
+            "keyboard.text" -> KeyboardText(sequence, revision, fields[4].asString, fields[5].asString == "last",
+                if (fields.size() == 7) fields[6].asLong else null)
+            "keyboard.preview" -> KeyboardPreview(sequence, revision, fields[4].asLong)
             "pointer.click" -> PointerClick(sequence, revision, fields[4].asInt, fields[5].asInt,
                 PointerClick.Button.valueOf(fields[6].asString.uppercase()), if (fields.size() == 8) fields[7].asInt else 1)
             "pointer.drag" -> PointerDrag(sequence, revision, fields[4].asInt, fields[5].asInt,

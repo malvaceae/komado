@@ -7,11 +7,12 @@ import android.text.SpannableStringBuilder
 import android.view.View
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import androidx.annotation.RequiresApi
 import me.mallows.komado.protocol.SpecialKey
 
-internal class CommittedTextConnection(view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
+internal class CommittedTextConnection(private val view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
                                        private val onTextTooLarge: () -> Unit = {},
                                        private val onCompositionChanged: (CommittedTextConnection) -> Unit = {},
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
@@ -20,13 +21,43 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     val isClosed get() = closed
     private val rawText = RawTextKeyHandler(send)
 
+    private var batchDepth = 0
+    private var selectionChanged = false
+
     override fun getEditable(): Editable = content
+
+    override fun beginBatchEdit(): Boolean {
+        if (closed) return false
+        batchDepth++
+        return true
+    }
+
+    override fun endBatchEdit(): Boolean {
+        if (batchDepth == 0) return false
+        batchDepth--
+        if (batchDepth == 0 && selectionChanged) updateSelection()
+        return batchDepth > 0
+    }
+
+    private fun edited() {
+        onCompositionChanged(this)
+        if (batchDepth == 0) updateSelection() else selectionChanged = true
+    }
+
+    private fun updateSelection() {
+        selectionChanged = false
+        if (closed || !view.hasFocus()) return
+        view.context.getSystemService(InputMethodManager::class.java).updateSelection(
+            view, Selection.getSelectionStart(content), Selection.getSelectionEnd(content),
+            getComposingSpanStart(content), getComposingSpanEnd(content),
+        )
+    }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
         if (closed || text == null || validateText(text) == null) return false
         rawText.reset()
         if (!super.setComposingText(text, newCursorPosition)) return false
-        onCompositionChanged(this)
+        edited()
         return true
     }
 
@@ -66,7 +97,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         if (closed || beforeLength < 0 || afterLength < 0) return false
         if (hasComposition()) return super.deleteSurroundingText(beforeLength, afterLength).also {
-            if (it) onCompositionChanged(this)
+            if (it) edited()
         }
         return when {
             beforeLength == 1 && afterLength == 0 -> sendKey(SpecialKey.BACKSPACE, 0)
@@ -77,7 +108,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
         if (closed || beforeLength < 0 || afterLength < 0) return false
         if (hasComposition()) return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength).also {
-            if (it) onCompositionChanged(this)
+            if (it) edited()
         }
         return deleteSurroundingText(beforeLength, afterLength)
     }
@@ -122,7 +153,7 @@ internal class CommittedTextConnection(view: View, private val sendKey: (Special
         removeComposingSpans(content)
         content.clear()
         Selection.setSelection(content, 0)
-        onCompositionChanged(this)
+        edited()
     }
 
     private fun validateText(text: CharSequence): String? {

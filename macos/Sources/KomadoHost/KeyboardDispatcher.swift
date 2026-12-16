@@ -143,21 +143,52 @@ final class KeyboardDispatcher {
 
 enum KeyboardTextBatch {
     case idle
-    case sending(window: AXUIElement, field: AXUIElement)
+    case composing(UInt64, window: AXUIElement, field: AXUIElement)
+    case sending(UInt64?, window: AXUIElement, field: AXUIElement)
     case discarding
+
+    mutating func track(_ preview: KeyboardPreview, window: AXUIElement, field: AXUIElement) -> Bool {
+        switch self {
+        case .sending, .discarding: return false
+        case .idle, .composing: break
+        }
+        if preview.sequence == preview.composition {
+            self = .composing(preview.composition, window: window, field: field)
+            return true
+        }
+        guard case let .composing(start, originalWindow, originalField) = self, start == preview.composition else { return false }
+        guard CFEqual(window, originalWindow), CFEqual(field, originalField) else {
+            self = .idle
+            return false
+        }
+        return true
+    }
+
+    mutating func reject(_ input: KeyboardText) {
+        if case let .composing(start, _, _) = self, let previous = input.composition, previous < start { return }
+        self = input.isLastChunk ? .idle : .discarding
+    }
 
     mutating func accepts(_ input: KeyboardText, window: AXUIElement, field: AXUIElement?) -> Bool {
         let allowed: Bool
         switch self {
         case .idle:
-            allowed = input.isLastChunk || field != nil
-        case let .sending(originalWindow, originalField):
-            allowed = CFEqual(window, originalWindow) && field.map { CFEqual($0, originalField) } == true
+            allowed = input.composition == nil && (input.isLastChunk || field != nil)
+        case let .composing(start, originalWindow, originalField):
+            // 変換を取り消した直後の直接入力には、直前の変換先を引き継がない。
+            if let composition = input.composition {
+                guard composition >= start else { return false }
+                allowed = composition == start && CFEqual(window, originalWindow) && field == originalField
+            } else {
+                allowed = input.isLastChunk || field != nil
+            }
+        case let .sending(composition, originalWindow, originalField):
+            allowed = input.composition == composition && CFEqual(window, originalWindow) && field == originalField
         case .discarding:
             allowed = false
         }
         if input.isLastChunk { self = .idle }
-        else if allowed, let field { self = .sending(window: window, field: field) }
+        else if allowed, let field { self = .sending(input.composition, window: window, field: field) }
         else { self = .discarding }
         return allowed
     }

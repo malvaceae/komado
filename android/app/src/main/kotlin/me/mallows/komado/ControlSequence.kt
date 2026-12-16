@@ -22,7 +22,7 @@ internal class ControlSequence(initial: Long = 0) {
 }
 
 internal class CommittedTextMapper(private val sequence: ControlSequence) {
-    fun messages(text: String, captureRevision: Long?): List<KeyboardText>? {
+    fun messages(text: String, captureRevision: Long?, composition: Long? = null): List<KeyboardText>? {
         val revision = captureRevision?.takeIf { it in 1..MAX_CONTROL_SEQUENCE } ?: return null
         if (text.length !in 1..MAX_COMMITTED_TEXT_BYTES) return null
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
@@ -50,7 +50,7 @@ internal class CommittedTextMapper(private val sequence: ControlSequence) {
         if (end > start) chunks.add(normalized.substring(start, end))
         if (chunks.isEmpty()) return null
         val numbers = sequence.reserve(chunks.size) ?: return null
-        return chunks.mapIndexed { index, chunk -> KeyboardText(numbers.first + index, revision, chunk) }
+        return chunks.mapIndexed { index, chunk -> KeyboardText(numbers.first + index, revision, chunk, composition = composition) }
     }
 
     private fun utf8Length(text: String, start: Int, end: Int): Int {

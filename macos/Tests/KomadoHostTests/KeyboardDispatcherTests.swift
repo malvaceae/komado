@@ -111,6 +111,58 @@ final class KeyboardDispatcherTests: XCTestCase {
     }
 
     @MainActor
+    func testCompositionKeepsItsFirstTargetUntilTheLastChunk() {
+        let window = AXUIElementCreateApplication(1)
+        let other = AXUIElementCreateApplication(2)
+        let first = AXUIElementCreateApplication(3)
+        let second = AXUIElementCreateApplication(4)
+        let start = KeyboardPreview(sequence: 1, captureRevision: 1, composition: 1)
+        let edit = KeyboardPreview(sequence: 2, captureRevision: 1, composition: 1)
+        let more = KeyboardText(sequence: 3, captureRevision: 1, text: "日", isLastChunk: false, composition: 1)
+        let last = KeyboardText(sequence: 4, captureRevision: 1, text: "本", composition: 1)
+        var batch = KeyboardTextBatch.idle
+
+        XCTAssertFalse(batch.accepts(last, window: window, field: first))
+        XCTAssertTrue(batch.track(start, window: window, field: first))
+        XCTAssertTrue(batch.track(edit, window: window, field: first))
+        XCTAssertTrue(batch.accepts(more, window: window, field: first))
+        XCTAssertTrue(batch.accepts(last, window: window, field: first))
+        XCTAssertFalse(batch.accepts(last, window: window, field: first))
+        XCTAssertTrue(batch.track(start, window: window, field: first))
+        XCTAssertFalse(batch.accepts(more, window: window, field: second))
+        XCTAssertFalse(batch.track(edit, window: window, field: first))
+        XCTAssertFalse(batch.accepts(last, window: window, field: first))
+        XCTAssertTrue(batch.track(start, window: window, field: first))
+        XCTAssertFalse(batch.accepts(last, window: other, field: first))
+        XCTAssertTrue(batch.track(start, window: window, field: first))
+        XCTAssertFalse(batch.accepts(last, window: window, field: nil))
+        XCTAssertTrue(batch.track(start, window: window, field: first))
+        XCTAssertFalse(batch.track(edit, window: window, field: second))
+        XCTAssertFalse(batch.accepts(last, window: window, field: first))
+    }
+
+    @MainActor
+    func testNewCompositionOrDirectInputAfterCancelling() {
+        let window = AXUIElementCreateApplication(1)
+        let first = AXUIElementCreateApplication(2)
+        let second = AXUIElementCreateApplication(3)
+        let old = KeyboardPreview(sequence: 1, captureRevision: 1, composition: 1)
+        let next = KeyboardPreview(sequence: 2, captureRevision: 1, composition: 2)
+        let direct = KeyboardText(sequence: 3, captureRevision: 1, text: "次")
+        var batch = KeyboardTextBatch.idle
+        XCTAssertTrue(batch.track(old, window: window, field: first))
+        XCTAssertTrue(batch.track(next, window: window, field: second))
+        let late = KeyboardText(sequence: 3, captureRevision: 1, text: "前", composition: 1)
+        XCTAssertFalse(batch.track(KeyboardPreview(sequence: 3, captureRevision: 1, composition: 1), window: window, field: second))
+        XCTAssertFalse(batch.accepts(late, window: window, field: second))
+        batch.reject(late)
+        XCTAssertTrue(batch.accepts(KeyboardText(sequence: 3, captureRevision: 1, text: "次", composition: 2),
+                                    window: window, field: second))
+        XCTAssertTrue(batch.track(old, window: window, field: first))
+        XCTAssertTrue(batch.accepts(direct, window: window, field: second))
+    }
+
+    @MainActor
     func testUnicodeEventsAndSafetyChecks() {
         var trusted = false
         var events: [CGEvent] = []

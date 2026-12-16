@@ -67,6 +67,19 @@ enum FocusedWindow {
         return (pid, bounds, focused, !CFEqual(current, focused))
     }
 
+    // CGEventの送信直後は、前の入力欄にフォーカスが残っていることがある。
+    static func waitForClick(at point: CGPoint, until deadline: ContinuousClock.Instant) async -> Bool {
+        guard ContinuousClock.now < deadline, let hit = element(at: point),
+              let role = role(of: hit), role == kAXTextFieldRole as String || role == kAXTextAreaRole as String,
+              let pid = processID(of: hit), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return true }
+        let application = AXUIElementCreateApplication(pid)
+        while element(kAXFocusedUIElementAttribute, of: application) != hit {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
     static func focusedField(in window: AXUIElement) -> AXUIElement? {
         guard let pid = processID(of: window),
               let field = element(kAXFocusedUIElementAttribute, of: AXUIElementCreateApplication(pid)),
@@ -74,9 +87,9 @@ enum FocusedWindow {
         return field
     }
 
-    static func allowsKeyboardPreview(in window: AXUIElement) -> Bool {
+    static func allowsKeyboardPreview(field: AXUIElement, in window: AXUIElement) -> Bool {
         guard !IsSecureEventInputEnabled(), let pid = processID(of: window),
-              let field = focusedField(in: window), let role = role(of: field),
+              let role = role(of: field),
               let owner = windowAncestor(of: field), CFEqual(owner, window) else { return false }
         var value: CFTypeRef?
         let subrole: String?

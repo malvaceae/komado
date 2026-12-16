@@ -20,12 +20,14 @@ public struct KeyboardText: Equatable, Sendable {
     public let captureRevision: UInt64
     public let text: String
     public let isLastChunk: Bool
+    public let composition: UInt64?
 
-    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true) {
+    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true, composition: UInt64? = nil) {
         self.sequence = sequence
         self.captureRevision = captureRevision
         self.text = text
         self.isLastChunk = isLastChunk
+        self.composition = composition
     }
 
     static func validText(_ value: String) -> Bool {
@@ -39,10 +41,11 @@ public struct KeyboardPreview: Equatable, Sendable {
     public enum MessageError: Error { case invalid }
     public let sequence: UInt64
     public let captureRevision: UInt64
+    public let composition: UInt64
 
     public func encode() throws -> Data {
-        guard (1...ControlInput.maximumSequence).contains(sequence),
+        guard (1...ControlInput.maximumSequence).contains(sequence), composition > 0, composition <= sequence,
               (1...ControlInput.maximumSequence).contains(captureRevision) else { throw MessageError.invalid }
-        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.preview", String(sequence), String(captureRevision)])
+        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.preview", String(sequence), String(captureRevision), String(composition)])
     }
 }

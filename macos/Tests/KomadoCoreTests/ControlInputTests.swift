@@ -68,12 +68,12 @@ final class ControlInputTests: XCTestCase {
         XCTAssertNil(try text(171))
     }
 
-    func testPreviewContainsOnlySequenceAndCaptureRevision() throws {
+    func testPreviewReferencesTheFirstRequestWithoutSendingText() throws {
         try check("keyboard-preview", limit: 256) {
             if case .preview = $0 { return true }
             return false
         }
-        XCTAssertThrowsError(try KeyboardPreview(sequence: 0, captureRevision: 2).encode())
+        XCTAssertThrowsError(try KeyboardPreview(sequence: 0, captureRevision: 2, composition: 1).encode())
     }
 
     func testKeyboardKeys() throws {

@@ -196,6 +196,7 @@ class VideoActivityFullscreenTest {
             val message = TestHost.read<KeyboardText>(committed.get(5, TimeUnit.SECONDS))
             assertEquals("日本", message.text)
             assertEquals(preview.sequence + 1, message.sequence)
+            assertEquals(preview.sequence, message.composition)
             val result = TestHost.reply(KeyboardTextResult(message.sequence, posted = true))
             assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(result), false)))
             compose.onNodeWithText("にほん").assertDoesNotExist()

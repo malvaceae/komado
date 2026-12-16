@@ -8,6 +8,9 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.SpecialKey
@@ -15,18 +18,19 @@ import me.mallows.komado.protocol.SpecialKey
 internal class RemoteKeyboardView(
     context: Context,
     private val sendKey: (SpecialKey, Int) -> Boolean,
-    private val sendText: (String) -> Boolean,
+    private val sendText: (String, Long?) -> Boolean,
     private val onTextTooLarge: () -> Unit = {},
-    requestPreview: () -> Long? = { null },
+    private val onTextRejected: () -> Unit = {},
+    private val requestPreview: (Long?) -> Long?,
 ) : View(context) {
-    private val preview = CompositionPreview(requestPreview)
+    private var preview by mutableStateOf<CompositionPreview?>(null)
     private var composing: CommittedTextConnection? = null
-    val previewText get() = preview.text
+    val previewText get() = preview?.text
 
     private val connections = mutableListOf<CommittedTextConnection>()
     private var closed = false
     private val handledKeys = mutableSetOf<Int>()
-    private val rawText = RawTextKeyHandler(sendText)
+    private val rawText = RawTextKeyHandler { sendText(it, null) }
 
     init {
         isFocusable = true
@@ -56,27 +60,38 @@ internal class RemoteKeyboardView(
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         outAttrs.initialSelStart = 0
         outAttrs.initialSelEnd = 0
-        return CommittedTextConnection(this, sendKey, onTextTooLarge, ::compositionChanged, sendText)
-            .also { connections.add(it) }
-    }
-
-    private fun compositionChanged(connection: CommittedTextConnection) {
-        if (connection.hasComposition()) {
-            if (composing !== connection) preview.clear()
-            composing = connection
-            preview.changed()
-        } else if (composing === connection) {
-            composing = null
-            preview.clear()
-        }
+        // IMEが接続を作り直した直後は、前の接続からも確定が届く。
+        val draft = CompositionPreview(requestPreview)
+        return CommittedTextConnection(this, sendKey, onTextTooLarge, { connection ->
+            if (connection.hasComposition()) {
+                if (preview !== draft) preview?.hideUntilFinished()
+                composing = connection
+                preview = draft
+                draft.changed()
+            } else {
+                draft.clear()
+                if (composing === connection) {
+                    composing = null
+                    preview = null
+                }
+            }
+        }) { text ->
+            if (draft.text != null && draft.composition == null) {
+                // 入力先を確認できなかった変換は、復帰後の別の欄へ持ち越さない。
+                onTextRejected()
+                true
+            } else sendText(text, draft.composition)
+        }.also { connections.add(it) }
     }
 
     fun confirmPreview(sequence: Long) {
-        preview.confirm(sequence) { composing?.composingText() }
+        preview?.confirm(sequence) { composing?.composingText() }
     }
 
+    fun finishComposition(): Boolean = composing?.finishComposingText() ?: true
+
     fun hidePreview() {
-        preview.hideUntilFinished()
+        preview?.hideUntilFinished()
     }
 
     fun showKeyboard() {
@@ -114,7 +129,7 @@ internal class RemoteKeyboardView(
             val characters = event.committedCharacters()
             if (characters != null) {
                 rawText.reset()
-                return connections.lastOrNull { !it.isClosed }?.commitText(characters, 1) ?: sendText(characters)
+                return connections.lastOrNull { !it.isClosed }?.commitText(characters, 1) ?: sendText(characters, null)
             }
         }
         return super.onKeyMultiple(keyCode, repeatCount, event)

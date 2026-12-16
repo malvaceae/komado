@@ -41,6 +41,14 @@ class ControlInputTest {
         }
     }
 
+    @Test fun aCompositionStartsWithAPreviewBeforeTheCommit() {
+        for (id in listOf(-1L, 0L, 3L, Long.MAX_VALUE)) {
+            reject(KeyboardPreview(2, 1, id))
+            reject(KeyboardText(2, 1, "日", composition = id))
+        }
+        reject(KeyboardText(2, 1, "日", composition = 2))
+    }
+
     @Test fun pointerLimits() {
         reject(PointerClick(1, 1, -1, 0, PointerClick.Button.LEFT))
         reject(PointerClick(1, 1, 50, 0, PointerClick.Button.RIGHT, 2))

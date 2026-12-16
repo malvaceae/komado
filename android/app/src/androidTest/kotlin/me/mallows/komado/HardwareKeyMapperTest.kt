@@ -28,7 +28,7 @@ class HardwareKeyMapperTest {
             lateinit var keyboard: RemoteKeyboardView
             scenario.onActivity { activity ->
                 keyboard = RemoteKeyboardView(activity, sendKey = { key, modifiers -> sent.add("$key-$modifiers") },
-                    sendText = { sent.add(it) })
+                    sendText = { value, _ -> sent.add(value) }, requestPreview = { 1L })
                 activity.setContentView(keyboard)
                 assertTrue(keyboard.requestFocus())
             }
@@ -49,7 +49,7 @@ class HardwareKeyMapperTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val sent = mutableListOf<String>()
-                val keyboard = RemoteKeyboardView(activity, sendKey = { _, _ -> true }, sendText = { sent.add(it); true })
+                val keyboard = RemoteKeyboardView(activity, sendKey = { _, _ -> true }, sendText = { value, _ -> sent.add(value) }, requestPreview = { 1L })
                 val other = View(activity).apply { isFocusable = true; isFocusableInTouchMode = true }
                 activity.setContentView(LinearLayout(activity).apply { addView(keyboard); addView(other) })
                 assertTrue(keyboard.requestFocus())
@@ -103,7 +103,7 @@ class HardwareKeyMapperTest {
         instrument.runOnMainSync {
             val sent = mutableListOf<Pair<SpecialKey, Int>>()
             val text = mutableListOf<String>()
-            val view = RemoteKeyboardView(instrument.targetContext, sendKey = { key, mask -> sent.add(key to mask); true }, sendText = { text.add(it); true })
+            val view = RemoteKeyboardView(instrument.targetContext, sendKey = { key, mask -> sent.add(key to mask); true }, sendText = { value, _ -> text.add(value) }, requestPreview = { 1L })
             val input = view.onCreateInputConnection(EditorInfo())!!
             val down = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON)
             val up = KeyEvent(0, 1, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, 0)

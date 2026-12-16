@@ -23,9 +23,12 @@ sealed interface ControlResponse {
             if (command == "clipboard.result") return ClipboardCodec.response(sequence, fields)
             if (data.size > 256) return null
             if (command == "capture.ready" && fields.size == 3) return CaptureReady(sequence)
+            if (command == "keyboard.preview" && fields.size == 5) {
+                val composition = MessageFields.sequence(fields[4])?.takeIf { it <= sequence } ?: return null
+                return KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null, composition)
+            }
             if (fields.size != 4) return null
             return when (command) {
-                "keyboard.preview" -> KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null)
                 "keyboard.text.result" -> when (fields[3]) {
                     "posted" -> KeyboardTextResult(sequence, posted = true)
                     "rejected" -> KeyboardTextResult(sequence, posted = false)

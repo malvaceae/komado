@@ -4,8 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-internal class CompositionPreview(private val request: () -> Long?) {
+internal class CompositionPreview(private val request: (Long?) -> Long?) {
     var text by mutableStateOf<String?>(null)
+        private set
+    var composition: Long? = null
         private set
     private var pending: Long? = null
     private var changedWhileWaiting = false
@@ -17,7 +19,8 @@ internal class CompositionPreview(private val request: () -> Long?) {
         if (pending != null) {
             changedWhileWaiting = true
         } else {
-            pending = request()
+            pending = request(composition)
+            if (composition == null) composition = pending
             if (pending == null) hidden = true
         }
     }
@@ -41,6 +44,7 @@ internal class CompositionPreview(private val request: () -> Long?) {
     }
 
     fun clear() {
+        composition = null
         pending = null
         hidden = false
         changedWhileWaiting = false

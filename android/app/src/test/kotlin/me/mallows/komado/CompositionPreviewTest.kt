@@ -47,6 +47,25 @@ class CompositionPreviewTest {
         assertNull(preview.text)
     }
 
+    @Test fun eachEditAndCommitKeepTheFirstRequestUntilTheCompositionEnds() {
+        val requests = mutableListOf<Long?>()
+        val preview = CompositionPreview { first ->
+            requests.add(first)
+            requests.size.toLong()
+        }
+        preview.changed()
+        preview.changed()
+        preview.confirm(1) { error("Superseded") }
+        preview.confirm(2) { "字" }
+        preview.hideUntilFinished()
+        assertEquals(1L, preview.composition)
+        preview.clear()
+        assertNull(preview.composition)
+        preview.changed()
+        assertEquals(3L, preview.composition)
+        assertEquals(listOf(null, 1L, null), requests)
+    }
+
     @Test fun noReplyOrUnavailableConnectionNeverReadsComposingText() {
         val preview = CompositionPreview { null }
         preview.changed()

@@ -20,7 +20,7 @@ class RemoteKeyboardConnectionTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             val sent = mutableListOf<String>()
-            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { sent.add(it) })
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { text, _ -> sent.add(text) }, requestPreview = { 1L })
             val editor = EditorInfo()
             val input = requireNotNull(keyboard.onCreateInputConnection(editor))
             assertEquals(InputType.TYPE_CLASS_TEXT, editor.inputType)
@@ -41,7 +41,7 @@ class RemoteKeyboardConnectionTest {
             var sequence = 0L
             val sent = mutableListOf<String>()
             val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
-                { sent.add(it) }, requestPreview = { ++sequence })
+                { text, _ -> sent.add(text) }, requestPreview = { ++sequence })
             val input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
             assertTrue(input.setComposingText("にほん", 1))
             assertEquals("••••", keyboard.previewText)
@@ -71,11 +71,52 @@ class RemoteKeyboardConnectionTest {
         }
     }
 
+    @Test fun commitsKeepTheirOriginalCompositionWhenInputConnectionsOverlap() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var sequence = 0L
+            val sent = mutableListOf<Pair<String, Long?>>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { text, start -> sent.add(text to start) }, requestPreview = { ++sequence })
+            val previous = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(previous.setComposingText("まえ", 1))
+            val next = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(next.setComposingText("つぎ", 1))
+            assertTrue(previous.commitText("前", 1))
+            keyboard.confirmPreview(2)
+            assertEquals("つぎ", keyboard.previewText)
+            assertTrue(keyboard.finishComposition())
+            assertTrue(next.finishComposingText())
+            assertNull(keyboard.previewText)
+            assertTrue(next.commitText("後", 1))
+            assertEquals(listOf("前" to 1L, "つぎ" to 2L, "後" to null), sent)
+            keyboard.close()
+        }
+    }
+
+    @Test fun aCompositionWithoutATargetCannotLeakIntoTheNextField() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var rejected = 0
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { text, _ -> sent.add(text) }, onTextRejected = { rejected++ }, requestPreview = { null })
+            val input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(input.setComposingText("前", 1))
+            assertTrue(keyboard.finishComposition())
+            assertEquals(1, rejected)
+            assertNull(keyboard.previewText)
+            assertTrue(input.commitText("次", 1))
+            assertEquals(listOf("次"), sent)
+            keyboard.close()
+        }
+    }
+
     @Test fun previousConnectionRemainsUsableUntilTheSystemClosesIt() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             val sent = mutableListOf<String>()
-            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { sent.add(it); true })
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { text, _ -> sent.add(text) }, requestPreview = { 1L })
             val previous = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
             val next = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
             assertTrue(previous.setComposingText("にほん", 1))
@@ -94,7 +135,7 @@ class RemoteKeyboardConnectionTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val sent = mutableListOf<String>()
-                val keyboard = RemoteKeyboardView(activity, { _, _ -> true }, { sent.add(it); true })
+                val keyboard = RemoteKeyboardView(activity, { _, _ -> true }, { text, _ -> sent.add(text) }, requestPreview = { 1L })
                 val other = EditText(activity)
                 activity.setContentView(LinearLayout(activity).apply { addView(keyboard); addView(other) })
                 assertTrue(keyboard.requestFocus())

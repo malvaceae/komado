@@ -196,7 +196,8 @@ internal class AndroidMediaSession(
         val frames = ArrayList<ByteArray>(batch.size)
         var bytes = 0
         for ((index, text) in batch.withIndex()) {
-            if (text.captureRevision != first.captureRevision || text.sequence <= previous) return TextSubmission.INVALID
+            if (text.captureRevision != first.captureRevision || text.composition != first.composition ||
+                text.sequence <= previous) return TextSubmission.INVALID
             val frame = try {
                 text.copy(isLastChunk = index == batch.lastIndex).encode()
             } catch (_: IllegalArgumentException) {

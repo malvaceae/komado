@@ -171,6 +171,8 @@ final class HostModel: ObservableObject {
     private var keyboardDispatcher: KeyboardDispatcher?
     private var lastHandledControlSequence: UInt64 = 0
     private var textBatch = KeyboardTextBatch.idle
+    private var controlTask: Task<Void, Never>?
+    private var pendingClick: (point: CGPoint, deadline: ContinuousClock.Instant)?
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
@@ -722,8 +724,13 @@ final class HostModel: ObservableObject {
         do {
             let onControl: (@Sendable (ControlInput) -> Void)?
             if target.isControl {
-                onControl = { @Sendable [weak self] input in
-                    DispatchQueue.main.async { [weak self] in self?.receiveControl(input, id: id) }
+                let (inputs, writer) = AsyncStream<ControlInput>.makeStream()
+                onControl = { input in writer.yield(input) }
+                controlTask = Task { [weak self] in
+                    for await input in inputs {
+                        guard let self, self.mediaID == id, !Task.isCancelled else { break }
+                        await self.receiveControl(input, id: id)
+                    }
                 }
             } else {
                 onControl = nil
@@ -1202,7 +1209,16 @@ final class HostModel: ObservableObject {
         return (.application(ApplicationControlSafety(processID: application.id)), geometry)
     }
 
-    private func receiveControl(_ input: ControlInput, id: UUID) {
+    private func receiveControl(_ input: ControlInput, id: UUID) async {
+        var focusReady = true
+        if let click = pendingClick, input.pointer == nil {
+            pendingClick = nil
+            switch input {
+            case .preview, .text:
+                focusReady = await FocusedWindow.waitForClick(at: click.point, until: click.deadline)
+            default: break
+            }
+        }
         guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
@@ -1256,7 +1272,7 @@ final class HostModel: ObservableObject {
             dispatchKey(key, sheet: nil, geometry: geometry, route: route)
             return
         }
-        guard let target = surface.keyboardTarget(for: input, bounds: geometry.bounds) else {
+        guard focusReady, let target = surface.keyboardTarget(for: input, bounds: geometry.bounds) else {
             if input.isKey { pointerDispatcher?.cancel() }
             rejectUnfocusedKeyboard(input, route: route, id: id)
             return
@@ -1265,7 +1281,9 @@ final class HostModel: ObservableObject {
         case let .key(key):
             dispatchKey(key, sheet: target.sheetOwner, geometry: geometry, route: route)
         case let .preview(preview):
-            if FocusedWindow.allowsKeyboardPreview(in: target.element), route.isAllowed {
+            if let field = FocusedWindow.focusedField(in: target.element),
+               textBatch.track(preview, window: target.element, field: field),
+               FocusedWindow.allowsKeyboardPreview(field: field, in: target.element), route.isAllowed {
                 mediaSession?.confirmKeyboardPreview(preview)
             }
         case let .text(text):
@@ -1316,6 +1334,9 @@ final class HostModel: ObservableObject {
             return
         }
         let posted = route.whileConnected { dispatcher.send(event) }
+        if posted == true, case .click(.left, _) = pointer.action {
+            pendingClick = (event.point, .now + .milliseconds(150))
+        }
         if case .drag = pointer.action, posted != true {
             dispatcher.cancel()
             if !route.captureEnded { mediaFailed(id: id) }
@@ -1333,7 +1354,7 @@ final class HostModel: ObservableObject {
     private func respondToText(_ text: KeyboardText, posted: Bool, route: MediaSessionGate, id: UUID) {
         guard route.isAllowed else { return }
         // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
-        if !posted { textBatch = text.isLastChunk ? .idle : .discarding }
+        if !posted { textBatch.reject(text) }
         let result = KeyboardTextResult(sequence: text.sequence, status: posted ? .posted : .rejected)
         if mediaSession?.sendTextResult(result) != true, !route.captureEnded { mediaFailed(id: id) }
     }
@@ -1368,6 +1389,9 @@ final class HostModel: ObservableObject {
         pointerDispatcher = nil
         keyboardDispatcher = nil
         lastHandledControlSequence = 0
+        controlTask?.cancel()
+        controlTask = nil
+        pendingClick = nil
         textBatch = .idle
         clipboardTransfer.reset()
         captureDisplay = nil
