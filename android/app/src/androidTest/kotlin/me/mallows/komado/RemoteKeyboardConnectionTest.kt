@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import android.content.res.Configuration
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -68,6 +69,30 @@ class RemoteKeyboardConnectionTest {
             keyboard.close()
             assertNull(keyboard.previewText)
             assertEquals(listOf("日本", "もじ"), sent)
+        }
+    }
+
+    @Test fun rotationFinishesTheCurrentCompositionOnceBeforeTheNextEdit() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var sequence = 0L
+            val sent = mutableListOf<Pair<String, Long?>>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { text, start -> sent.add(text to start) }, requestPreview = { ++sequence })
+            val input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            val config = Configuration(keyboard.resources.configuration)
+            assertTrue(input.setComposingText("あ", 1))
+            keyboard.dispatchConfigurationChanged(config)
+            assertTrue(sent.isEmpty())
+            config.orientation = if (config.orientation == Configuration.ORIENTATION_PORTRAIT)
+                Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            keyboard.dispatchConfigurationChanged(config)
+            assertNull(keyboard.previewText)
+            assertTrue(input.finishComposingText())
+            assertTrue(input.setComposingText("か", 1))
+            assertTrue(input.commitText("か", 1))
+            assertEquals(listOf("あ" to 1L, "か" to 2L), sent)
+            keyboard.close()
         }
     }
 

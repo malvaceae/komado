@@ -1,6 +1,7 @@
 package me.mallows.komado
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.text.InputType
 import android.view.View
@@ -24,6 +25,7 @@ internal class RemoteKeyboardView(
     private val requestPreview: (Long?) -> Long?,
 ) : View(context) {
     private var preview by mutableStateOf<CompositionPreview?>(null)
+    private var orientation = resources.configuration.orientation
     private var composing: CommittedTextConnection? = null
     val previewText get() = preview?.text
 
@@ -40,6 +42,15 @@ internal class RemoteKeyboardView(
     }
 
     override fun onCheckIsTextEditor() = !closed
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != orientation) {
+            orientation = newConfig.orientation
+            // 画面の回転でIMEだけが変換を終えると、次の入力で変換中の文字が上書きされる。
+            finishComposition()
+        }
+    }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
