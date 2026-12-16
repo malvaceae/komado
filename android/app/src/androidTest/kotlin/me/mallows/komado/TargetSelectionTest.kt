@@ -846,7 +846,9 @@ class TargetSelectionTest {
 
     private fun chooseAppsBeforeInput(entry: PickerEntry) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+        val more = hasText(context.getString(R.string.more)) and isEnabled()
+        compose.waitUntil(15_000) { compose.onAllNodes(more).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(more).performClick()
         val menu = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
         val fullscreen = hasText(context.getString(R.string.fullscreen)) and hasAnyAncestor(isDialog())
         menu.performScrollToNode(fullscreen)

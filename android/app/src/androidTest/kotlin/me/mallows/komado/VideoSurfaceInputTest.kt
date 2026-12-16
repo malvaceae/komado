@@ -11,6 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.ScrollWheel
@@ -497,12 +501,31 @@ class VideoSurfaceInputTest {
             press(MouseButton.Primary)
             moveTo(center + Offset(80f, 0f))
         }
-        video.performTouchInput { up(); down(center); up() }
-        video.performMouseInput { release(MouseButton.Primary) }
-        compose.runOnIdle {
-            assertEquals(listOf(PointerDrag.Phase.BEGIN, PointerDrag.Phase.END, PointerDrag.Phase.BEGIN,
-                PointerDrag.Phase.END), phases.filter { it != PointerDrag.Phase.MOVE })
+        // Composeの入力テストは機器の切り替え時に前のジェスチャーを取り消すため、遅れて届く解放は別に送る。
+        fun release(type: PointerType) = compose.runOnIdle {
+            val now = SystemClock.uptimeMillis()
+            val point = Offset(viewport.width / 2f, viewport.height / 2f)
+            viewport.handle(PointerEvent(listOf(PointerInputChange(
+                id = PointerId(0), uptimeMillis = now, position = point, pressed = false, pressure = 0f,
+                previousUptimeMillis = now - 1, previousPosition = point, previousPressed = true, isInitiallyConsumed = false, type = type
+            ))))
         }
+        fun assertPhases(vararg expected: PointerDrag.Phase) = compose.runOnIdle {
+            assertEquals(expected.toList(), phases.filter { it != PointerDrag.Phase.MOVE })
+        }
+        val begin = PointerDrag.Phase.BEGIN
+        val end = PointerDrag.Phase.END
+        release(PointerType.Touch)
+        assertPhases(begin, end, begin)
+        video.performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            moveTo(center + Offset(80f, 0f))
+        }
+        release(PointerType.Mouse)
+        assertPhases(begin, end, begin, end, begin)
+        video.performTouchInput { up() }
+        assertPhases(begin, end, begin, end, begin, end)
     }
 
     @Test fun mouseButtonsDragHoverAndWheel() = withSurface { viewport ->
