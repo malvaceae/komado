@@ -265,7 +265,9 @@ class VideoActivityFullscreenTest {
                     val keyboard = compose.onNodeWithContentDescription(context.getString(R.string.keyboard))
                     keyboard.assertIsDisplayed()
                     if (!keyboardVisible()) keyboard.performClick()
-                    compose.waitUntil(10_000) { keyboardVisible() }
+                    compose.waitUntil(10_000) {
+                        keyboardVisible() && compose.onAllNodes(hasText("Esc") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    }
                     val escape = channel.nextMessage()
                     compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performClick()
                     assertEquals(SpecialKey.ESCAPE, TestHost.read<KeyboardKey>(escape.get(10, TimeUnit.SECONDS)).key)
@@ -279,14 +281,17 @@ class VideoActivityFullscreenTest {
                     }
                     assertTrue(command.fetchSemanticsNode().boundsInWindow.right <= rightEdge + 1)
                     command.performTouchInput { click(center) }
-                    compose.waitUntil(10_000) { !keyboardVisible() }
+                    compose.waitUntil(10_000) {
+                        !keyboardVisible() && compose.onAllNodes(hasText("T") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    }
                     val shortcut = channel.nextMessage()
                     compose.onNodeWithText("T").performClick()
                     val key = TestHost.read<KeyboardKey>(shortcut.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.T, key.key)
                     assertEquals(1, key.modifiers)
-                    compose.waitUntil(10_000) { keyboardVisible() }
-                    textNode(R.string.exit_fullscreen).assertDoesNotExist()
+                    compose.waitUntil(10_000) {
+                        keyboardVisible() && compose.onAllNodes(hasText(context.getString(R.string.exit_fullscreen))).fetchSemanticsNodes().isEmpty()
+                    }
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     compose.waitUntil(10_000) { !keyboardVisible() }
                     compose.waitUntil(10_000) { runCatching { textNode(R.string.exit_fullscreen).assertIsDisplayed() }.isSuccess }
@@ -296,8 +301,12 @@ class VideoActivityFullscreenTest {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 compose.waitUntil(10_000) {
                     var landscape = false
-                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                    landscape
+                    scenario.onActivity {
+                        val root = it.window.decorView
+                        landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                            root.width > root.height && root.hasWindowFocus()
+                    }
+                    landscape && systemBarsMatch(scenario, visible = false)
                 }
                 useKeyboard()
             }
