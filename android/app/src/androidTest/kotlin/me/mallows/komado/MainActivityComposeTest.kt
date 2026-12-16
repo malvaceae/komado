@@ -113,6 +113,26 @@ class MainActivityComposeTest {
         assertEquals(listOf(hosts.first()), store.snapshot().hosts.filter { it.id in createdHosts })
     }
 
+    @Test fun removingTheLastMacReturnsToAddMac() {
+        val activity = compose.activity
+        val store = HostStore(activity)
+        val settings = compose.onNodeWithContentDescription(activity.getString(R.string.host_settings))
+        settings.assertDoesNotExist()
+        val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
+            Pairing(UUID.randomUUID().toString(), "AB".repeat(32), Pairing.newKeyAlias()))
+        assertTrue(store.add(host))
+        createdHosts.add(host.id)
+        compose.activityRule.scenario.recreate()
+        settings.performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, host.name)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
+        val empty = hasText(activity.getString(R.string.empty_hosts))
+        compose.waitUntil(5_000) { compose.onAllNodes(empty).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.close_dialog)).assertDoesNotExist()
+        settings.assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsDisplayed().assertIsEnabled()
+    }
+
     @Test fun registeredMacCanBeRemoved() {
         val activity = compose.activity
         val scenario = compose.activityRule.scenario

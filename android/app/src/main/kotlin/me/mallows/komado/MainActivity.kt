@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var records by mutableStateOf<HostRecords?>(null)
     private val hosts get() = records?.hosts.orEmpty()
     private val readable get() = records != null
+    private val canManageHosts get() = hosts.isNotEmpty() || records?.hasInvalidEntries == true
     private val busy get() = registration.busy
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private lateinit var network: HomeNetworkPermission
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         records = runCatching { store.snapshot() }.getOrNull()
+        if (dialog == HomeDialog.Manage && !canManageHosts) dialog = null
     }
 
     @Composable
@@ -152,8 +154,10 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 8.dp else 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.hosts), style = MaterialTheme.typography.headlineMedium)
-                    IconButton(onClick = { dialog = HomeDialog.Manage }, enabled = readable && !busy) {
-                        Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.host_settings))
+                    if (canManageHosts) {
+                        IconButton(onClick = { dialog = HomeDialog.Manage }, enabled = !busy) {
+                            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.host_settings))
+                        }
                     }
                 }
                 if (!compact) {
@@ -316,7 +320,7 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(entries.damagedFile) }, enabled = !busy) {
                                 Text(stringResource(R.string.remove_invalid_hosts), color = MaterialTheme.colorScheme.error)
                             }
-                        } else if (hosts.isEmpty()) Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error))
+                        }
                         hosts.forEachIndexed { index, host ->
                             if (index > 0) HorizontalDivider()
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
