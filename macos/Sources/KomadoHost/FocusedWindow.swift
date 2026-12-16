@@ -80,6 +80,12 @@ enum FocusedWindow {
         return true
     }
 
+    static func prepareForInput(processID: pid_t? = nil) {
+        guard let pid = processID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        // アプリのAXRoleを問い合わせて初めてページ内の入力欄を公開するブラウザがある。
+        _ = role(of: AXUIElementCreateApplication(pid))
+    }
+
     static func focusedField(in window: AXUIElement) -> AXUIElement? {
         guard let pid = processID(of: window),
               let field = element(kAXFocusedUIElementAttribute, of: AXUIElementCreateApplication(pid)),
@@ -119,7 +125,8 @@ enum FocusedWindow {
             }
             let fieldRole = role(of: field)
             guard fieldRole == kAXTextFieldRole as String || (!sheetOnly && fieldRole == kAXTextAreaRole as String),
-                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly), CFEqual(owner, window) else { return nil }
+                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly, excludingWebContent: true),
+                  CFEqual(owner, window) else { return nil }
             var writable: DarwinBoolean = false
             guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
             return field
@@ -210,11 +217,14 @@ enum FocusedWindow {
         }
     }
 
-    private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false) -> AXUIElement? {
+    private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false,
+                                       excludingWebContent: Bool = false) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []
         var foundSheet = false
         while visited.insert(current).inserted, let role = role(of: current) {
+            // WebページではAXSelectedTextが成功しても文字が入らないことがあるため、キーイベントで送る。
+            if excludingWebContent && role == "AXWebArea" { return nil }
             if role == kAXPopoverRole as String { return requiresSheet ? nil : element(kAXWindowAttribute, of: current) }
             // 補助ウインドウのコントロールは、AXWindow属性とAXParentでたどり着くウインドウが異なることがある。
             if role == kAXWindowRole as String { return !requiresSheet || foundSheet ? current : nil }

@@ -898,6 +898,7 @@ final class HostModel: ObservableObject {
                 self.capture = captured
                 if target.isControl {
                     let keyboardProcessID = self.controlWindow?.target.processID ?? self.controlApplication?.id
+                    FocusedWindow.prepareForInput(processID: keyboardProcessID)
                     // プロセスを指定しても、送信後に同じアプリ内でキーウインドウが変わると入力先も変わり得る。
                     let postKey: (CGEvent) -> Void = { event in
                         if let keyboardProcessID { event.postToPid(keyboardProcessID) }
@@ -1116,6 +1117,11 @@ final class HostModel: ObservableObject {
                 case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
                 case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
                 case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
+                case .applicationActivated:
+                    if self.mediaID == id, route?.isAllowed == true, self.controllingScreen,
+                       self.controlWindow == nil, self.controlApplication == nil {
+                        FocusedWindow.prepareForInput()
+                    }
                 }
             }
         }

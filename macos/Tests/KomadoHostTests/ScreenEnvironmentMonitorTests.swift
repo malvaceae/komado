@@ -21,9 +21,11 @@ final class ScreenEnvironmentMonitorTests: XCTestCase {
         workspace.post(name: NSWorkspace.willPowerOffNotification, object: nil)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
         let expected: [ScreenEnvironmentMonitor.Change] = [
-            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable, .configurationChanged, .inactiveSession,
+            .inactiveSession, .displayUnavailable, .displayUnavailable, .displayUnavailable,
+            .configurationChanged, .applicationActivated, .inactiveSession,
         ]
         XCTAssertEqual(changes.values, expected)
         monitor = nil
@@ -31,6 +33,7 @@ final class ScreenEnvironmentMonitorTests: XCTestCase {
         workspace.post(name: NSWorkspace.willPowerOffNotification, object: nil)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
         application.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
         XCTAssertEqual(changes.values, expected)
     }

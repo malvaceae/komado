@@ -7,6 +7,53 @@ import XCTest
 
 final class SystemInputTests: DesktopTestCase {
     @MainActor
+    func testWebTextFieldAllowsPreviewButLeavesInsertionToKeyEvents() async throws {
+        guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility permission is required") }
+        let input = try DesktopInput()
+        let prior = NSWorkspace.shared.frontmostApplication
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.arguments = ["-e", """
+            import AppKit
+            let app = NSApplication.shared
+            app.setActivationPolicy(.regular)
+            let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 300, height: 100),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "Komado Web Input"
+            let area = NSView(frame: window.contentView!.bounds)
+            area.setAccessibilityElement(true)
+            area.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXWebArea"))
+            window.contentView!.addSubview(area)
+            let field = NSTextView(frame: area.bounds)
+            area.addSubview(field)
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(field)
+            app.activate(ignoringOtherApps: true)
+            app.run()
+            """]
+        try helper.run()
+        defer {
+            if input.isIdle, NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier {
+                _ = prior?.activate(options: [])
+            }
+            if helper.isRunning { helper.terminate(); helper.waitUntilExit() }
+        }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while helper.isRunning && ContinuousClock.now < deadline {
+            try input.check()
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
+               let focus = FocusedWindow.snapshot(), focus.processID == helper.processIdentifier,
+               let field = FocusedWindow.focusedField(in: focus.element),
+               FocusedWindow.allowsKeyboardPreview(field: field, in: focus.element) {
+                XCTAssertNil(FocusedWindow.replaceSelectedText("文", of: focus.element, field: field, sheetOnly: false))
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Web text field did not receive focus")
+    }
+
+    @MainActor
     func testTextDispatcherDeliversUnicodeToOwnWindow() async throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility permission is required") }
         _ = NSApplication.shared

@@ -19,7 +19,7 @@ struct CaptureDisplay: Equatable {
 }
 
 final class ScreenEnvironmentMonitor: @unchecked Sendable {
-    enum Change { case inactiveSession, displayUnavailable, configurationChanged }
+    enum Change { case inactiveSession, displayUnavailable, configurationChanged, applicationActivated }
 
     private var registrations: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -34,6 +34,7 @@ final class ScreenEnvironmentMonitor: @unchecked Sendable {
             (workspace, NSWorkspace.willPowerOffNotification, .displayUnavailable),
             (workspace, NSWorkspace.screensDidSleepNotification, .displayUnavailable),
             (application, NSApplication.didChangeScreenParametersNotification, .configurationChanged),
+            (workspace, NSWorkspace.didActivateApplicationNotification, .applicationActivated),
         ]
         for (center, name, change) in notifications {
             let token = center.addObserver(forName: name, object: nil, queue: nil) { _ in onChange(change) }
