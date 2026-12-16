@@ -52,6 +52,7 @@ public enum WindowCatalog {
     private static func selections(in windows: [SCWindow], keepingAccessibilityReferences: Bool = false) async throws -> [WindowSelection] {
         let canInspectWindows = AXIsProcessTrusted()
         let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
+        let visibleIDs = NSWindow.windowNumbers(options: [.allApplications, .allSpaces]).map { Set($0.map(\.uint32Value)) }
         let standardSubrole = kAXStandardWindowSubrole as String
         let normalWindows = Dictionary(grouping: windows.filter { $0.windowLayer == normalLayer },
                                        by: { $0.owningApplication?.processID })
@@ -73,7 +74,10 @@ public enum WindowCatalog {
             guard policy != .prohibited else { continue }
             let hasNormalLayer = window.windowLayer == normalLayer
             let needsStandardWindow = policy == .accessory && !hasNormalLayer
-            let inspect = title.isEmpty || needsStandardWindow || (!window.isOnScreen && (!hasNormalLayer || policy == .accessory))
+            // 閉じたシートも収録一覧に残るため、どのデスクトップにもない候補は最小化中のものを含めてAXで照合する。
+            let needsVisibilityCheck = !window.isOnScreen &&
+                (!hasNormalLayer || policy == .accessory || visibleIDs?.contains(window.windowID) == false)
+            let inspect = title.isEmpty || needsStandardWindow || needsVisibilityCheck
             let reference = keepingAccessibilityReferences && canInspectWindows && (title.isEmpty || (titleCounts[processID]?[title] ?? 0) > 1)
             if inspect && !canInspectWindows { continue }
             if inspect || reference { processes.insert(processID) }

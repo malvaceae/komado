@@ -288,6 +288,12 @@ final class WindowActionsTests: DesktopTestCase {
             let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 450, height: 300), styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = "Komado window action test"
+            let hidden = NSWindow(contentRect: NSRect(x: 170, y: 180, width: 250, height: 120),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+            hidden.title = "Komado hidden panel"
+            hidden.animationBehavior = .none
+            hidden.orderBack(nil)
+            hidden.orderOut(nil)
             window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
             app.run()
             """]
@@ -315,6 +321,7 @@ final class WindowActionsTests: DesktopTestCase {
         window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertFalse(window.isOnScreen)
         let minimizedWindows = try await WindowCatalog.all()
+        XCTAssertFalse(minimizedWindows.contains { $0.processID == helper.processIdentifier && $0.info.title == "Komado hidden panel" })
         let minimized = try XCTUnwrap(minimizedWindows.first { $0.info.id == id })
         XCTAssertFalse(minimized.info.onScreen)
         XCTAssertTrue(WindowActions.perform(.restore, window: window, windows: content.windows))
