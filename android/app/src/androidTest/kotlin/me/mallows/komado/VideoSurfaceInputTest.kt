@@ -391,6 +391,63 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun trackpadPansAtEdgesAndReachesAllCornersWithoutScrolling() = withSurface { viewport ->
+        val taps = mutableListOf<PointerClick>()
+        var scrolled = false
+        compose.runOnIdle {
+            viewport.setFrameSize(800, 800, 0)
+            viewport.zoomBy(2.0)
+            viewport.setTrackpadMode(true)
+            viewport.onVideoTap = { x, y -> taps += requireNotNull(viewport.mapTap(x, y, 1, TapClickMapper())) }
+            viewport.onVideoScroll = { _, _, _, _ -> scrolled = true }
+        }
+        val surface = compose.onNodeWithContentDescription(label)
+        for ((x, y) in listOf(1 to 1, -1 to 1, -1 to -1, 1 to -1)) {
+            repeat(3) {
+                surface.performTouchInput {
+                    val move = Offset(center.x * x, center.y * y) * 0.85f
+                    down(center - move)
+                    moveTo(center + move)
+                    up()
+                }
+            }
+            surface.performTouchInput { down(center); up() }
+            compose.runOnIdle {
+                val click = taps.single()
+                assertEquals(if (x > 0) 999_999 else 0, click.x)
+                assertEquals(if (y > 0) 999_999 else 0, click.y)
+                assertTrue(viewport.videoPanX * x < 0 && viewport.videoPanY * y < 0)
+                assertTrue(!scrolled)
+                taps.clear()
+            }
+        }
+    }
+
+    @Test fun continuingToMoveBothFingersAfterPinchingPansWithoutScrolling() = withSurface { viewport ->
+        var scrolled = false
+        compose.runOnIdle {
+            viewport.setTrackpadMode(true)
+            viewport.onVideoScroll = { _, _, _, _ -> scrolled = true }
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center - Offset(50f, 0f))
+            down(1, center + Offset(50f, 0f))
+            updatePointerBy(0, Offset(-50f, 0f))
+            updatePointerBy(1, Offset(50f, 0f))
+            move()
+            updatePointerBy(0, Offset(40f, 0f))
+            updatePointerBy(1, Offset(40f, 0f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            assertEquals(2f, viewport.videoScale, 0.01f)
+            assertEquals(40f, viewport.videoPanX, 0.1f)
+            assertTrue(!scrolled)
+        }
+    }
+
     @Test fun trackpadKeepsThePointOnTheVideoWhenTheViewChanges() = withSurface { viewport ->
         val mapper = TapClickMapper()
         val moves = AtomicInteger()

@@ -169,6 +169,21 @@ internal class VideoViewportState(context: Context) {
         return true
     }
 
+    private fun moveTrackpadCursor(delta: Offset): Boolean {
+        val next = (cursor ?: return false) + delta * cursorFactor
+        val edge = 10f * density
+        fun shift(value: Float, size: Int): Float {
+            val inset = minOf(edge, size / 2f)
+            return value.coerceIn(inset, size - inset) - value
+        }
+        val dx = shift(next.x, width)
+        val dy = shift(next.y, height)
+        if (dx == 0f && dy == 0f) return moveCursor(next)
+        val oldPan = Offset(videoPanX, videoPanY)
+        panBy(dx.toDouble(), dy.toDouble())
+        return moveCursor(next + (Offset(videoPanX, videoPanY) - oldPan))
+    }
+
     private fun scheduleHover(position: Offset) {
         pendingHover = position
         if (!hoverScheduled) {
@@ -255,8 +270,9 @@ internal class VideoViewportState(context: Context) {
                 else if (movement > config.scaledTouchSlop) twoFingerMode = TwoFingerMode.SCROLL
             }
             if (twoFingerMode == TwoFingerMode.PINCH && previousSpan > 0f) {
-                zoom.zoom((span / previousSpan).toDouble(), focus.x.toDouble(), focus.y.toDouble())
-                applyTransform()
+                zoom.zoom((span / previousSpan).toDouble(), previousFocus.x.toDouble(), previousFocus.y.toDouble())
+                val movement = focus - previousFocus
+                panBy(movement.x.toDouble(), movement.y.toDouble())
             } else if (twoFingerMode == TwoFingerMode.SCROLL) {
                 val target = if (trackpadMode) cursor else focus
                 if (target != null) {
@@ -290,8 +306,7 @@ internal class VideoViewportState(context: Context) {
                 if (moved || abs(delta.x) > config.scaledTouchSlop || abs(delta.y) > config.scaledTouchSlop) {
                     moved = true
                     previousTapTime = 0
-                    val current = cursor
-                    if (current != null && moveCursor(current + delta * cursorFactor)) {
+                    if (moveTrackpadCursor(delta)) {
                         val next = cursor!!
                         if (dragging) moveDrag(next) else if (!dragAttempted) scheduleHover(next)
                     } else finishDrag(dragPosition)
