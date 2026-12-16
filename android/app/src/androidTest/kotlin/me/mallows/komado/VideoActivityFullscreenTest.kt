@@ -165,6 +165,51 @@ class VideoActivityFullscreenTest {
         }
     }
 
+    @Test fun aTapEndsTheCurrentCompositionBeforeSelectingAnotherField() {
+        val messages = LinkedBlockingQueue<ByteArray>()
+        val control = CompletableFuture<DataChannel>()
+        withVideoSession(onChannel = { channel ->
+            channel.registerObserver(object : DataChannel.Observer {
+                override fun onStateChange() = Unit
+                override fun onBufferedAmountChange(previousAmount: Long) = Unit
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    messages.add(ByteArray(buffer.data.remaining()).also { buffer.data.get(it) })
+                }
+            })
+            control.complete(channel)
+        }) { scenario, _ ->
+            val channel = control.get(10, TimeUnit.SECONDS)
+            fun next() = TestHost.input(requireNotNull(messages.poll(5, TimeUnit.SECONDS)))
+            fun reply(bytes: ByteArray) = assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false)))
+            lateinit var input: InputConnection
+            scenario.onActivity { activity ->
+                val keyboard = activity.window.decorView.allViews.filterIsInstance<RemoteKeyboardView>().single()
+                input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+                assertTrue(input.setComposingText("前", 1))
+            }
+            val preview = next() as KeyboardPreview
+            video.performTouchInput { click(center) }
+            val first = next() as KeyboardText
+            assertEquals("前", first.text)
+            assertEquals(preview.sequence, first.composition)
+            reply(TestHost.reply(KeyboardTextResult(first.sequence, posted = true)))
+            val click = next() as PointerClick
+            assertEquals(first.sequence + 1, click.sequence)
+            scenario.onActivity {
+                assertTrue(input.finishComposingText())
+                assertTrue(input.setComposingText("次", 1))
+            }
+            val following = next() as KeyboardPreview
+            assertEquals(click.sequence + 1, following.composition)
+            reply(preview.encode())
+            scenario.onActivity { assertTrue(input.commitText("次", 1)) }
+            val second = next() as KeyboardText
+            assertEquals("次", second.text)
+            assertEquals(following.sequence, second.composition)
+            reply(TestHost.reply(KeyboardTextResult(second.sequence, posted = true)))
+        }
+    }
+
     @Test fun fullscreenShowsCompositionOnlyAfterConfirmationAndSendsOnlyCommittedText() {
         val control = CompletableFuture<DataChannel>()
         withVideoSession(onChannel = { control.complete(it) }) { scenario, _ ->
