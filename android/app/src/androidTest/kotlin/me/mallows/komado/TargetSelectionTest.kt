@@ -47,6 +47,7 @@ import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1448,6 +1449,7 @@ class TargetSelectionTest {
     }
 
     @Test fun returningToSharingResumesAutomatically() = resumeSharing(recreate = false)
+    @Test fun returningFromHomeDoesNotReopenKeyboardWhenDismissingMenu() = resumeSharing(recreate = false, keyboardOpen = true)
     @Test fun returningDoesNotRestartSharingStoppedOnMac() = resumeSharing(recreate = false, denied = true)
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
     @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
@@ -1522,7 +1524,7 @@ class TargetSelectionTest {
     }
 
     private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false, picker: TargetOption? = null,
-                              denied: Boolean = false) {
+                              denied: Boolean = false, keyboardOpen: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1595,14 +1597,21 @@ class TargetSelectionTest {
                         compose.waitUntil(15_000) { compose.onAllNodes(visible).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNode(visible).assertIsDisplayed()
                     }
-                    if (recreate) scenario.recreate()
+                    if (keyboardOpen) {
+                        openKeyboard(scenario)
+                        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
+                        scenario.onActivity { assertTrue(it.moveTaskToBack(true)) }
+                    } else if (recreate) scenario.recreate()
                     else scenario.moveToState(Lifecycle.State.CREATED)
                     assertTrue(disconnected.await(15, TimeUnit.SECONDS))
                     resumeRequested.countDown()
                     if (recreate) {
                         compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
                     } else {
-                        scenario.moveToState(Lifecycle.State.RESUMED)
+                        if (keyboardOpen) {
+                            context.startActivity(Intent(intent).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            compose.waitUntil(10_000) { scenario.state == Lifecycle.State.RESUMED }
+                        } else scenario.moveToState(Lifecycle.State.RESUMED)
                         compose.onNodeWithText(context.getString(R.string.screen_closed)).assertDoesNotExist()
                         compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
                     }
@@ -1623,6 +1632,25 @@ class TargetSelectionTest {
                         compose.onNodeWithText(context.getString(R.string.retry_connection)).performClick()
                     }
                     waitForControls()
+                    if (keyboardOpen) {
+                        val instrumentation = InstrumentationRegistry.getInstrumentation()
+                        compose.onNodeWithText(context.getString(R.string.more)).performClick()
+                        val menu = hasText(context.getString(R.string.change_target))
+                        compose.onNode(menu).assertIsDisplayed()
+                        compose.waitUntil(5_000) {
+                            var opened = false
+                            scenario.onActivity { opened = !it.hasWindowFocus() }
+                            opened
+                        }
+                        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and hasAnyAncestor(isDialog()))
+                            .performSemanticsAction(SemanticsActions.Dismiss)
+                        compose.waitUntil(5_000) { compose.onAllNodes(menu).fetchSemanticsNodes().isEmpty() }
+                        instrumentation.uiAutomation.waitForIdle(750, 5_000)
+                        scenario.onActivity {
+                            assertTrue(it.hasWindowFocus())
+                            assertFalse((it.currentFocus as RemoteKeyboardView).isKeyboardVisible())
+                        }
+                    }
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
                     request.get(15, TimeUnit.SECONDS)
@@ -2223,16 +2251,7 @@ class TargetSelectionTest {
                     }
                     fun type(text: String) {
                         waitForControls()
-                        val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
-                        compose.onNode(keyboard).performClick()
-                        compose.waitUntil(5_000) {
-                            var visible = false
-                            scenario.onActivity {
-                                val view = it.window.decorView.findFocus() as? RemoteKeyboardView
-                                visible = view?.isKeyboardVisible() == true
-                            }
-                            visible
-                        }
+                        openKeyboard(scenario)
                         scenario.onActivity { activity ->
                             val view = activity.window.decorView.findFocus() as RemoteKeyboardView
                             assertTrue(requireNotNull(view.onCreateInputConnection(EditorInfo())).commitText(text, 1))
@@ -2626,6 +2645,15 @@ class TargetSelectionTest {
         compose.onNodeWithText(context.getString(R.string.more)).performClick()
         compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
         compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
+    }
+
+    private fun openKeyboard(scenario: ActivityScenario<VideoActivity>) {
+        compose.onNode(hasText(context.getString(R.string.keyboard)) and isEnabled()).performClick()
+        compose.waitUntil(5_000) {
+            var visible = false
+            scenario.onActivity { visible = (it.currentFocus as? RemoteKeyboardView)?.isKeyboardVisible() == true }
+            visible
+        }
     }
 
     private fun waitForControls() {
