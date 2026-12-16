@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 初回の起動方法が異なると、ホームから戻ったときに共有画面の上に一覧が開く。
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            finish()
+            return
+        }
         network = HomeNetworkPermission(this, activityResultRegistry, ::connect) { invitation ->
             val replacing = network.replacingHostId?.let { id ->
                 hosts.firstOrNull { it.id == id } ?: run {
