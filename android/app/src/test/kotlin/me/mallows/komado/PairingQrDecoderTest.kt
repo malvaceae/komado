@@ -40,6 +40,12 @@ class PairingQrDecoderTest {
         assertNull(PairingQrDecoder.decode(840, 840, stride, 1, data))
         assertNull(PairingQrDecoder.decode(400, 400, stride, 1, data, 465, 220))
         assertNull(PairingQrDecoder.decode(400, 400, stride, 1, data, 0, 441))
+
+        for (y in 120 until 280) for (x in 120 until 280) {
+            bytes[(y + 220) * stride + x + 440] = 0xff.toByte()
+        }
+        assertNull(PairingQrDecoder.decode(400, 400, stride, 1, data, 440, 220))
+        assertNull(PairingQrDecoder.decode(840, 840, stride, 1, data))
     }
 
     @Test fun decodesPaddedLuminanceAndRejectsInvalidInput() {

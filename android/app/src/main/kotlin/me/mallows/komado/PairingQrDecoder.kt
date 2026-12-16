@@ -1,12 +1,10 @@
 package me.mallows.komado
 
-import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.multi.qrcode.QRCodeMultiReader
-import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.multi.qrcode.detector.MultiDetector
+import com.google.zxing.qrcode.decoder.Decoder
 import java.nio.ByteBuffer
 
 internal object PairingQrDecoder {
@@ -23,14 +21,10 @@ internal object PairingQrDecoder {
                 luminance[y * width + x] = source.get((top + y) * rowStride + (left + x) * pixelStride)
             }
             val image = PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)
-            val bitmap = BinaryBitmap(HybridBinarizer(image))
             val hints = mapOf(DecodeHintType.CHARACTER_SET to "UTF-8")
-            val codes = try {
-                QRCodeMultiReader().decodeMultiple(bitmap, hints)
-            } catch (_: ReaderException) {
-                arrayOf(QRCodeReader().decode(bitmap, hints))
-            }
-            codes.map { it.text }.distinct().singleOrNull()?.takeIf { it.length <= 1024 }
+            // 読み取れなかった候補も含めて数え、複数のQRコードから接続先を選ばない。
+            val code = MultiDetector(HybridBinarizer(image).blackMatrix).detectMulti(hints).singleOrNull() ?: return null
+            Decoder().decode(code.bits, hints).text.takeIf { it.length <= 1024 }
         } catch (_: Exception) { null }
     }
 }
