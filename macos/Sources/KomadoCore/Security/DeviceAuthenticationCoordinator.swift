@@ -14,22 +14,22 @@ public actor DeviceAuthenticationCoordinator {
         var phase: Phase
     }
 
-    private let registry: PairedDeviceRegistry
+    private let registry: PairingStore
     private let challenges: DeviceChallengeStore
     private let now: @Sendable () -> Duration
     private var attempts: [UUID: Attempt] = [:]
     private static let lifetime: Duration = .seconds(30)
     private static let capacity = 32
 
-    public init() {
+    public init(registry: PairingStore) {
         let clock = ContinuousClock()
         let start = clock.now
         self.now = { start.duration(to: clock.now) }
-        self.registry = PairedDeviceRegistry()
+        self.registry = registry
         self.challenges = DeviceChallengeStore()
     }
 
-    init(registry: PairedDeviceRegistry, challenges: DeviceChallengeStore = DeviceChallengeStore(),
+    init(registry: PairingStore, challenges: DeviceChallengeStore = DeviceChallengeStore(),
          now: @escaping @Sendable () -> Duration) {
         self.registry = registry
         self.challenges = challenges
@@ -40,7 +40,7 @@ public actor DeviceAuthenticationCoordinator {
         await expireAttempts()
         guard attempts[sessionID] == nil else { throw AuthenticationError.sessionAlreadyPending }
         guard attempts.count < Self.capacity else { throw AuthenticationError.capacityReached }
-        guard let device = try registry.find(id: deviceID) else { return nil }
+        guard let device = registry.find(id: deviceID) else { return nil }
         let id = UUID()
         attempts[sessionID] = Attempt(id: id, device: device, expiresAt: now() + Self.lifetime, phase: .issuing)
         let challenge: Data
@@ -70,7 +70,7 @@ public actor DeviceAuthenticationCoordinator {
             return nil
         }
         attempts.removeValue(forKey: sessionID)
-        guard deviceID == attempt.device.id, try registry.find(id: attempt.device.id) == attempt.device else { return nil }
+        guard deviceID == attempt.device.id, registry.find(id: attempt.device.id) == attempt.device else { return nil }
         return attempt.device
     }
 

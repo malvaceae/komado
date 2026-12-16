@@ -66,7 +66,6 @@ private extension HostModel {
         case .accessRequired: return "キーチェーンの許可が必要です"
         case .keychainUnavailable: return "キーチェーンにアクセスできません"
         case .identityInvalid: return "このMacの確認情報を読み込めません"
-        case .ready where !inaccessibleDevices.isEmpty && devices.isEmpty: return "端末情報の許可が必要です"
         case .ready: return "接続待機中"
         }
     }
@@ -79,13 +78,9 @@ private extension HostModel {
         case .starting: return "接続の準備をしています。"
         case .waitingForNetwork: return "ネットワークにつながると接続を受け付けます。"
         case .failed: return "ネットワークとポートを確認してから、もう一度お試しください。"
-        case .accessRequired(let item):
-            let name = item == .privateKey ? "秘密鍵" : "証明書"
-            return "接続用の\(name)を使うため、キーチェーンの確認画面で「常に許可」を選んでください。"
+        case .accessRequired: return "接続にはペアリング情報へのアクセスが必要です。"
         case .keychainUnavailable: return "ログインキーチェーンのロックを解除してから、もう一度お試しください。"
         case .identityInvalid: return "確認情報が失われた場合は、設定からペアリングをリセットできます。"
-        case .ready where !inaccessibleDevices.isEmpty:
-            return "登録端末\(inaccessibleDevices.count)台の情報を読み込めません。「端末」でキーチェーンへのアクセスを許可してください。"
         case .ready: return "登録済みの端末からの接続を待っています。"
         }
     }
@@ -137,7 +132,7 @@ private struct HostView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     switch page {
                     case .overview: overview
-                    case .devices: devices.onAppear { model.refreshDevices() }
+                    case .devices: devices
                     case .settings: settings
                     }
                 }
@@ -227,15 +222,10 @@ private struct HostView: View {
                 }
                 .padding(8)
             }
-            if case .accessRequired = model.listenerState {
-                Button("キーチェーンへのアクセスを許可…") { Task { await model.requestIdentityAccess() } }
-                    .disabled(!model.canRequestKeychainAccess)
-            } else if model.canRetryListening || model.listenerState == .keychainUnavailable {
+            if model.listenerState.needsUserAction {
+                pairingAccessButton
+            } else if model.canRetryListening {
                 Button("再試行") { Task { await model.start() } }.disabled(model.busy)
-            } else if model.listenerState == .identityInvalid {
-                Button("設定を開く") { page = .settings }
-            } else if !model.inaccessibleDevices.isEmpty {
-                Button("登録端末を確認") { page = .devices }
             }
             if model.connectedDevice != nil {
                 VStack(alignment: .leading, spacing: 10) {
@@ -314,6 +304,17 @@ private struct HostView: View {
         }
     }
 
+    @ViewBuilder private var pairingAccessButton: some View {
+        if model.listenerState == .identityInvalid {
+            Button("設定を開く") { page = .settings }
+        } else {
+            Button(model.listenerState == .accessRequired ? "キーチェーンへのアクセスを許可…" : "再試行") {
+                Task { await model.retryPairingAccess() }
+            }
+            .disabled(model.busy)
+        }
+    }
+
     private var devices: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -321,18 +322,13 @@ private struct HostView: View {
                 Spacer()
                 addDeviceButton
             }
-            if !model.inaccessibleDevices.isEmpty {
-                Text("登録端末\(model.inaccessibleDevices.count)台の情報を読み込めません。端末ごとにキーチェーンの確認画面で「常に許可」を選んでください。")
-                Button("端末情報へのアクセスを許可…") { Task { await model.requestDeviceAccess() } }
-                    .disabled(!model.canRequestKeychainAccess)
-            }
-            if model.devicesError {
-                Text("端末情報を読み込めませんでした。").foregroundStyle(.red)
-                Button("再読み込み") { model.refreshDevices() }
+            if model.listenerState.needsUserAction {
+                Text(model.connectionDetail)
+                pairingAccessButton
             } else if model.hasInvalidDevices {
                 Text("一部の端末の登録情報が壊れています。").foregroundStyle(.red)
                 Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)
-            } else if model.devices.isEmpty && model.inaccessibleDevices.isEmpty {
+            } else if model.devices.isEmpty {
                 Text("登録された端末はありません。").foregroundStyle(.secondary)
             }
             if !model.devices.isEmpty {

@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
 import XCTest
 @testable import KomadoCore
 
@@ -22,35 +21,26 @@ final class PairingCoordinatorTests: XCTestCase {
         return try XCTUnwrap(result).challenge
     }
 
-    private func clean(_ service: String) {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-        SecItemDelete(query as CFDictionary)
-    }
-
     func testInvitationAndProofRegisterExactlyOnce() async throws {
-        let service = "me.mallows.komado.test.pair.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = PairingTestClock()
+        let registry = try makePairingStore(), clock = PairingTestClock()
         let pairing = PairingCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey(), session = UUID()
         let invitation = try await pairing.issueInvitation()
         let challenge = try await begin(pairing, session: session, invitation: invitation, key: key)
-        XCTAssertEqual(try registry.load().devices, [])
+        XCTAssertEqual(registry.devices, [])
         let signed = try signature(key, challenge: challenge)
         async let first = pairing.finish(sessionID: session, signatureDER: signed)
         async let second = pairing.finish(sessionID: session, signatureDER: signed)
         let results = try await [first, second].compactMap { $0 }
         XCTAssertEqual(results.count, 1)
-        XCTAssertEqual(try registry.load().devices, results)
+        XCTAssertEqual(registry.devices, results)
         let retry = try await pairing.begin(sessionID: UUID(), invitation: invitation,
                                             name: "Android", publicKeyDER: key.publicKey.derRepresentation)
         XCTAssertNil(retry)
     }
 
     func testBadProofCancellationAndReissueDoNotRegister() async throws {
-        let service = "me.mallows.komado.test.pair.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = PairingTestClock()
+        let registry = try makePairingStore(), clock = PairingTestClock()
         let pairing = PairingCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey(), session = UUID()
         var invitation = try await pairing.issueInvitation()
@@ -70,13 +60,11 @@ final class PairingCoordinatorTests: XCTestCase {
         _ = try await pairing.issueInvitation()
         let superseded = try await pairing.finish(sessionID: session, signatureDER: signature(key, challenge: challenge))
         XCTAssertNil(superseded)
-        XCTAssertEqual(try registry.load().devices, [])
+        XCTAssertEqual(registry.devices, [])
     }
 
     func testExpiredAttemptIsRejected() async throws {
-        let service = "me.mallows.komado.test.pair.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = PairingTestClock()
+        let registry = try makePairingStore(), clock = PairingTestClock()
         let pairing = PairingCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey(), session = UUID()
         let invitation = try await pairing.issueInvitation()
@@ -84,13 +72,11 @@ final class PairingCoordinatorTests: XCTestCase {
         clock.advance(.seconds(30))
         let expired = try await pairing.finish(sessionID: session, signatureDER: signature(key, challenge: challenge))
         XCTAssertNil(expired)
-        XCTAssertEqual(try registry.load().devices, [])
+        XCTAssertEqual(registry.devices, [])
     }
 
     func testConcurrentAttemptsCannotReuseInvitation() async throws {
-        let service = "me.mallows.komado.test.pair.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = PairingTestClock()
+        let registry = try makePairingStore(), clock = PairingTestClock()
         let pairing = PairingCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey(), keyDER = key.publicKey.derRepresentation
         let invitation = try await pairing.issueInvitation()
@@ -103,13 +89,11 @@ final class PairingCoordinatorTests: XCTestCase {
         let challenge = try XCTUnwrap(results.compactMap { $0 }.first).challenge
         let device = try await pairing.finish(sessionID: session, signatureDER: signature(key, challenge: challenge))
         XCTAssertNotNil(device)
-        XCTAssertEqual(try registry.load().devices.count, 1)
+        XCTAssertEqual(registry.devices.count, 1)
     }
 
     func testCancellingInvitationRejectsPendingAndUnusedTokens() async throws {
-        let service = "me.mallows.komado.test.pair.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = PairingTestClock()
+        let registry = try makePairingStore(), clock = PairingTestClock()
         let pairing = PairingCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey(), session = UUID()
         let token = try await pairing.issueInvitation()
@@ -122,6 +106,6 @@ final class PairingCoordinatorTests: XCTestCase {
         let rejected = try await pairing.begin(sessionID: UUID(), invitation: unused,
                                                 name: "Android", publicKeyDER: key.publicKey.derRepresentation)
         XCTAssertNil(rejected)
-        XCTAssertEqual(try registry.load().devices, [])
+        XCTAssertEqual(registry.devices, [])
     }
 }

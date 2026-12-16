@@ -21,24 +21,18 @@ final class DeviceDisconnectTests: XCTestCase {
 
     @MainActor private func checkDisconnect(notice: SignalMessage?, stopListening: Bool = false) async throws {
         let service = "me.mallows.komado.test.disconnect.\(UUID().uuidString)"
-        let registryService = "\(service).devices"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
         }
-        let registry = PairedDeviceRegistry(service: registryService)
+        let registry = PairingStore(service: service)
+        let fingerprint = try XCTUnwrap(registry.open(createIfMissing: true)).fingerprintSHA256
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Test device", publicKeyDER: key.publicKey.derRepresentation)
         try registry.add(device)
         settings.set(device.id.uuidString, forKey: "resumeDeviceID")
-        let identity = HostTLSIdentityStore(service: service)
-        let fingerprint = try identity.create().fingerprintSHA256
-        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         defer { Task { await model.stop() } }
@@ -65,7 +59,7 @@ final class DeviceDisconnectTests: XCTestCase {
         let other = PairedDevice(id: UUID(), name: device.name, publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         try registry.add(other)
         await model.remove(other)
-        XCTAssertNil(try registry.find(id: other.id))
+        XCTAssertNil(registry.find(id: other.id))
         XCTAssertEqual(model.connectedDevice, device)
         try await first.send(.resumeCheck)
         let allowed = try await first.receive()
@@ -85,7 +79,7 @@ final class DeviceDisconnectTests: XCTestCase {
         XCTAssertEqual(model.ready, !stopListening)
         XCTAssertFalse(model.allowClipboardSharing)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
-        XCTAssertNotNil(try registry.find(id: device.id))
+        XCTAssertNotNil(registry.find(id: device.id))
         if stopListening {
             await model.start()
             for _ in 0..<100 {

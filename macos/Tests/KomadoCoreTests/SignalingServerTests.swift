@@ -179,17 +179,9 @@ final class SignalingServerTests: XCTestCase {
               let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
             throw XCTSkip("No active local IPv4 interface")
         }
-        let service = "me.mallows.komado.test.reconnect.\(UUID().uuidString)", registryService = "\(service).devices"
-        defer {
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
-        }
-        let registry = PairedDeviceRegistry(service: registryService)
+        let registry = try makePairingStore()
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
-        let identity = try HostTLSIdentityStore(service: service).create()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
         let invitation = try await pairing.issueInvitation()
         let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
@@ -260,19 +252,11 @@ final class SignalingServerTests: XCTestCase {
               let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
             throw XCTSkip("No active local IPv4 interface")
         }
-        let service = "me.mallows.komado.test.launch.\(UUID().uuidString)", registryService = "\(service).devices"
-        defer {
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
-        }
-        let registry = PairedDeviceRegistry(service: registryService)
+        let registry = try makePairingStore()
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let invitation = try await pairing.issueInvitation()
-        let identity = try HostTLSIdentityStore(service: service).create()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
         let listening = expectation(description: "listening")
         let server = try SignalingServer.create(identity: identity,
             bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
@@ -333,16 +317,8 @@ final class SignalingServerTests: XCTestCase {
               let ipv6 = addresses.first(where: { if case .ipv6 = $0 { return true }; return false }) else {
             throw XCTSkip("Requires IPv4 and IPv6")
         }
-        let service = "me.mallows.komado.test.listener.\(UUID().uuidString)"
-        defer {
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
-        }
-        let identity = try HostTLSIdentityStore(service: service).create()
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let registry = try makePairingStore()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
         let initial = ListenerBinding(scope: .localLink, interface: interface, address: ipv6)
         let discoveryName = "Komado-" + identity.fingerprintSHA256.prefix(20).map { String(format: "%02x", $0) }.joined()
         let parameters = NWParameters.tcp
@@ -505,20 +481,11 @@ final class SignalingServerTests: XCTestCase {
               let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
             throw XCTSkip("No active local IPv4 interface")
         }
-        let service = "me.mallows.komado.test.server.\(UUID().uuidString)", registryService = "\(service).devices"
-        defer {
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
-        }
-        let registry = PairedDeviceRegistry(service: registryService)
+        let registry = try makePairingStore()
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let invitation = try await pairing.issueInvitation()
-        let identity = try HostTLSIdentityStore(service: service).create()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
         let fingerprint = identity.fingerprintSHA256
         let listening = expectation(description: "listening")
         let authenticated = expectation(description: "two authenticated connections")
@@ -902,7 +869,7 @@ final class SignalingServerTests: XCTestCase {
         XCTAssertEqual(unauthenticatedResponse, .rejected)
         unauthenticated.connection.cancel()
         await fulfillment(of: [disconnected], timeout: 10)
-        XCTAssertEqual(try registry.load().devices.count, 0)
+        XCTAssertEqual(registry.devices.count, 0)
         await server.stop()
     }
 }

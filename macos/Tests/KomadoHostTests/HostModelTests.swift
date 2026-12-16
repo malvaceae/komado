@@ -20,8 +20,7 @@ final class HostModelTests: XCTestCase {
         state = .waitingForNetwork
         state.update(endpoints: [], failed: true)
         XCTAssertEqual(state, .waitingForNetwork)
-        for inactive in [HostModel.ListenerState.stopped, .keychainUnavailable, .identityInvalid,
-                         .accessRequired(.privateKey), .accessRequired(.certificate)] {
+        for inactive in [HostModel.ListenerState.stopped, .keychainUnavailable, .identityInvalid, .accessRequired] {
             state = inactive
             state.update(endpoints: [endpoint], failed: false)
             XCTAssertEqual(state, inactive)
@@ -34,16 +33,10 @@ final class HostModelTests: XCTestCase {
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
-        let identity = HostTLSIdentityStore(service: service)
-        _ = try identity.create()
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
-        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+        let registry = PairingStore(service: service)
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings,
                               accessibilityStatus: { false }, accessibilityPrompt: {})
@@ -74,21 +67,15 @@ final class HostModelTests: XCTestCase {
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
-        let identity = HostTLSIdentityStore(service: service)
-        _ = try identity.create()
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let registry = PairingStore(service: service)
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let deviceID = UUID()
         settings.set(deviceID.uuidString, forKey: "resumeDeviceID")
         settings.set(true, forKey: "restoreListening")
-        let restored = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let restored = HostModel(port: .any, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { restored.ready || restored.waitingForNetwork || restored.error != nil }
         if restored.waitingForNetwork { throw XCTSkip("No active local interface") }
         XCTAssertNil(restored.error)
@@ -102,7 +89,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertTrue(settings.bool(forKey: "restoreListening"))
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
 
-        let reopened = HostModel(port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), identityStore: identity,
+        let reopened = HostModel(port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
                                  registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { reopened.ready || reopened.error != nil }
         XCTAssertTrue(reopened.ready)
@@ -110,7 +97,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertNil(reopened.error)
         await reopened.stop()
         XCTAssertFalse(settings.bool(forKey: "restoreListening"))
-        let stopped = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
+        let stopped = HostModel(port: .any, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         try await waitFor { stopped.networkReady }
         XCTAssertFalse(stopped.running)
         XCTAssertFalse(stopped.restoreListening)
@@ -120,61 +107,56 @@ final class HostModelTests: XCTestCase {
     func testListenerAndDeviceListDoNotRequestKeychainInteraction() async throws {
         let service = "me.mallows.komado.test.access.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
-        let identity = HostTLSIdentityStore(service: service)
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let registry = PairingStore(service: service)
         defer {
             settings.removePersistentDomain(forName: service)
-            try? registry.removeAll()
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
-        let original = try identity.create()
+        let original = try XCTUnwrap(registry.open(createIfMissing: true))
         for _ in 0..<2 {
             try registry.add(PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation))
         }
-        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         try await waitFor { model.networkReady }
-        for automatic in [false, true] {
-            await model.start(automatically: automatic)
+        XCTAssertEqual(model.devices.count, 2)
+        XCTAssertEqual(SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary), errSecSuccess)
+        for _ in 0..<2 {
+            await model.start()
             try await waitFor { model.ready }
-            for _ in 0..<2 {
-                model.refreshDevices()
-                XCTAssertEqual(model.devices.count, 2)
-                XCTAssertTrue(model.inaccessibleDevices.isEmpty)
-                XCTAssertFalse(model.devicesError)
-                var allowed: DarwinBoolean = true
-                XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&allowed), errSecSuccess)
-                XCTAssertFalse(allowed.boolValue)
-            }
-            XCTAssertEqual(try identity.load()?.fingerprintSHA256, original.fingerprintSHA256)
+            XCTAssertEqual(model.devices.count, 2)
+            XCTAssertEqual(try registry.open(createIfMissing: false)?.fingerprintSHA256, original.fingerprintSHA256)
             await model.stop()
         }
+        XCTAssertNil(try PairingStore(service: service).open(createIfMissing: false))
     }
 
     @MainActor
-    func testRestorationWithoutAnIdentityStopsUntilTheUserEnablesListening() async throws {
+    func testRestorationWithCorruptPairingRequiresExplicitReset() async throws {
         let service = "me.mallows.komado.test.restore.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
-        let identity = HostTLSIdentityStore(service: service)
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let registry = PairingStore(service: service)
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
+        let damaged: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                      kSecAttrAccount as String: "host", kSecValueData as String: Data([0])]
+        XCTAssertEqual(SecItemAdd(damaged as CFDictionary, nil), errSecSuccess)
         settings.set(true, forKey: "restoreListening")
-        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         try await waitFor { model.networkReady && !model.busy }
         XCTAssertEqual(model.listenerState, .identityInvalid)
         XCTAssertTrue(model.restoreListening)
         XCTAssertFalse(model.canRetryListening)
-        XCTAssertNil(try identity.load())
+        XCTAssertThrowsError(try registry.open(createIfMissing: false))
+        await model.stop()
+        XCTAssertEqual(model.listenerState, .identityInvalid)
+        await model.resetPairing()
+        XCTAssertEqual(model.listenerState, .stopped)
         await model.start()
         XCTAssertNil(model.error)
         XCTAssertNotNil(model.fingerprint)
@@ -186,53 +168,43 @@ final class HostModelTests: XCTestCase {
     func testRemovingDeviceRevokesOnlyItsPendingResume() async throws {
         let service = "me.mallows.komado.test.resume.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
-        let registry = PairedDeviceRegistry(service: service)
+        let registry = PairingStore(service: service)
         defer {
             settings.removePersistentDomain(forName: service)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
         let first = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         let second = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        _ = try registry.open(createIfMissing: true)
         try registry.add(first)
         try registry.add(second)
         settings.set(first.id.uuidString, forKey: "resumeDeviceID")
-        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
-        await model.start()
-        XCTAssertEqual(model.listenerState, .identityInvalid)
-        XCTAssertFalse(model.restoreListening)
-        XCTAssertTrue(model.devices.isEmpty)
-        model.refreshDevices()
         XCTAssertNotEqual(model.displayName(for: first), model.displayName(for: second))
         XCTAssertTrue(model.displayName(for: second).contains(second.id.uuidString.prefix(8)))
         await model.remove(second)
         XCTAssertEqual(model.displayName(for: first), first.name)
         XCTAssertEqual(settings.string(forKey: "resumeDeviceID"), first.id.uuidString)
-        XCTAssertNotNil(try registry.find(id: first.id))
+        XCTAssertNotNil(registry.find(id: first.id))
         await model.remove(first)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
-        XCTAssertNil(try registry.find(id: second.id))
+        XCTAssertNil(registry.find(id: second.id))
     }
 
     @MainActor
     func testResetPairingReplacesTheIdentityAndRevokesPriorDevices() async throws {
         let service = "me.mallows.komado.test.reset.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
-        let identity = HostTLSIdentityStore(service: service)
-        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        let registry = PairingStore(service: service)
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
-        let keyQuery: [String: Any] = [kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrApplicationTag as String: Data("\(service).private-key".utf8)]
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete(keyQuery as CFDictionary)
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-            try? registry.removeAll()
         }
-        let previous = try identity.create()
+        let previous = try XCTUnwrap(registry.open(createIfMissing: true))
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: key.publicKey.derRepresentation)
         try registry.add(device)
@@ -241,13 +213,7 @@ final class HostModelTests: XCTestCase {
         let session = UUID()
         let pending = try await auth.issue(sessionID: session, deviceID: device.id)
         let challenge = try XCTUnwrap(pending)
-        XCTAssertEqual(SecItemDelete(keyQuery as CFDictionary), errSecSuccess)
-        let model = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
-        await model.start()
-        XCTAssertEqual(model.listenerState, .identityInvalid)
-        XCTAssertFalse(model.restoreListening)
-        XCTAssertTrue(model.devices.isEmpty)
-        model.refreshDevices()
+        let model = HostModel(port: .any, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(model.devices, [device])
 
         await model.resetPairing()
@@ -257,8 +223,8 @@ final class HostModelTests: XCTestCase {
         XCTAssertFalse(model.running)
         XCTAssertFalse(model.restoreListening)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
-        XCTAssertTrue(try registry.load().devices.isEmpty)
-        let renewed = try XCTUnwrap(identity.load())
+        XCTAssertTrue(registry.devices.isEmpty)
+        let renewed = try XCTUnwrap(PairingStore(service: service).open(createIfMissing: false))
         XCTAssertNotEqual(previous.fingerprintSHA256, renewed.fingerprintSHA256)
         let proof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge)
         let accepted = try await auth.authenticate(sessionID: session, signatureDER: proof.derRepresentation)
@@ -273,8 +239,8 @@ final class HostModelTests: XCTestCase {
         let newDevice = try await pairing.finish(sessionID: next, signatureDER: newProof.derRepresentation)
         XCTAssertNotNil(newDevice)
         await model.resetPairing()
-        XCTAssertTrue(try registry.load().devices.isEmpty)
-        XCTAssertNotEqual(try identity.load()?.fingerprintSHA256, renewed.fingerprintSHA256)
+        XCTAssertTrue(registry.devices.isEmpty)
+        XCTAssertNotEqual(try PairingStore(service: service).open(createIfMissing: false)?.fingerprintSHA256, renewed.fingerprintSHA256)
     }
 
     @MainActor
@@ -282,10 +248,10 @@ final class HostModelTests: XCTestCase {
         let service = "me.mallows.komado.test.permissions.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer { settings.removePersistentDomain(forName: service) }
-        let registry = PairedDeviceRegistry(service: service)
+        let registry = PairingStore(service: service)
         var trusted = false
         var requests = 0
-        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings,
                               accessibilityStatus: { trusted }, accessibilityPrompt: { requests += 1 })
@@ -306,21 +272,16 @@ final class HostModelTests: XCTestCase {
 
     @MainActor
     func testHostStartsIssuesInvitationAndStops() async throws {
-        let service = "me.mallows.komado.test.model.\(UUID().uuidString)", registryService = "\(service).devices"
+        let service = "me.mallows.komado.test.model.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
             settings.removePersistentDomain(forName: service)
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: registryService] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
         }
-        let registry = PairedDeviceRegistry(service: registryService)
+        let registry = PairingStore(service: service)
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
-        let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let model = HostModel(port: .any, registry: registry,
                               pairing: pairing, authentication: auth, settings: settings)
         XCTAssertFalse(model.allowAudioSharing)
         XCTAssertFalse(model.keepAwakeWhileListening)
@@ -329,13 +290,13 @@ final class HostModelTests: XCTestCase {
         model.captureFrameRate = .reduced
         model.captureResolution = .reduced
         XCTAssertEqual(settings.string(forKey: "captureResolution"), "reduced")
-        let restored = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let restored = HostModel(port: .any, registry: registry,
                                  pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(restored.captureResolution, .reduced)
         XCTAssertEqual(restored.captureFrameRate, .reduced)
         settings.set(0, forKey: "captureFrameRate")
         settings.set("invalid", forKey: "captureResolution")
-        let invalid = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
+        let invalid = HostModel(port: .any, registry: registry,
                                 pairing: pairing, authentication: auth, settings: settings)
         XCTAssertEqual(invalid.captureResolution, .standard)
         XCTAssertEqual(invalid.captureFrameRate, .standard)
@@ -384,7 +345,7 @@ final class HostModelTests: XCTestCase {
         await model.cancelInvitation()
         let canceled = try await pairing.finish(sessionID: session, signatureDER: proof.derRepresentation)
         XCTAssertNil(canceled)
-        XCTAssertTrue(try registry.load().devices.isEmpty)
+        XCTAssertTrue(registry.devices.isEmpty)
         await model.issueInvitation()
         let beforeReissue = try currentToken()
         await model.issueInvitation()

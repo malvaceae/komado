@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import Security
 import XCTest
 @testable import KomadoCore
 
@@ -44,15 +43,7 @@ final class ListenerAccessTests: XCTestCase {
         guard let address = addresses.first(where: { if case .ipv4 = $0 { return true }; return false }) else {
             throw XCTSkip("No IPv4 address on local interface")
         }
-        let service = "me.mallows.komado.test.scope.\(UUID().uuidString)"
-        defer {
-            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-                           kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "certificate-v1"] as CFDictionary)
-        }
-        let identity = try HostTLSIdentityStore(service: service).create().identity
+        let identity = try HostCredentials().makeIdentity().identity
         let parameters = try ListenerAccess.parameters(identity: identity, scope: .localLink, interface: interface,
                                                        address: address, port: .any)
         let tcp = try XCTUnwrap(parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options)

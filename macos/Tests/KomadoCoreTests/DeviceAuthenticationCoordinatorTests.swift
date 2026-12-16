@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
 import XCTest
 @testable import KomadoCore
 
@@ -16,14 +15,8 @@ final class DeviceAuthenticationCoordinatorTests: XCTestCase {
         try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
     }
 
-    private func clean(_ service: String) {
-        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-    }
-
     func testOnlyRegisteredKeyCanAuthenticateOnce() async throws {
-        let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = AuthenticationTestClock()
+        let registry = try makePairingStore(), clock = AuthenticationTestClock()
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Android", publicKeyDER: key.publicKey.derRepresentation)
@@ -41,9 +34,7 @@ final class DeviceAuthenticationCoordinatorTests: XCTestCase {
     }
 
     func testWrongSignatureAndRevocationInvalidateAttempts() async throws {
-        let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = AuthenticationTestClock()
+        let registry = try makePairingStore(), clock = AuthenticationTestClock()
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Android", publicKeyDER: key.publicKey.derRepresentation)
@@ -71,9 +62,7 @@ final class DeviceAuthenticationCoordinatorTests: XCTestCase {
     }
 
     func testReplacingTheKeyDuringAuthenticationRejectsTheOriginalSignature() async throws {
-        let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service)
+        let registry = try makePairingStore()
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Android", publicKeyDER: key.publicKey.derRepresentation)
@@ -89,9 +78,7 @@ final class DeviceAuthenticationCoordinatorTests: XCTestCase {
     }
 
     func testExpiryAndExternalRemovalAreRejected() async throws {
-        let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
-        defer { clean(service) }
-        let registry = PairedDeviceRegistry(service: service), clock = AuthenticationTestClock()
+        let registry = try makePairingStore(), clock = AuthenticationTestClock()
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { clock.now() })
         let key = P256.Signing.PrivateKey()
         let device = PairedDevice(id: UUID(), name: "Android", publicKeyDER: key.publicKey.derRepresentation)

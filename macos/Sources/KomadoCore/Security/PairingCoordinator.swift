@@ -19,7 +19,7 @@ public actor PairingCoordinator {
 
     private let tokens: PairingTokenStore
     private let challenges: DeviceChallengeStore
-    private let registry: PairedDeviceRegistry
+    private let registry: PairingStore
     private let now: @Sendable () -> Duration
     private var attempts: [UUID: Attempt] = [:]
     private var generation = UUID()
@@ -28,16 +28,16 @@ public actor PairingCoordinator {
     private static let lifetime: Duration = .seconds(30)
     private static let capacity = 32
 
-    public init() {
+    public init(registry: PairingStore) {
         let clock = ContinuousClock()
         let start = clock.now
         self.now = { start.duration(to: clock.now) }
         self.tokens = PairingTokenStore()
         self.challenges = DeviceChallengeStore()
-        self.registry = PairedDeviceRegistry()
+        self.registry = registry
     }
 
-    init(registry: PairedDeviceRegistry, tokens: PairingTokenStore = PairingTokenStore(),
+    init(registry: PairingStore, tokens: PairingTokenStore = PairingTokenStore(),
          challenges: DeviceChallengeStore = DeviceChallengeStore(), now: @escaping @Sendable () -> Duration) {
         self.registry = registry
         self.tokens = tokens
@@ -75,7 +75,7 @@ public actor PairingCoordinator {
         guard attempts[sessionID] == nil else { throw PairingError.sessionAlreadyPending }
         guard attempts.count < Self.capacity else { throw PairingError.capacityReached }
         let device = PairedDevice(id: UUID(), name: name, publicKeyDER: publicKeyDER)
-        guard registry.isValid(device) else { throw PairingError.invalidDevice }
+        guard device.isValid else { throw PairingError.invalidDevice }
         let id = UUID(), currentGeneration = generation
         attempts[sessionID] = Attempt(id: id, generation: currentGeneration, device: device,
                                       expiresAt: now() + Self.lifetime, phase: .checkingToken)
