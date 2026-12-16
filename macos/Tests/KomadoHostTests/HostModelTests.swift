@@ -20,7 +20,8 @@ final class HostModelTests: XCTestCase {
         state = .waitingForNetwork
         state.update(endpoints: [], failed: true)
         XCTAssertEqual(state, .waitingForNetwork)
-        for inactive in [HostModel.ListenerState.stopped, .keychainUnavailable, .identityInvalid] {
+        for inactive in [HostModel.ListenerState.stopped, .keychainUnavailable, .identityInvalid,
+                         .accessRequired(.privateKey), .accessRequired(.certificate)] {
             state = inactive
             state.update(endpoints: [endpoint], failed: false)
             XCTAssertEqual(state, inactive)
@@ -116,6 +117,44 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
+    func testListenerAndDeviceListDoNotRequestKeychainInteraction() async throws {
+        let service = "me.mallows.komado.test.access.\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: service))
+        let identity = HostTLSIdentityStore(service: service)
+        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        defer {
+            settings.removePersistentDomain(forName: service)
+            try? registry.removeAll()
+            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+        }
+        let original = try identity.create()
+        for _ in 0..<2 {
+            try registry.add(PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation))
+        }
+        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+                              pairing: PairingCoordinator(registry: registry, now: { .zero }),
+                              authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+        try await waitFor { model.networkReady }
+        for automatic in [false, true] {
+            await model.start(automatically: automatic)
+            try await waitFor { model.ready }
+            for _ in 0..<2 {
+                model.refreshDevices()
+                XCTAssertEqual(model.devices.count, 2)
+                XCTAssertTrue(model.inaccessibleDevices.isEmpty)
+                XCTAssertFalse(model.devicesError)
+                var allowed: DarwinBoolean = true
+                XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&allowed), errSecSuccess)
+                XCTAssertFalse(allowed.boolValue)
+            }
+            XCTAssertEqual(try identity.load()?.fingerprintSHA256, original.fingerprintSHA256)
+            await model.stop()
+        }
+    }
+
+    @MainActor
     func testRestorationWithoutAnIdentityStopsUntilTheUserEnablesListening() async throws {
         let service = "me.mallows.komado.test.restore.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
@@ -134,7 +173,7 @@ final class HostModelTests: XCTestCase {
         try await waitFor { model.networkReady && !model.busy }
         XCTAssertEqual(model.listenerState, .identityInvalid)
         XCTAssertTrue(model.restoreListening)
-        XCTAssertTrue(model.canRetryListening)
+        XCTAssertFalse(model.canRetryListening)
         XCTAssertNil(try identity.load())
         await model.start()
         XCTAssertNil(model.error)

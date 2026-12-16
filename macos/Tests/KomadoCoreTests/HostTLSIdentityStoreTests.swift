@@ -19,6 +19,22 @@ final class HostTLSIdentityStoreTests: XCTestCase {
         XCTAssertEqual(try store.load()?.fingerprintSHA256, created.fingerprintSHA256)
     }
 
+    func testCertificateWithAnotherPrivateKeyIsRejected() throws {
+        let service = "me.mallows.komado.test.tls.\(UUID().uuidString)"
+        let other = "\(service).other"
+        defer { clean(service: service); clean(service: other) }
+        let store = HostTLSIdentityStore(service: service)
+        _ = try store.create()
+        let unrelated = try HostTLSIdentityStore(service: other).create()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "certificate-v1",
+        ]
+        XCTAssertEqual(SecItemUpdate(query as CFDictionary, [kSecValueData: unrelated.certificateDER] as CFDictionary), errSecSuccess)
+        XCTAssertThrowsError(try store.load()) { XCTAssertEqual($0 as? HostTLSIdentityStore.StoreError, .incompleteOrInvalid) }
+    }
+
     func testIncompleteRecordNeverAutomaticallyCreatesNewIdentity() throws {
         let service = "me.mallows.komado.test.tls.\(UUID().uuidString)"
         let store = HostTLSIdentityStore(service: service)

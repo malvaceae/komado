@@ -4,6 +4,7 @@ import CoreGraphics
 import KomadoCore
 import Network
 import ScreenCaptureKit
+import Security
 import SwiftUI
 
 struct PairingEndpoint: Hashable, Identifiable {
@@ -32,12 +33,17 @@ enum HostError: String {
 final class HostModel: ObservableObject {
     @Published private(set) var fingerprint: String?
     @Published private(set) var devices: [PairedDevice] = []
+    @Published private(set) var inaccessibleDevices: [UUID] = []
     @Published private(set) var devicesError = false
     @Published private(set) var hasInvalidDevices = false
     enum ListenerState: Equatable {
         case stopped, starting, waitingForNetwork, keychainUnavailable, identityInvalid, failed, ready([PairingEndpoint])
+        case accessRequired(HostTLSIdentityStore.Item)
 
-        var needsUserAction: Bool { self == .keychainUnavailable || self == .identityInvalid }
+        var needsUserAction: Bool {
+            if case .accessRequired = self { return true }
+            return self == .keychainUnavailable || self == .identityInvalid
+        }
 
         mutating func update(endpoints: [PairingEndpoint], failed: Bool) {
             guard self != .waitingForNetwork, self != .stopped, !needsUserAction else { return }
@@ -60,7 +66,7 @@ final class HostModel: ObservableObject {
     }
     var ready: Bool { !pairingEndpoints.isEmpty }
     var canRetryListening: Bool {
-        restoreListening && (listenerState == .failed || listenerState.needsUserAction)
+        restoreListening && listenerState == .failed
     }
     @Published private(set) var connectedDevice: PairedDevice?
     @Published private(set) var sharingScreen = false
@@ -109,6 +115,8 @@ final class HostModel: ObservableObject {
     private let accessibilityStatus: () -> Bool
     private let accessibilityPrompt: () -> Void
     private let consoleStatus: () -> Bool
+    // ログインキーチェーンの確認はプロセス単位。TLSの署名も含め、外部からの接続で表示させない。
+    private var silentKeychain = SecKeychainSetUserInteractionAllowed(false) == errSecSuccess
     private let identityStore: HostTLSIdentityStore
     private let registry: PairedDeviceRegistry
     private let pairing: PairingCoordinator
@@ -232,15 +240,48 @@ final class HostModel: ObservableObject {
 
     func refreshDevices() {
         do {
+            guard silentKeychain else { throw PairedDeviceRegistry.RegistryError.keychain(errSecInteractionNotAllowed) }
             let snapshot = try registry.load()
             devices = snapshot.devices
+            inaccessibleDevices = snapshot.inaccessibleDevices
             hasInvalidDevices = snapshot.hasInvalidDevices
             devicesError = false
         } catch {
             devices = []
+            inaccessibleDevices = []
             hasInvalidDevices = false
             devicesError = true
         }
+    }
+
+    var canRequestKeychainAccess: Bool {
+        !busy && connectedDevice == nil && invitation == nil && pairingSession == nil && silentKeychain
+    }
+
+    func requestIdentityAccess() async {
+        guard canRequestKeychainAccess, !running, case .accessRequired(let item) = listenerState else { return }
+        busy = true
+        requestKeychainAccess { try identityStore.requestAccess(to: item) }
+        busy = false
+        await start(automatically: true)
+    }
+
+    func requestDeviceAccess() async {
+        guard canRequestKeychainAccess, let id = inaccessibleDevices.first else { return }
+        busy = true
+        let resume = running
+        if resume { await stopListening(keepResumeDevice: true) }
+        requestKeychainAccess { _ = try registry.find(id: id) }
+        busy = false
+        if resume { await start(automatically: true) }
+        else { refreshDevices() }
+    }
+
+    private func requestKeychainAccess(_ request: () throws -> Void) {
+        guard SecKeychainSetUserInteractionAllowed(true) == errSecSuccess else { return }
+        defer { silentKeychain = SecKeychainSetUserInteractionAllowed(false) == errSecSuccess }
+        // 「許可」は今回しか使えない。確認後に表示を抑止した状態で再判定する。
+        try? request()
     }
 
     func refreshPermissions() {
@@ -269,6 +310,7 @@ final class HostModel: ObservableObject {
         do { try registry.removeAll() }
         catch { self.error = .pairingReset; return }
         devices = []
+        inaccessibleDevices = []
         devicesError = false
         hasInvalidDevices = false
         fingerprint = nil
@@ -292,7 +334,8 @@ final class HostModel: ObservableObject {
         error = nil
         let identity: HostTLSIdentity
         do {
-            let saved = try automatically ? identityStore.loadForRestoration() : identityStore.load()
+            guard silentKeychain else { throw HostTLSIdentityStore.StoreError.keychain(errSecInteractionNotAllowed) }
+            let saved = try identityStore.load()
             if let saved {
                 identity = saved
             } else {
@@ -303,10 +346,14 @@ final class HostModel: ObservableObject {
             }
         } catch {
             fingerprint = nil
-            listenerState = (error as? HostTLSIdentityStore.StoreError) == .incompleteOrInvalid
-                ? .identityInvalid : .keychainUnavailable
+            switch error {
+            case HostTLSIdentityStore.StoreError.accessRequired(let item): listenerState = .accessRequired(item)
+            case HostTLSIdentityStore.StoreError.incompleteOrInvalid: listenerState = .identityInvalid
+            default: listenerState = .keychainUnavailable
+            }
             return
         }
+        refreshDevices()
         fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
         restoreListening = true
         settings.set(true, forKey: Self.restoreListeningKey)
@@ -348,12 +395,14 @@ final class HostModel: ObservableObject {
         retryWindowRestoration()
     }
 
-    private func stopListening() async {
+    private func stopListening(keepResumeDevice: Bool = false) async {
         restoreListening = false
         listenerState = .stopped
         mediaPreparationID = nil
-        resumeDeviceID = nil
-        settings.removeObject(forKey: Self.resumeDeviceKey)
+        if !keepResumeDevice {
+            resumeDeviceID = nil
+            settings.removeObject(forKey: Self.resumeDeviceKey)
+        }
         let peer = mediaSession
         peer?.audioCapture.setEnabled(false)
         mediaSession = nil

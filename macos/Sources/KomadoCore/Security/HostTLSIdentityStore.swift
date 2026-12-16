@@ -10,9 +10,12 @@ public struct HostTLSIdentity {
 }
 
 public struct HostTLSIdentityStore {
+    public enum Item: Sendable { case certificate, privateKey }
+
     public enum StoreError: Error, Equatable {
         case alreadyExists
         case incompleteOrInvalid
+        case accessRequired(Item)
         case keychain(OSStatus)
         case keyGenerationFailed
     }
@@ -33,6 +36,7 @@ public struct HostTLSIdentityStore {
     // 作成に失敗しても予約を残し、次回起動時に登録済みの証明書が別のものに置き換わるのを防ぐ。
     public func create() throws -> HostTLSIdentity {
         var reservation = certificateQuery()
+        reservation[kSecAttrLabel as String] = "Komadoの接続用証明書"
         reservation[kSecValueData as String] = Data([0])
         let status = SecItemAdd(reservation as CFDictionary, nil)
         guard status != errSecDuplicateItem else { throw StoreError.alreadyExists }
@@ -46,6 +50,7 @@ public struct HostTLSIdentityStore {
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
             kSecAttrKeySizeInBits as String: 256,
             kSecPrivateKeyAttrs as String: [
+                kSecAttrLabel as String: "Komadoの接続用秘密鍵",
                 kSecAttrIsPermanent as String: true,
                 kSecAttrApplicationTag as String: keyTag,
             ],
@@ -82,42 +87,60 @@ public struct HostTLSIdentityStore {
         return result
     }
 
-    // ログインキーチェーンの確認表示はプロセス単位で切り替わる。接続受付前の同期処理に限る。
-    @MainActor
-    public func loadForRestoration() throws -> HostTLSIdentity? {
-        var allowed: DarwinBoolean = false
-        let status = SecKeychainGetUserInteractionAllowed(&allowed)
-        guard status == errSecSuccess else { throw StoreError.keychain(status) }
-        guard allowed.boolValue else { return try load() }
-        let disabled = SecKeychainSetUserInteractionAllowed(false)
-        guard disabled == errSecSuccess else { throw StoreError.keychain(disabled) }
-        defer { SecKeychainSetUserInteractionAllowed(true) }
-        return try load()
+    public func load() throws -> HostTLSIdentity? {
+        guard let der = try certificateData() else {
+            let status = SecItemCopyMatching(keyQuery() as CFDictionary, nil)
+            if status == errSecItemNotFound { return nil }
+            if status == errSecSuccess { throw StoreError.incompleteOrInvalid }
+            throw StoreError.keychain(status)
+        }
+        let key = try signingKey()
+        return try assemble(certificateDER: der, expectedKey: key)
     }
 
-    public func load() throws -> HostTLSIdentity? {
+    public func requestAccess(to item: Item) throws {
+        switch item {
+        case .certificate: _ = try certificateData()
+        case .privateKey: _ = try signingKey()
+        }
+    }
+
+    private func certificateData() throws -> Data? {
         var query = certificateQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            let keyStatus = SecItemCopyMatching(keyQuery() as CFDictionary, nil)
-            if keyStatus == errSecItemNotFound { return nil }
-            if keyStatus == errSecSuccess { throw StoreError.incompleteOrInvalid }
-            throw StoreError.keychain(keyStatus)
-        }
-        guard status == errSecSuccess else { throw StoreError.keychain(status) }
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw accessError(status, for: .certificate) }
         guard let der = result as? Data, der.count > 1 else { throw StoreError.incompleteOrInvalid }
-        var queryForKey = keyQuery()
-        queryForKey[kSecReturnRef as String] = true
-        var keyResult: CFTypeRef?
-        let keyStatus = SecItemCopyMatching(queryForKey as CFDictionary, &keyResult)
-        guard keyStatus != errSecItemNotFound else { throw StoreError.incompleteOrInvalid }
-        guard keyStatus == errSecSuccess else { throw StoreError.keychain(keyStatus) }
-        guard let keyResult, CFGetTypeID(keyResult) == SecKeyGetTypeID() else { throw StoreError.incompleteOrInvalid }
-        let key = keyResult as! SecKey
-        return try assemble(certificateDER: der, expectedKey: key)
+        return der
+    }
+
+    private func signingKey() throws -> SecKey {
+        var query = keyQuery()
+        query[kSecReturnRef as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status != errSecItemNotFound else { throw StoreError.incompleteOrInvalid }
+        guard status == errSecSuccess else { throw accessError(status, for: .privateKey) }
+        guard let result, CFGetTypeID(result) == SecKeyGetTypeID() else { throw StoreError.incompleteOrInvalid }
+        let key = result as! SecKey
+        // 鍵の参照だけでは署名の許可を確認できない。TLSの接続を受け付ける前に確かめる。
+        var error: Unmanaged<CFError>?
+        let message = Data("komado.host-tls.key-check.v1".utf8)
+        guard SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, message as CFData, &error) != nil else {
+            let code = error.map { OSStatus(CFErrorGetCode($0.takeRetainedValue())) } ?? errSecInternalError
+            throw accessError(code, for: .privateKey)
+        }
+        return key
+    }
+
+    private func accessError(_ status: OSStatus, for item: Item) -> StoreError {
+        switch status {
+        case errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired: .accessRequired(item)
+        default: .keychain(status)
+        }
     }
 
     // 証明書を交換する前に接続の受付を止め、以前の証明書で登録した端末を解除する。
@@ -137,19 +160,9 @@ public struct HostTLSIdentityStore {
               certificate.publicKey.isValidSignature(certificate.signature, for: certificate) else {
             throw StoreError.incompleteOrInvalid
         }
-        var identity: SecIdentity?
-        let identityStatus = SecIdentityCreateWithCertificate(nil, secCertificate, &identity)
-        guard identityStatus == errSecSuccess else { throw StoreError.keychain(identityStatus) }
-        guard let identity else { throw StoreError.incompleteOrInvalid }
-        var identityKey: SecKey?
-        let keyStatus = SecIdentityCopyPrivateKey(identity, &identityKey)
-        guard keyStatus == errSecSuccess else { throw StoreError.keychain(keyStatus) }
-        guard let identityKey,
-              let actualPublic = SecKeyCopyPublicKey(identityKey),
-              let expectedPublic = SecKeyCopyPublicKey(expectedKey),
-              let actualData = SecKeyCopyExternalRepresentation(actualPublic, nil) as Data?,
-              let expectedData = SecKeyCopyExternalRepresentation(expectedPublic, nil) as Data?,
-              actualData == expectedData else { throw StoreError.incompleteOrInvalid }
+        guard let identity = SecIdentityCreate(nil, secCertificate, expectedKey) else {
+            throw StoreError.incompleteOrInvalid
+        }
         return HostTLSIdentity(identity: identity, certificateDER: certificateDER,
                                fingerprintSHA256: Data(SHA256.hash(data: certificateDER)))
     }

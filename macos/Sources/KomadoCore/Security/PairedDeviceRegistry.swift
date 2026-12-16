@@ -36,6 +36,7 @@ public struct PairedDeviceRegistry: Sendable {
         guard isValid(device) else { throw RegistryError.invalidDevice }
         let data = try JSONEncoder().encode(device)
         var query = baseQuery(id: device.id)
+        query[kSecAttrLabel as String] = "Komadoの登録端末"
         query[kSecValueData as String] = data
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status != errSecDuplicateItem else { throw RegistryError.duplicateDevice }
@@ -56,6 +57,7 @@ public struct PairedDeviceRegistry: Sendable {
 
     public struct Snapshot: Sendable {
         public fileprivate(set) var devices: [PairedDevice] = []
+        public fileprivate(set) var inaccessibleDevices: [UUID] = []
         fileprivate var invalidAccounts: [String] = []
         public var hasInvalidDevices: Bool { !invalidAccounts.isEmpty }
     }
@@ -85,6 +87,8 @@ public struct PairedDeviceRegistry: Sendable {
             }
             do {
                 if let device = try find(id: id) { snapshot.devices.append(device) }
+            } catch RegistryError.keychain(let status) where [errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired].contains(status) {
+                snapshot.inaccessibleDevices.append(id)
             } catch RegistryError.corruptRecord {
                 snapshot.invalidAccounts.append(account)
             }

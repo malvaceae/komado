@@ -28,7 +28,7 @@ struct KomadoHostApp: App {
                 Button("ウインドウを元のサイズに戻す") { model.retryWindowRestoration() }
             }
             if model.canRetryListening {
-                Button("接続の受付を再試行") { Task { await model.start() } }.disabled(model.busy)
+                Button("再試行") { Task { await model.start() } }.disabled(model.busy)
             }
             if model.running || model.restoreListening {
                 if model.connectedDevice != nil {
@@ -63,8 +63,10 @@ private extension HostModel {
         case .starting: return "準備中"
         case .waitingForNetwork: return "ネットワーク接続待ち"
         case .failed: return "接続の受付に失敗"
+        case .accessRequired: return "キーチェーンの許可が必要です"
         case .keychainUnavailable: return "キーチェーンにアクセスできません"
         case .identityInvalid: return "このMacの確認情報を読み込めません"
+        case .ready where !inaccessibleDevices.isEmpty && devices.isEmpty: return "端末情報の許可が必要です"
         case .ready: return "接続待機中"
         }
     }
@@ -76,9 +78,14 @@ private extension HostModel {
         case .stopped: return restoreListening ? "接続の準備をしています。" : "接続を受け付けていません。"
         case .starting: return "接続の準備をしています。"
         case .waitingForNetwork: return "ネットワークにつながると接続を受け付けます。"
-        case .failed: return "ネットワークとポートを確認し、接続の受付を再試行してください。"
-        case .keychainUnavailable: return "もう一度試すと、キーチェーンへのアクセス許可を求められる場合があります。"
+        case .failed: return "ネットワークとポートを確認してから、もう一度お試しください。"
+        case .accessRequired(let item):
+            let name = item == .privateKey ? "秘密鍵" : "証明書"
+            return "接続用の\(name)を使うため、キーチェーンの確認画面で「常に許可」を選んでください。"
+        case .keychainUnavailable: return "ログインキーチェーンのロックを解除してから、もう一度お試しください。"
         case .identityInvalid: return "確認情報が失われた場合は、設定からペアリングをリセットできます。"
+        case .ready where !inaccessibleDevices.isEmpty:
+            return "登録端末\(inaccessibleDevices.count)台の情報を読み込めません。「端末」でキーチェーンへのアクセスを許可してください。"
         case .ready: return "登録済みの端末からの接続を待っています。"
         }
     }
@@ -220,9 +227,15 @@ private struct HostView: View {
                 }
                 .padding(8)
             }
-            if model.canRetryListening {
-                Button("接続の受付を再試行") { Task { await model.start() } }
-                    .disabled(model.busy || !model.networkReady)
+            if case .accessRequired = model.listenerState {
+                Button("キーチェーンへのアクセスを許可…") { Task { await model.requestIdentityAccess() } }
+                    .disabled(!model.canRequestKeychainAccess)
+            } else if model.canRetryListening || model.listenerState == .keychainUnavailable {
+                Button("再試行") { Task { await model.start() } }.disabled(model.busy)
+            } else if model.listenerState == .identityInvalid {
+                Button("設定を開く") { page = .settings }
+            } else if !model.inaccessibleDevices.isEmpty {
+                Button("登録端末を確認") { page = .devices }
             }
             if model.connectedDevice != nil {
                 VStack(alignment: .leading, spacing: 10) {
@@ -308,13 +321,18 @@ private struct HostView: View {
                 Spacer()
                 addDeviceButton
             }
+            if !model.inaccessibleDevices.isEmpty {
+                Text("登録端末\(model.inaccessibleDevices.count)台の情報を読み込めません。端末ごとにキーチェーンの確認画面で「常に許可」を選んでください。")
+                Button("端末情報へのアクセスを許可…") { Task { await model.requestDeviceAccess() } }
+                    .disabled(!model.canRequestKeychainAccess)
+            }
             if model.devicesError {
                 Text("端末情報を読み込めませんでした。").foregroundStyle(.red)
                 Button("再読み込み") { model.refreshDevices() }
             } else if model.hasInvalidDevices {
                 Text("一部の端末の登録情報が壊れています。").foregroundStyle(.red)
                 Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)
-            } else if model.devices.isEmpty {
+            } else if model.devices.isEmpty && model.inaccessibleDevices.isEmpty {
                 Text("登録された端末はありません。").foregroundStyle(.secondary)
             }
             if !model.devices.isEmpty {
