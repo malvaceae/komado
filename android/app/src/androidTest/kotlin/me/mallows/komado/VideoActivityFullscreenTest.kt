@@ -293,7 +293,7 @@ class VideoActivityFullscreenTest {
                         keyboardVisible() && compose.onAllNodes(hasText(context.getString(R.string.exit_fullscreen))).fetchSemanticsNodes().isEmpty()
                     }
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    compose.waitUntil(10_000) { !keyboardVisible() }
+                    compose.waitUntil(10_000) { !keyboardVisible() && systemBarsMatch(scenario, visible = false) }
                     compose.waitUntil(10_000) { runCatching { textNode(R.string.exit_fullscreen).assertIsDisplayed() }.isSuccess }
                 }
                 enterFullscreen()

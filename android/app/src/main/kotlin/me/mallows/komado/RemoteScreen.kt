@@ -216,7 +216,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         val hideStatus = landscape && canSendInput && keyboardOpen &&
             maxHeight - with(density) { (imeHeight + statusHeight).toDp() } < 48.dp
         if (state.fullscreen || hideStatus) {
-            HideSystemBars(if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars())
+            val bars = if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars()
+            HideSystemBars(bars, keyboardOpen)
         }
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
@@ -457,18 +458,19 @@ private fun RemoteTextButton(label: Int, enabled: Boolean, onClick: () -> Unit, 
 }
 
 @Composable
-private fun HideSystemBars(bars: Int) {
+private fun HideSystemBars(bars: Int, keyboardOpen: Boolean) {
     val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window, bars) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
+    val controller = remember(window) { WindowCompat.getInsetsController(window, window.decorView) }
+    DisposableEffect(controller, bars) {
         val behavior = controller.systemBarsBehavior
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(bars)
         onDispose {
             controller.show(bars)
             controller.systemBarsBehavior = behavior
         }
     }
+    // Android 8ではIMEの表示で全画面の指定が解除される。
+    LaunchedEffect(controller, bars, keyboardOpen) { controller.hide(bars) }
 }
 
 @Composable
