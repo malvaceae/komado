@@ -532,7 +532,8 @@ private fun MoreAction(label: Int, enabled: Boolean, onClick: () -> Unit) {
 private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (Int) -> Unit, onKey: (SpecialKey) -> Unit) {
     val modifierKeys = listOf(Triple("⌘", R.string.modifier_command, 1), Triple("⌥", R.string.modifier_option, 2),
         Triple("Ctrl", R.string.modifier_control, 4), Triple("⇧", R.string.modifier_shift, 8))
-    val keys = listOf("Enter" to SpecialKey.ENTER, "Backspace" to SpecialKey.BACKSPACE, "Delete" to SpecialKey.DELETE) +
+    val keys = listOf("↑" to SpecialKey.UP, "←" to SpecialKey.LEFT, "↓" to SpecialKey.DOWN, "→" to SpecialKey.RIGHT,
+        "Enter" to SpecialKey.ENTER, "Backspace" to SpecialKey.BACKSPACE, "Delete" to SpecialKey.DELETE) +
         (1..12).map { "F$it" to SpecialKey.valueOf("F$it") } +
         listOf("Home" to SpecialKey.HOME, "End" to SpecialKey.END, "PgUp" to SpecialKey.PAGEUP, "PgDn" to SpecialKey.PAGEDOWN)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
@@ -545,13 +546,35 @@ private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (In
             FilterChip(selected = modifiers and mask != 0, onClick = { toggleModifier(mask) }, enabled = available,
                 label = { Text(label) }, modifier = Modifier.padding(horizontal = 1.dp).semantics { contentDescription = accessibleName })
         }
-        listOf("↑" to SpecialKey.UP, "←" to SpecialKey.LEFT, "↓" to SpecialKey.DOWN, "→" to SpecialKey.RIGHT).forEach { (label, key) ->
-            AssistChip(onClick = { onKey(key) }, label = { Text(label) }, enabled = available)
-        }
         keys.forEach { (label, key) ->
-            AssistChip(onClick = { onKey(key) }, label = { Text(label) }, enabled = available)
+            AssistChip(onClick = { onKey(key) }, label = { Text(label) }, enabled = available,
+                modifier = Modifier.symbolKeyDescription(key))
         }
     }
+}
+
+@Composable
+private fun Modifier.symbolKeyDescription(key: SpecialKey): Modifier {
+    val name = when (key) {
+        SpecialKey.UP -> R.string.key_up
+        SpecialKey.LEFT -> R.string.key_left
+        SpecialKey.DOWN -> R.string.key_down
+        SpecialKey.RIGHT -> R.string.key_right
+        SpecialKey.SEMICOLON -> R.string.key_semicolon
+        SpecialKey.COMMA -> R.string.key_comma
+        SpecialKey.PERIOD -> R.string.key_period
+        SpecialKey.SLASH -> R.string.key_slash
+        SpecialKey.GRAVE -> R.string.key_grave
+        SpecialKey.MINUS -> R.string.key_minus
+        SpecialKey.EQUAL -> R.string.key_equal
+        SpecialKey.LEFTBRACKET -> R.string.key_leftbracket
+        SpecialKey.RIGHTBRACKET -> R.string.key_rightbracket
+        SpecialKey.BACKSLASH -> R.string.key_backslash
+        SpecialKey.APOSTROPHE -> R.string.key_apostrophe
+        else -> return this
+    }
+    val description = stringResource(name)
+    return semantics { contentDescription = description }
 }
 
 private val shortcutRows = listOf(
@@ -579,7 +602,8 @@ private fun ShortcutKeyboard(landscape: Boolean, onKey: (SpecialKey) -> Unit, mo
                     for ((label, key) in keys) {
                         FilledTonalButton(onClick = { onKey(key) }, shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 4f else 1f).height(keyHeight)) {
+                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 4f else 1f).height(keyHeight)
+                                .symbolKeyDescription(key)) {
                             Text(label, maxLines = 1)
                         }
                     }

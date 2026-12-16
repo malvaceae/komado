@@ -113,6 +113,8 @@ class SpecialKeyBarTest {
             }
         }
         waitForKeyboard(false)
+        compose.onNode(hasText("↑") and hasContentDescription(context.getString(R.string.key_up))).assertExists()
+        compose.onNode(hasText("→") and hasContentDescription(context.getString(R.string.key_right))).assertExists()
         val videoBeforeShortcut = if (landscape) video.getUnclippedBoundsInRoot() else null
         compose.onNode(keyboard).performClick()
         waitForKeyboard(true)
@@ -126,6 +128,8 @@ class SpecialKeyBarTest {
         waitForKeyboard(false)
         compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
         command().assertIsSelected()
+        compose.onNode(hasText(";") and hasContentDescription(context.getString(R.string.key_semicolon))).assertExists()
+        compose.onNode(hasText("/") and hasContentDescription(context.getString(R.string.key_slash))).assertExists()
         if (videoBeforeShortcut != null) {
             val videoDuringShortcut = video.getUnclippedBoundsInRoot()
             val letterBounds = compose.onNode(letter).getUnclippedBoundsInRoot()
