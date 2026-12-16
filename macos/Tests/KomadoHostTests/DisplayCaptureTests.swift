@@ -113,7 +113,7 @@ final class DisplayCaptureTests: DesktopTestCase {
     @MainActor
     func testDisplayFramesReachVideoTrackAndStop() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await ShareableContentQuery.content(excludingDesktopWindows: false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
             throw XCTSkip("Main display unavailable")
         }
@@ -214,7 +214,7 @@ final class DisplayCaptureTests: DesktopTestCase {
     private func shareableWindow(_ window: NSWindow) async throws -> (SCWindow, [SCDisplay]) {
         let id = CGWindowID(window.windowNumber)
         for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: false, onScreenWindowsOnly: false)
             if let target = content.windows.first(where: { $0.windowID == id && $0.frame.width > 1 && $0.frame.height > 1 }) {
                 return (target, content.displays)
             }

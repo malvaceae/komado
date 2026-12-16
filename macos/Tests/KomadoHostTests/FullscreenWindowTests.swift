@@ -155,17 +155,17 @@ final class FullscreenWindowTests: DesktopTestCase {
         try await waitForMarker("full")
         let id = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("id"), encoding: .utf8)))
         let normalID = try XCTUnwrap(UInt32(try String(contentsOf: directory.appendingPathComponent("normal-id"), encoding: .utf8)))
-        let fullscreen = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let fullscreen = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         XCTAssertTrue(try XCTUnwrap(fullscreen.windows.first { $0.windowID == id }).isOnScreen)
         try input.check()
         XCTAssertEqual(AXUIElementSetAttributeValue(AXUIElementCreateApplication(anchor.processIdentifier),
                                                      kAXFrontmostAttribute as CFString, kCFBooleanTrue), .success)
-        var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        var content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         for _ in 0..<50 {
             try input.check()
             if content.windows.first(where: { $0.windowID == id })?.isOnScreen == false { break }
             try await Task.sleep(for: .milliseconds(100))
-            content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         }
         let window = try XCTUnwrap(content.windows.first { $0.windowID == id })
         guard !window.isOnScreen else { return XCTFail("The fixture window is still on the active Space") }
@@ -195,7 +195,7 @@ final class FullscreenWindowTests: DesktopTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         let mapping = try XCTUnwrap(capture.frameMapping)
-        let currentContent = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let currentContent = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         let normal = try XCTUnwrap(currentContent.windows.first { $0.windowID == normalID })
         XCTAssertFalse(normal.isOnScreen)
         XCTAssertNotNil(WindowActions.retainedElement(retained, for: normal, among: currentContent.windows))
@@ -246,7 +246,7 @@ final class FullscreenWindowTests: DesktopTestCase {
         }
 
         try input.check()
-        let otherSpace = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let otherSpace = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         let inactiveNormal = try XCTUnwrap(otherSpace.windows.first { $0.windowID == normalID })
         XCTAssertFalse(inactiveNormal.isOnScreen)
         XCTAssertNil(WindowActions.element(for: inactiveNormal, among: otherSpace.windows))

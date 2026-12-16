@@ -270,7 +270,7 @@ final class WindowActionsTests: DesktopTestCase {
         }
         let id = try XCTUnwrap(initial).id
         try await Task.sleep(for: .seconds(2))
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         let window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertTrue(WindowActions.perform(.close, window: window, windows: content.windows))
         try await Task.sleep(for: .milliseconds(500))
@@ -309,7 +309,7 @@ final class WindowActionsTests: DesktopTestCase {
         }
         let id = try XCTUnwrap(initial).id
         try await Task.sleep(for: .seconds(2))
-        var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        var content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         var window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertTrue(WindowActions.perform(.minimize, window: window, windows: content.windows))
         for _ in 0..<50 {
@@ -317,7 +317,7 @@ final class WindowActionsTests: DesktopTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertFalse(try XCTUnwrap(ControlWindowSnapshot.onScreen()).contains { $0.id == id })
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertFalse(window.isOnScreen)
         let minimizedWindows = try await WindowCatalog.all()
@@ -331,7 +331,7 @@ final class WindowActionsTests: DesktopTestCase {
         }
         XCTAssertTrue(try XCTUnwrap(ControlWindowSnapshot.onScreen()).contains { $0.id == id })
         try await Task.sleep(for: .seconds(1))
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertTrue(window.isOnScreen)
         let restoredWindows = try await WindowCatalog.all()
@@ -346,7 +346,7 @@ final class WindowActionsTests: DesktopTestCase {
         }
         XCTAssertNotNil(capture.frameMapping)
         try await capture.stop()
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
         XCTAssertTrue(WindowActions.perform(.close, window: window, windows: content.windows))
         for _ in 0..<50 {

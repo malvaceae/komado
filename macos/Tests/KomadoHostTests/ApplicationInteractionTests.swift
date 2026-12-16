@@ -87,7 +87,7 @@ final class ApplicationInteractionTests: DesktopTestCase {
         }
         var content: SCShareableContent?
         for _ in 0..<150 {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            content = try await ShareableContentQuery.content(excludingDesktopWindows: false, onScreenWindowsOnly: true)
             if content?.windows.contains(where: { $0.owningApplication?.processID == helper.processIdentifier }) == true { break }
             try await Task.sleep(for: .milliseconds(100))
         }

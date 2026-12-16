@@ -217,7 +217,7 @@ final class WindowCatalogTests: XCTestCase {
         window.title = "Komado catalog changed"
         var renamed: SCWindow?
         for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
             renamed = content.windows.first { $0.windowID == windowID && $0.title == "Komado catalog changed" }
             if renamed != nil { break }
             try await Task.sleep(for: .milliseconds(100))
@@ -231,7 +231,7 @@ final class WindowCatalogTests: XCTestCase {
 
         var changed: SCWindow?
         for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
             changed = content.windows.first { $0.windowID == windowID && $0.title == "Komado catalog changed" && $0.frame.width > CGFloat(selected.info.width) }
             if changed != nil { break }
             try await Task.sleep(for: .milliseconds(100))
