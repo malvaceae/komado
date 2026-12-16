@@ -111,7 +111,9 @@ public struct PairedDeviceRegistry: Sendable {
     }
 
     public func removeAll() throws {
-        let status = SecItemDelete(baseQuery() as CFDictionary)
+        var query = baseQuery()
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw RegistryError.keychain(status) }
     }
 

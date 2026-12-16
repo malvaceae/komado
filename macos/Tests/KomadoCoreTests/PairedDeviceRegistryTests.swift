@@ -26,6 +26,25 @@ final class PairedDeviceRegistryTests: XCTestCase {
         XCTAssertNil(try registry.find(id: device.id))
     }
 
+    func testResetRemovesEveryDeviceOnlyFromThisRegistry() throws {
+        let service = "me.mallows.komado.test.\(UUID().uuidString)"
+        let registry = PairedDeviceRegistry(service: service)
+        let other = PairedDeviceRegistry(service: "\(service).other")
+        let devices = (1...3).map { number in
+            PairedDevice(id: UUID(), name: "Phone \(number)", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        }
+        defer {
+            for device in devices { _ = try? registry.remove(id: device.id) }
+            _ = try? other.remove(id: devices[0].id)
+        }
+        try devices.forEach(registry.add)
+        try other.add(devices[0])
+        try registry.removeAll()
+        XCTAssertTrue(try registry.isEmpty())
+        XCTAssertEqual(try other.find(id: devices[0].id), devices[0])
+        XCTAssertNoThrow(try registry.removeAll())
+    }
+
     func testRejectsInvalidPublicKeysAndNames() {
         let registry = PairedDeviceRegistry(service: "me.mallows.komado.test.\(UUID().uuidString)")
         let validKey = P256.Signing.PrivateKey().publicKey.derRepresentation
