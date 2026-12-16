@@ -29,7 +29,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -128,18 +127,13 @@ class VideoActivityRotationTest {
 
     private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         rotateToPortrait(scenario, video)
+        val originalBounds = video.fetchSemanticsNode().boundsInWindow
         openKeyboard(scenario, video)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
         assertTrue(apps.top >= video.fetchSemanticsNode().boundsInWindow.bottom)
-        scenario.onActivity {
-            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
-        }
-        compose.waitUntil(10_000) {
-            var imeVisible = true
-            scenario.onActivity { imeVisible = isImeVisible(it) }
-            !imeVisible
-        }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow == originalBounds }
     }
 
     private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
