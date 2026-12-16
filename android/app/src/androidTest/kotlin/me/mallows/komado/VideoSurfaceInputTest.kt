@@ -1,8 +1,10 @@
 package me.mallows.komado
 
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.activity.compose.setContent
@@ -65,6 +67,21 @@ class VideoSurfaceInputTest {
             compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
             compose.runOnIdle { assertTrue(viewport.setFrameSize(800, 400, 0)) }
             block(viewport)
+        }
+    }
+
+    @Test fun changingDensityKeepsTheZoomAndUpdatesThePanDistance() = withSurface { viewport ->
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.runOnIdle {
+            viewport.zoomBy(2.0)
+            for (dpi in listOf(160, 320)) {
+                viewport.updateDensity(context.createConfigurationContext(Configuration().apply { densityDpi = dpi }))
+                assertTrue(viewport.panKey(KeyEvent.KEYCODE_DPAD_RIGHT))
+                assertEquals(-48f * dpi / 160f, viewport.videoPanX, 0.01f)
+                assertTrue(viewport.panKey(KeyEvent.KEYCODE_DPAD_LEFT))
+                assertEquals(0f, viewport.videoPanX, 0.01f)
+                assertEquals(2f, viewport.videoScale, 0f)
+            }
         }
     }
 

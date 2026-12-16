@@ -25,8 +25,8 @@ import kotlin.math.abs
 
 internal class VideoViewportState(context: Context) {
     private val zoom = VideoZoom()
-    private val config = ViewConfiguration.get(context)
-    private val density = context.resources.displayMetrics.density
+    private var config = ViewConfiguration.get(context)
+    private var density = context.resources.displayMetrics.density
     private val choreographer = Choreographer.getInstance()
     var width by mutableIntStateOf(0)
         private set
@@ -432,6 +432,14 @@ internal class VideoViewportState(context: Context) {
             } else previousTapTime = 0
             mouseButton = null
         }
+    }
+
+    fun updateDensity(context: Context) {
+        val current = context.resources.displayMetrics.density
+        if (density == current) return
+        cancelGesture()
+        density = current
+        config = ViewConfiguration.get(context)
     }
 
     fun cancelGesture() {

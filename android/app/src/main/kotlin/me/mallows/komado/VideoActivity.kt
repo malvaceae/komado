@@ -1264,6 +1264,7 @@ class VideoActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        viewport?.updateDensity(this)
         scheduleWindowResize()
     }
 
