@@ -34,12 +34,13 @@ final class FullscreenWindowTests: DesktopTestCase {
             import AppKit
             final class ProbeButton: NSButton {
                 var marked = true
+                var color = NSColor.blue
                 var center: CGPoint { CGPoint(x: bounds.width * 0.2, y: bounds.height * 0.45) }
                 override func draw(_ rect: NSRect) {
                     NSColor.black.setFill()
                     bounds.fill()
                     if marked {
-                        NSColor.blue.setFill()
+                        color.setFill()
                         CGRect(x: center.x - 10, y: center.y - 10, width: 20, height: 20).fill()
                     }
                 }
@@ -73,13 +74,17 @@ final class FullscreenWindowTests: DesktopTestCase {
                     if #available(macOS 14.2, *) {
                         sender.marked = false
                         sender.needsDisplay = true
-                        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 180),
+                        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 180),
                                              styleMask: [.titled], backing: .buffered, defer: false)
                         sheet.isReleasedWhenClosed = false
                         let marker = button()
-                        sheet.contentView = marker
+                        marker.color = .green
                         window.beginSheet(sheet, completionHandler: nil)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { marker.record("sheet") }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                            sheet.contentView = marker
+                            sheet.display()
+                            marker.record("sheet")
+                        }
                     }
                 }
             }
@@ -198,7 +203,7 @@ final class FullscreenWindowTests: DesktopTestCase {
         XCTAssertNil(WindowActions.retainedElement(other, for: normal, among: currentContent.windows))
         let snapshot = ControlWindowSnapshot(id: id, processID: helper.processIdentifier, bounds: activeWindow.frame)
         let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
-        let safety = WindowControlSafety(target: snapshot)
+        let safety = WindowControlSafety(target: snapshot, accessibilityElement: other)
         let current = try XCTUnwrap(safety.currentTarget(in: windows))
         let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: mapping, windows: windows))
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
@@ -213,11 +218,11 @@ final class FullscreenWindowTests: DesktopTestCase {
             guard expected.count == 2, abs(point.x - expected[0]) <= 1, abs(point.y - expected[1]) <= 1 else {
                 return XCTFail("Marker and click positions differ by more than a point")
             }
-            let hit = try XCTUnwrap(ControlWindowSnapshot.at(point))
+            let latest = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+            let surface = ControlSurface.window(safety, try XCTUnwrap(safety.currentTarget(in: latest)), latest)
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
-                  hit.processID == helper.processIdentifier, capture.frameMapping == mapping,
-                  safety.permits(point: point, hit: hit, windows: windows) ||
-                    FocusedWindow.overlayOwner(at: point, processID: helper.processIdentifier)?.bounds == current.bounds else {
+                  capture.frameMapping == mapping,
+                  surface.access(at: point, for: click.action, mapping: mapping) == .allowed else {
                 return XCTFail("The test button is not the active click target")
             }
             try input.check()
@@ -228,7 +233,7 @@ final class FullscreenWindowTests: DesktopTestCase {
         try await waitForMarker("clicked", seconds: 3)
         if #available(macOS 14.2, *) {
             try await waitForMarker("sheet")
-            let sheet = WindowMarkerRenderer()
+            let sheet = WindowMarkerRenderer(green: true)
             track.add(sheet)
             defer { track.remove(sheet) }
             for _ in 0..<50 {

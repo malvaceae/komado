@@ -40,17 +40,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         if !attachedSheet { markerWindow.contentView = marker }
         window.hasShadow = true
         window.display()
-        let windowID = CGWindowID(window.windowNumber)
-        var target: SCWindow?
-        var displays: [SCDisplay] = []
-        for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            displays = content.displays
-            target = content.windows.first { $0.windowID == windowID }
-            if target != nil { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let capturedWindow = try XCTUnwrap(target)
+        let (capturedWindow, displays) = try await shareableWindow(window)
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let track = factory.videoTrack(with: source, trackId: "window-marker-test")
@@ -87,15 +77,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
         let window = try makeWindow()
         defer { window.close() }
-        var target: SCWindow?
-        var displays: [SCDisplay] = []
-        for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            displays = content.displays
-            target = content.windows.first { $0.windowID == CGWindowID(window.windowNumber) }
-            if target != nil { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        let (capturedWindow, displays) = try await shareableWindow(window)
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let track = factory.videoTrack(with: source, trackId: "static-window-test")
@@ -103,7 +85,6 @@ final class DisplayCaptureTests: DesktopTestCase {
         track.add(counter)
         defer { track.remove(counter) }
         let route = MediaSessionGate()
-        let capturedWindow = try XCTUnwrap(target)
         let audio = AudioCapture()
         let starting = Task { try await DisplayCapture.start(window: capturedWindow, displays: displays, source: source, route: route, audio: audio) { _ in } }
         try await Task.sleep(for: .seconds(2))
@@ -168,18 +149,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
         let window = try makeWindow()
         defer { window.close() }
-        var target: SCWindow?
-        var displays: [SCDisplay] = []
-        for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            displays = content.displays
-            target = content.windows.first {
-                $0.windowID == CGWindowID(window.windowNumber) && $0.frame.width > 1 && $0.frame.height > 1
-            }
-            if target != nil { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let capturedWindow = try XCTUnwrap(target)
+        let (capturedWindow, displays) = try await shareableWindow(window)
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let track = factory.videoTrack(with: source, trackId: "window-test")
@@ -213,18 +183,7 @@ final class DisplayCaptureTests: DesktopTestCase {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
         let window = try makeWindow()
         defer { window.close() }
-        var target: SCWindow?
-        var displays: [SCDisplay] = []
-        for _ in 0..<30 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            displays = content.displays
-            target = content.windows.first {
-                $0.windowID == CGWindowID(window.windowNumber) && $0.frame.width > 1 && $0.frame.height > 1
-            }
-            if target != nil { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let capturedWindow = try XCTUnwrap(target)
+        let (capturedWindow, displays) = try await shareableWindow(window)
         let factory = MediaFactory.create()
         let source = factory.videoSource(forScreenCast: true)
         let route = MediaSessionGate()
@@ -249,6 +208,19 @@ final class DisplayCaptureTests: DesktopTestCase {
         XCTAssertNil(capture.frameMapping)
         XCTAssertTrue(capture.needsNewWindowMapping)
         try await capture.stop()
+    }
+
+    @MainActor
+    private func shareableWindow(_ window: NSWindow) async throws -> (SCWindow, [SCDisplay]) {
+        let id = CGWindowID(window.windowNumber)
+        for _ in 0..<30 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            if let target = content.windows.first(where: { $0.windowID == id && $0.frame.width > 1 && $0.frame.height > 1 }) {
+                return (target, content.displays)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw DisplayCapture.CaptureError.targetUnavailable
     }
 
     @MainActor
@@ -284,6 +256,10 @@ private final class WindowMarkerView: NSView {
 final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var detected: CGPoint?
+    private let green: Bool
+
+    init(green: Bool = false) { self.green = green }
+
     var point: CGPoint? { lock.withLock { detected } }
     func setSize(_ size: CGSize) {}
 
@@ -296,19 +272,21 @@ final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Senda
         guard let bytes = CVPixelBufferGetBaseAddress(image)?.assumingMemoryBound(to: UInt8.self) else { return }
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
         let rowBytes = CVPixelBufferGetBytesPerRow(image)
-        var count = 0, totalX = 0, totalY = 0
+        // マウスポインターが目印に重なっても中心がずれないよう、矩形の両端から測る。
+        var minX = width, minY = height, maxX = -1, maxY = -1
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes.advanced(by: y * rowBytes + x * 4)
-                guard pixel[0] > 180, pixel[1] < 60, pixel[2] < 60 else { continue }
-                count += 1
-                totalX += x
-                totalY += y
+                guard pixel[green ? 1 : 0] > 200, pixel[green ? 0 : 1] < 140, pixel[2] < 140 else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
             }
         }
-        if count > 0 {
-            let x = (Double(totalX) / Double(count) + 0.5) / Double(width)
-            let y = (Double(totalY) / Double(count) + 0.5) / Double(height)
+        if maxX >= minX, maxY >= minY {
+            let x = Double(minX + maxX + 1) / (2 * Double(width))
+            let y = Double(minY + maxY + 1) / (2 * Double(height))
             lock.withLock { detected = CGPoint(x: x, y: y) }
         }
     }
