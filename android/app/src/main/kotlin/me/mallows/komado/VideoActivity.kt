@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -112,7 +113,8 @@ class VideoActivity : ComponentActivity() {
 
     private var recoveryTarget: Selection? = null
     private var sessionHost: Host? = null
-    private val hostConnector by lazy { HostConnector(applicationContext) }
+    @Volatile private var hostConnector: HostConnector? = null
+    private var resumeOnStart = false
     private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -187,22 +189,7 @@ class VideoActivity : ComponentActivity() {
         } else renderRemoteScreen()
         remote.windowSelected = target is Selection.Window
         targetState = TargetState(target, null, TargetPhase.OPENING)
-        executor.execute {
-            try {
-                val (established, endpoint) = hostConnector.connect(host)
-                val keep = synchronized(lock) {
-                    if (!active) false else { connection = established; true }
-                }
-                if (!keep) { established.close(); return@execute }
-                runCatching { HostStore(applicationContext).recordConnection(host, endpoint, System.currentTimeMillis()) }
-                prepareTarget(established, target)
-            } catch (error: Exception) {
-                runOnUiThread {
-                    if (!active) return@runOnUiThread
-                    connectionAttemptFailed(error)
-                }
-            }
-        }
+        connect(host)
     }
 
     private fun showRecovery(message: Int, action: RecoveryAction) {
@@ -1162,38 +1149,42 @@ class VideoActivity : ComponentActivity() {
                 stopAfterMediaFailure()
                 return@runOnUiThread
             }
-            val retryFailed = current.phase == TargetPhase.RECONNECTING
-            val target = next.target
-            targetState = next
-            pauseVideoStatistics()
-            showRemoteView()
-            remote.windowSelected = target is Selection.Window
-            if (remote.displayPicker != null) remote.displayPicker = DisplayPicker.Loading()
-            remote.choosingTarget = false
-            if (target !is Selection || target != current.target) {
-                setFullscreen(false)
-                if (openApplicationList == null) trackpadEnabled = false
-            }
-            lastVideoTapSent = false
-            captureRevision = null
-            firstFrameDeadline.finish()
-            keyboard?.clearFocus()
-            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-            viewport?.clearFrame()
-            remote.zoomAvailable = false
-            clipboard.close()
-            mainHandler.removeCallbacks(resizeForLayout)
-            mainHandler.removeCallbacks(refreshCapture)
-            pendingCaptureTarget = null
-            runCatching { media?.close() }
-            media = null
-            synchronized(lock) { if (connection === established) connection = null }
-            runCatching { established.close() }
-            try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return@runOnUiThread }
-            firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
-            updateControlAvailability()
-            scheduleReconnect(afterFailure = retryFailed)
+            if (prepareReconnect(current, next)) scheduleReconnect(afterFailure = current.phase == TargetPhase.RECONNECTING)
         }
+    }
+
+    private fun prepareReconnect(current: TargetState, next: TargetState): Boolean {
+        val established = synchronized(lock) { connection.also { connection = null } }
+        val target = next.target
+        targetState = next
+        pauseVideoStatistics()
+        showRemoteView()
+        remote.windowSelected = target is Selection.Window
+        if (remote.displayPicker != null) remote.displayPicker = DisplayPicker.Loading()
+        remote.choosingTarget = false
+        if (target !is Selection || target != current.target) {
+            setFullscreen(false)
+            if (next.target !is Picker.Applications) trackpadEnabled = false
+        }
+        lastVideoTapSent = false
+        captureRevision = null
+        firstFrameDeadline.finish()
+        keyboard?.clearFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        viewport?.clearFrame()
+        remote.zoomAvailable = false
+        clipboard.close()
+        mainHandler.removeCallbacks(retryConnection)
+        mainHandler.removeCallbacks(resizeForLayout)
+        mainHandler.removeCallbacks(refreshCapture)
+        pendingCaptureTarget = null
+        runCatching { media?.close() }
+        media = null
+        runCatching { established?.close() }
+        try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return false }
+        firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
+        updateControlAvailability()
+        return true
     }
 
     private fun scheduleReconnect(afterFailure: Boolean) {
@@ -1208,11 +1199,16 @@ class VideoActivity : ComponentActivity() {
         val host = sessionHost ?: return stopSession(failed = true)
         remote.status = R.string.screen_reconnecting
         remote.recoveryAction = null
+        connect(host)
+    }
+
+    private fun connect(host: Host) {
+        val connector = hostConnector ?: HostConnector(applicationContext).also { hostConnector = it }
         executor.execute {
             try {
-                val (established, endpoint) = hostConnector.connect(host)
+                val (established, endpoint) = connector.connect(host)
                 val keep = synchronized(lock) {
-                    if (!active || !reconnecting || connection != null) false else { connection = established; true }
+                    if (!active || hostConnector !== connector || connection != null) false else { connection = established; true }
                 }
                 if (!keep) { established.close(); return@execute }
                 runCatching { HostStore(applicationContext).recordConnection(host, endpoint, System.currentTimeMillis()) }
@@ -1223,17 +1219,17 @@ class VideoActivity : ComponentActivity() {
                 }
                 runOnUiThread {
                     if (!isCurrent(established)) return@runOnUiThread
-                    val request = targetState?.takeIf { it.phase == TargetPhase.RECONNECTING } ?: return@runOnUiThread
+                    val request = targetState ?: return@runOnUiThread
                     if (request.target is Picker.Applications) loadPicker(established, request.target)
                     else executor.execute {
                         if (targetState === request) prepareTarget(established, request.target, request.size)
                     }
                 }
             } catch (error: Exception) {
-                val current = synchronized(lock) { connection }
+                val current = synchronized(lock) { connection.takeIf { hostConnector === connector } }
                 if (current != null) signalingFailed(current, error)
                 else runOnUiThread {
-                    if (active && reconnecting) connectionAttemptFailed(error)
+                    if (active && hostConnector === connector) connectionAttemptFailed(error)
                 }
             }
         }
@@ -1290,15 +1286,43 @@ class VideoActivity : ComponentActivity() {
         outState.putBoolean(RECOVERY_VIEW_ONLY, (target as? Selection.Window)?.viewOnly == true)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (resumeOnStart) {
+            resumeOnStart = false
+            reconnect()
+        }
+    }
+
     override fun onStop() {
         if (active) {
-            recoveryTarget = targetState?.resumableSelection
-            stopSession(failed = false, retryAction = if (isFinishing) RecoveryAction.RETURN_TO_MACS else retryActionFor(recoveryTarget))
+            val current = targetState
+            val resume = !isFinishing && !isChangingConfigurations && !hasUnconfirmedText && !manualClipboardPending &&
+                getSystemService(PowerManager::class.java).isInteractive
+            if (resume && current != null) {
+                // 認証途中でもソケットを閉じ、戻ったときにMacが再開を許可した共有先だけを開く。
+                closeConnector()
+                remote.displayPicker = null
+                remote.trackpadSettings = null
+                val target = current.resumableSelection ?: Picker.Windows()
+                val size = current.size.takeIf { current.target == target }
+                resumeOnStart = prepareReconnect(current, TargetState(target, size, TargetPhase.RECONNECTING))
+            } else {
+                recoveryTarget = current?.resumableSelection
+                stopSession(failed = false, retryAction = if (isFinishing) RecoveryAction.RETURN_TO_MACS else retryActionFor(recoveryTarget))
+            }
         }
         super.onStop()
     }
 
+    private fun closeConnector() {
+        val connector = hostConnector
+        hostConnector = null
+        connector?.close()
+    }
+
     override fun onDestroy() {
+        if (active) stopSession(failed = false)
         executor.shutdownNow()
         switchExecutor.shutdownNow()
         super.onDestroy()
@@ -1515,7 +1539,7 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
-        hostConnector.close()
+        closeConnector()
         runCatching { current?.close() }
         remote.choosingTarget = false
         remote.trackpadSettings = null

@@ -1447,7 +1447,8 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun canResumeAfterLeavingSharing() = resumeSharing(recreate = false)
+    @Test fun returningToSharingResumesAutomatically() = resumeSharing(recreate = false)
+    @Test fun returningDoesNotRestartSharingStoppedOnMac() = resumeSharing(recreate = false, denied = true)
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
     @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
     @Test fun canResumeAfterLeavingWithDisplayPickerOpen() = resumeSharing(recreate = false, picker = TargetOption.DISPLAY)
@@ -1486,6 +1487,8 @@ class TargetSelectionTest {
                         }
                     }
                     server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
                         sendWindow(socket)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
@@ -1503,8 +1506,7 @@ class TargetSelectionTest {
                     assertTrue(waitingForVideo.await(15, TimeUnit.SECONDS))
                     scenario.moveToState(Lifecycle.State.CREATED)
                     scenario.moveToState(Lifecycle.State.RESUMED)
-                    scenario.recreate()
-                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertIsDisplayed().performClick()
+                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
                     waitForControls()
                     compose.onNode(title).assertIsDisplayed()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
@@ -1519,7 +1521,8 @@ class TargetSelectionTest {
         }
     }
 
-    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false, picker: TargetOption? = null) {
+    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false, picker: TargetOption? = null,
+                              denied: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1558,6 +1561,14 @@ class TargetSelectionTest {
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(0L, resumeRequested.count)
+                        if (!recreate) {
+                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                            sendSignal(socket, if (denied) SignalMessage.ResumeDenied else SignalMessage.ResumeAllowed)
+                            if (denied) {
+                                assertEquals(-1, socket.inputStream.read())
+                                return@use
+                            }
+                        }
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
@@ -1587,13 +1598,23 @@ class TargetSelectionTest {
                     if (recreate) scenario.recreate()
                     else scenario.moveToState(Lifecycle.State.CREATED)
                     assertTrue(disconnected.await(15, TimeUnit.SECONDS))
-                    if (!recreate) scenario.moveToState(Lifecycle.State.RESUMED)
-                    compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
                     resumeRequested.countDown()
-                    compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                    if (recreate) {
+                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).performClick()
+                    } else {
+                        scenario.moveToState(Lifecycle.State.RESUMED)
+                        compose.onNodeWithText(context.getString(R.string.screen_closed)).assertDoesNotExist()
+                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
+                    }
+                    if (denied) {
+                        val notice = hasText(context.getString(R.string.reconnect_stopped))
+                        compose.waitUntil(15_000) { compose.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }
+                        request.get(15, TimeUnit.SECONDS)
+                        return
+                    }
                     if (failFirstAttempt) {
                         val failure = if (context.needsLocalNetworkPermission()) R.string.local_network_connection_failed
-                            else R.string.mac_connection_failed
+                            else R.string.reconnect_waiting
                         val status = hasText(context.getString(failure))
                         compose.waitUntil(15_000) {
                             runCatching { compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
@@ -1843,10 +1864,8 @@ class TargetSelectionTest {
                         assertEquals(-1, socket.inputStream.read())
                     }
                     server.acceptAuthenticated(device).use { socket ->
-                        if (!leaveWhileReconnecting) {
-                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.ResumeAllowed)
-                        }
+                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.ResumeAllowed)
                         respondWithWindow(socket)
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
@@ -1864,8 +1883,8 @@ class TargetSelectionTest {
                         assertTrue(reconnecting.await(15, TimeUnit.SECONDS))
                         scenario.moveToState(Lifecycle.State.CREATED)
                         scenario.moveToState(Lifecycle.State.RESUMED)
-                        compose.onNodeWithText(context.getString(R.string.screen_closed)).assertIsDisplayed()
-                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertIsDisplayed().performClick()
+                        compose.onNodeWithText(context.getString(R.string.screen_closed)).assertDoesNotExist()
+                        compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
                     }
                     waitForControls()
                     compose.onNodeWithText(window.title).assertIsDisplayed()
