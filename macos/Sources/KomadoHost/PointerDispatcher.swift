@@ -1,4 +1,6 @@
+import AppKit
 import ApplicationServices
+import Combine
 import CoreGraphics
 import KomadoCore
 
@@ -14,13 +16,18 @@ final class PointerDispatcher {
     private let post: (CGEvent) -> Void
     private var sequence: UInt64 = 0
     private var drag: (release: CGEvent, geometry: CaptureGeometry)?
+    private var termination: AnyCancellable?
     private var closed = false
     var isDragging: Bool { drag != nil }
 
-    init(trusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+    init(notifications: NotificationCenter = .default,
+         trusted: @escaping () -> Bool = { AXIsProcessTrusted() },
          post: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
         self.trusted = trusted
         self.post = post
+        // macOSから終了を求められた場合も、終了通知から戻る前に押下を解除する。
+        termination = notifications.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in self?.close() }
     }
 
     func resolve(_ input: PointerInput, geometry: CaptureGeometry, mapping: CaptureFrameMapping) -> Event? {

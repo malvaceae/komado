@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 @testable import KomadoCore
@@ -126,6 +127,24 @@ final class PointerDispatcherTests: XCTestCase {
         XCTAssertEqual(events.last?.1, CGPoint(x: 75, y: 50))
         XCTAssertFalse(dispatcher.isDragging)
         XCTAssertFalse(dispatcher.dispatch(drag(3, .end), geometry: geometry, mapping: mapping))
+    }
+
+    @MainActor func testTerminationReleasesTheDragAtItsLastPositionBeforeReturning() throws {
+        let notifications = NotificationCenter()
+        var events: [CGEvent] = []
+        let dispatcher = PointerDispatcher(notifications: notifications, trusted: { true }, post: { events.append($0) })
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: bounds.size, contentRect: bounds))
+        let start = PointerInput(sequence: 1, captureRevision: 1, x: 200_000, y: 100_000, action: .drag(.begin))
+        let move = PointerInput(sequence: 2, captureRevision: 1, x: 750_000, y: 500_000, action: .drag(.move))
+        XCTAssertTrue(dispatcher.dispatch(start, geometry: geometry, mapping: mapping))
+        XCTAssertTrue(dispatcher.dispatch(move, geometry: geometry, mapping: mapping))
+        notifications.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertFalse(dispatcher.isDragging)
+        XCTAssertEqual(events.last?.location, CGPoint(x: 75, y: 50))
+        dispatcher.close()
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
     }
 
     @MainActor func testEndReleasesExactlyOnce() throws {
