@@ -108,6 +108,17 @@ internal class RemoteKeyboardView(
         input.hideSoftInputFromWindow(windowToken, 0)
     }
 
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        // GboardがテンキーのEnterを改行に変える前に、変換中でなければキーのまま送る。
+        if (keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> return onKeyDown(keyCode, event)
+                KeyEvent.ACTION_UP -> return onKeyUp(keyCode, event)
+            }
+        }
+        return super.onKeyPreIme(keyCode, event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (closed || connections.any { !it.isClosed && it.hasComposition() }) { rawText.reset(); return super.onKeyDown(keyCode, event) }
         val chord = HardwareKeyMapper.map(event)
