@@ -12,13 +12,21 @@ class VideoZoom {
     private var viewHeight = 0.0
     private var fittedWidth = 0.0
     private var fittedHeight = 0.0
+    private var fitRatio = 1.0
+    val displayScale get() = scale * fitRatio
+    val canPan get() = displayScale > 1.0
     val panX get() = clampPan(offsetX * fittedWidth * scale, fittedWidth * scale, viewWidth)
     val panY get() = clampPan(offsetY * fittedHeight * scale, fittedHeight * scale, viewHeight)
 
-    fun layout(width: Int, height: Int, videoWidth: Int, videoHeight: Int, rotation: Int): Boolean {
-        if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0 || rotation !in listOf(0, 90, 180, 270)) {
+    fun layout(width: Int, height: Int, videoWidth: Int, videoHeight: Int, rotation: Int,
+               fitWidth: Int = width, fitHeight: Int = height): Boolean {
+        if (width <= 0 || height <= 0 || videoWidth <= 0 || videoHeight <= 0 ||
+            fitWidth <= 0 || fitHeight <= 0 || rotation !in listOf(0, 90, 180, 270)) {
             viewWidth = 0.0
             viewHeight = 0.0
+            fittedWidth = 0.0
+            fittedHeight = 0.0
+            fitRatio = 1.0
             return false
         }
         val rotated = rotation == 90 || rotation == 270
@@ -26,7 +34,8 @@ class VideoZoom {
         val h = (if (rotated) videoWidth else videoHeight).toDouble()
         viewWidth = width.toDouble()
         viewHeight = height.toDouble()
-        val fit = min(viewWidth / w, viewHeight / h)
+        val fit = min(fitWidth / w, fitHeight / h)
+        fitRatio = fit / min(viewWidth / w, viewHeight / h)
         fittedWidth = w * fit
         fittedHeight = h * fit
         return true
@@ -45,6 +54,15 @@ class VideoZoom {
     fun pan(dx: Double, dy: Double) {
         if (viewWidth <= 0 || !dx.isFinite() || !dy.isFinite()) return
         setPan(panX + dx, panY + dy)
+    }
+
+    fun keepVisible(point: NormalizedPoint, margin: Double) {
+        fun shift(value: Double, length: Double): Double {
+            val edge = (length / 2 - margin).coerceAtLeast(0.0)
+            return value.coerceIn(-edge, edge) - value
+        }
+        pan(shift((point.x - 0.5) * fittedWidth * scale + panX, viewWidth),
+            shift((point.y - 0.5) * fittedHeight * scale + panY, viewHeight))
     }
 
     fun reset() {

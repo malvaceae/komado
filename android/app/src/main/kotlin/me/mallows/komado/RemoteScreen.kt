@@ -36,14 +36,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +77,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,20 +220,19 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         val density = LocalDensity.current
         val imeHeight = WindowInsets.ime.getBottom(density)
         val keyboardOpen = imeHeight > 0 || imeVisible
-        val statusHeight = WindowInsets.systemBarsIgnoringVisibility.getTop(density)
-        val hideStatus = landscape && canSendInput && keyboardOpen &&
-            maxHeight - with(density) { (imeHeight + statusHeight).toDp() } < 48.dp
+        val inputVisible = keyboardOpen || shortcutOpen
+        val hideStatus = landscape && canSendInput && keyboardOpen
+        val sideKeys = hideStatus && !shortcutOpen && maxHeight - with(density) { imeHeight.toDp() } < 80.dp
         if (state.fullscreen || hideStatus) {
             val bars = if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars()
             HideSystemBars(bars, keyboardOpen)
         }
-        // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
         Scaffold(modifier = Modifier.imePadding(),
             contentWindowInsets = if (state.fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             containerColor = if (state.fullscreen) Color.Black else MaterialTheme.colorScheme.background,
             topBar = {
-            if (!state.fullscreen && !landscape && !keyboardOpen && !shortcutOpen) TopAppBar(title = {
+            if (!state.fullscreen && !landscape && !inputVisible) TopAppBar(title = {
                 Column {
                     Text(state.title.ifEmpty { state.hostName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.subtitle.isNotEmpty()) Text(state.subtitle, style = MaterialTheme.typography.bodySmall,
@@ -245,13 +246,19 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
             })
         }, bottomBar = {
-            if (!showRecovery && (!state.fullscreen || (state.controlMode && (keyboardOpen || shortcutOpen)))) Column(
+            if (!showRecovery && (!state.fullscreen || (state.controlMode && inputVisible))) Column(
                 Modifier.navigationBarsPadding().then(if (state.fullscreen) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)) {
-                if (state.controlMode) {
-                    if (!landscape && !keyboardOpen && !shortcutOpen) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
+                if (state.controlMode && !sideKeys) {
+                    if (!landscape && !inputVisible) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!landscape || !keyboardOpen) keyBar()
+                    if (landscape && keyboardOpen && !state.fullscreen && !shortcutOpen && screenWidth >= 600.dp) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { keyBar() }
+                            VerticalDivider(Modifier.height(28.dp))
+                            CompactToolbar(state, actions, { more = true }, Modifier.width(240.dp))
+                        }
+                    } else keyBar()
                 }
                 if (!landscape && shortcutOpen && !keyboardOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
@@ -278,7 +285,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         }) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
-                if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize())
+                if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize(), inputVisible)
                 if (!state.videoReady) ConnectionStatus(state, actions.recover, Modifier.align(Alignment.Center))
                 if (canSendInput && keyboardOpen && !shortcutOpen) keyboard?.previewText?.let { text ->
                     Text(
@@ -289,34 +296,17 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
-                if (state.fullscreen) FullscreenControls(state, actions, hidden = keyboardOpen || shortcutOpen)
+                if (state.fullscreen) FullscreenControls(state, actions, hidden = inputVisible)
               }
-              if (landscape && shortcutOpen && !keyboardOpen) {
+              if (sideKeys) {
+                  Box(Modifier.width(minOf(320.dp, screenWidth * 2 / 3)).align(Alignment.CenterVertically)) { keyBar() }
+              } else if (landscape && shortcutOpen && !keyboardOpen) {
                   val direction = LocalLayoutDirection.current
                   val width = screenWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,
                       modifier = Modifier.width((width * 0.6f).coerceIn(0.dp, 420.dp)).align(Alignment.CenterVertically))
-              } else if (landscape && state.fullscreen && keyboardOpen && state.controlMode && !showRecovery) {
-                  Box(Modifier.width((screenWidth * 0.3f).coerceAtMost(200.dp)).fillMaxHeight()
-                      .background(MaterialTheme.colorScheme.surface).navigationBarsPadding(), contentAlignment = Alignment.Center) {
-                      keyBar()
-                  }
-              } else if (landscape && !state.fullscreen && !showReturnToMacs) {
-                  if (keyboardOpen && state.controlMode && !showRecovery) {
-                      BoxWithConstraints(Modifier.fillMaxHeight()) {
-                          if (maxHeight < 96.dp) {
-                              val keyWidth = (maxWidth * 0.25f).coerceAtMost(240.dp)
-                              Row(Modifier.widthIn(max = maxWidth * 0.75f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                                  CompactToolbar(state, actions, { more = true }, Modifier.weight(1f, fill = false))
-                                  Box(Modifier.width(keyWidth)) { keyBar() }
-                              }
-                          } else Column(Modifier.width((maxWidth * 0.4f).coerceIn(240.dp, 280.dp)).fillMaxHeight(),
-                              verticalArrangement = Arrangement.Center) {
-                              CompactToolbar(state, actions, { more = true }, Modifier.fillMaxWidth())
-                              keyBar()
-                          }
-                      }
-                  } else BoxWithConstraints(Modifier.fillMaxHeight()) {
+              } else if (landscape && !state.fullscreen && !showReturnToMacs && !inputVisible) {
+                  BoxWithConstraints(Modifier.fillMaxHeight()) {
                       val lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
                       val labeledButtonHeight = maxOf(48.dp, 32.dp + lineHeight)
                       val requiredHeight = if (showRecovery) labeledButtonHeight else labeledButtonHeight * 2
@@ -562,25 +552,51 @@ private fun MoreAction(label: Int, enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (Int) -> Unit, onKey: (SpecialKey) -> Unit) {
     val modifierKeys = listOf(Triple("⌘", R.string.modifier_command, 1), Triple("⌥", R.string.modifier_option, 2),
-        Triple("Ctrl", R.string.modifier_control, 4), Triple("⇧", R.string.modifier_shift, 8))
+        Triple("Ctrl", R.string.modifier_control, 4), Triple("Shift", R.string.modifier_shift, 8))
     val keys = listOf("↑" to SpecialKey.UP, "←" to SpecialKey.LEFT, "↓" to SpecialKey.DOWN, "→" to SpecialKey.RIGHT,
         "Enter" to SpecialKey.ENTER, "Backspace" to SpecialKey.BACKSPACE, "Delete" to SpecialKey.DELETE) +
         (1..12).map { "F$it" to SpecialKey.valueOf("F$it") } +
         listOf("Home" to SpecialKey.HOME, "End" to SpecialKey.END, "PgUp" to SpecialKey.PAGEUP, "PgDn" to SpecialKey.PAGEDOWN)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Esc" to SpecialKey.ESCAPE, "Tab" to SpecialKey.TAB).forEach { (label, key) ->
-            AssistChip(onClick = { onKey(key) }, label = { Text(label) }, enabled = available)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        val gap = 4.dp
+        val keyWidth = with(LocalDensity.current) {
+            val spacing = gap.roundToPx()
+            val total = constraints.maxWidth + spacing
+            val columns = (total / (48.dp.roundToPx() + spacing)).coerceAtLeast(1)
+            (total / columns - spacing).toDp()
         }
-        modifierKeys.forEach { (label, description, mask) ->
-            val accessibleName = stringResource(description)
-            FilterChip(selected = modifiers and mask != 0, onClick = { toggleModifier(mask) }, enabled = available,
-                label = { Text(label) }, modifier = Modifier.padding(horizontal = 1.dp).semantics { contentDescription = accessibleName })
+        val keySize = Modifier.widthIn(min = keyWidth)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            listOf("Esc" to SpecialKey.ESCAPE, "Tab" to SpecialKey.TAB).forEach { (label, key) ->
+                RemoteKey(label, available, keySize) { onKey(key) }
+            }
+            modifierKeys.forEach { (label, description, mask) ->
+                val accessibleName = stringResource(description)
+                val active = modifiers and mask != 0
+                RemoteKey(label, available, keySize.semantics { contentDescription = accessibleName; selected = active }, active) {
+                    toggleModifier(mask)
+                }
+            }
+            keys.forEach { (label, key) ->
+                RemoteKey(label, available, keySize.symbolKeyDescription(key)) { onKey(key) }
+            }
         }
-        keys.forEach { (label, key) ->
-            AssistChip(onClick = { onKey(key) }, label = { Text(label) }, enabled = available,
-                modifier = Modifier.symbolKeyDescription(key))
-        }
+    }
+}
+
+@Composable
+private fun RemoteKey(label: String, enabled: Boolean, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(horizontal = 6.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (active) colors.primaryContainer else Color.Transparent,
+            contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
+        ),
+    ) {
+        Text(label, style = if (label.length == 1) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge)
     }
 }
 

@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.unit.IntSize
 import me.mallows.komado.input.NormalizedPoint
 import me.mallows.komado.input.VideoViewport
 import me.mallows.komado.input.VideoZoom
@@ -32,6 +33,9 @@ internal class VideoViewportState(context: Context) {
         private set
     var height by mutableIntStateOf(0)
         private set
+    var fitSize = IntSize.Zero
+        private set
+    private var lastTap: NormalizedPoint? = null
     private var frameWidth = 0
     private var frameHeight = 0
     private var frameRotation = 0
@@ -68,18 +72,21 @@ internal class VideoViewportState(context: Context) {
         pendingHover = null
     }
 
-    fun setSize(width: Int, height: Int) {
-        if (this.width == width && this.height == height) return
+    fun setSize(width: Int, height: Int, fitSize: IntSize = IntSize(width, height)) {
+        if (this.width == width && this.height == height && this.fitSize == fitSize) return
         cancelGesture()
         this.width = width
         this.height = height
-        updateGeometry()
+        this.fitSize = fitSize
+        val focus = if (trackpadMode) cursorInVideo else lastTap
+        updateGeometry(if (width < fitSize.width || height < fitSize.height) focus else null)
     }
 
     fun clearFrame() {
         cancelGesture()
         frameWidth = 0
         frameHeight = 0
+        lastTap = null
         cursor = null
         updateGeometry()
     }
@@ -92,9 +99,10 @@ internal class VideoViewportState(context: Context) {
         return updateGeometry()
     }
 
-    private fun updateGeometry(): Boolean {
-        val ready = zoom.layout(width, height, frameWidth, frameHeight, frameRotation)
+    private fun updateGeometry(focus: NormalizedPoint? = null): Boolean {
+        val ready = zoom.layout(width, height, frameWidth, frameHeight, frameRotation, fitSize.width, fitSize.height)
         if (ready) {
+            if (focus != null) zoom.keepVisible(focus, 32.0 * density)
             val rotated = frameRotation == 90 || frameRotation == 270
             videoWidth = if (rotated) frameHeight else frameWidth
             videoHeight = if (rotated) frameWidth else frameHeight
@@ -121,6 +129,7 @@ internal class VideoViewportState(context: Context) {
         primary = null
         previousTapTime = 0
         trackpadMode = enabled
+        lastTap = null
         cursorInVideo = null
         cursor = null
         if (enabled && moveCursor(Offset(width / 2f, height / 2f))) cursor?.let(::scheduleHover)
@@ -139,6 +148,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     private fun panBy(dx: Double, dy: Double) {
+        lastTap = null
         zoom.pan(dx, dy)
         applyTransform()
     }
@@ -146,10 +156,10 @@ internal class VideoViewportState(context: Context) {
     fun mapTap(x: Float, y: Float, revision: Long?, mapper: TapClickMapper,
                button: PointerClick.Button = PointerClick.Button.LEFT, count: Int = 1): PointerClick? =
         mapper.click(x.toDouble(), y.toDouble(), width, height, frameWidth, frameHeight,
-            frameRotation, revision, zoom.scale, zoom.panX, zoom.panY, button, count)
+            frameRotation, revision, zoom.displayScale, zoom.panX, zoom.panY, button, count)
 
     private fun applyTransform() {
-        videoScale = zoom.scale.toFloat()
+        videoScale = zoom.displayScale.toFloat()
         videoPanX = zoom.panX.toFloat()
         videoPanY = zoom.panY.toFloat()
         if (!trackpadMode) return
@@ -159,7 +169,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     private fun videoViewport() = (if (frameRotation == 0) VideoViewport.create(width.toDouble(), height.toDouble(),
-        frameWidth.toDouble(), frameHeight.toDouble(), zoom.scale, zoom.panX, zoom.panY, 1) else null)
+        frameWidth.toDouble(), frameHeight.toDouble(), zoom.displayScale, zoom.panX, zoom.panY, 1) else null)
 
     private fun moveCursor(position: Offset): Boolean {
         val viewport = videoViewport() ?: return false
@@ -342,6 +352,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     private fun tap(target: Offset, time: Long) {
+        lastTap = videoViewport()?.normalize(target.x.toDouble(), target.y.toDouble())
         val sinceLast = time - previousTapTime
         if (previousTapTime != 0L && sinceLast in 1..ViewConfiguration.getDoubleTapTimeout().toLong() &&
             (target - previousTap).getDistance() <= config.scaledTouchSlop) {
@@ -468,7 +479,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     fun panKey(keyCode: Int): Boolean {
-        if (zoom.scale <= 1.0) return false
+        if (!zoom.canPan) return false
         val step = 48.0 * density
         val (dx, dy) = when (keyCode) {
             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> step to 0.0

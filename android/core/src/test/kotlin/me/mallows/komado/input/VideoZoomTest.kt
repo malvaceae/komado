@@ -6,6 +6,37 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VideoZoomTest {
+    @Test fun keyboardCropsTheVideoWithoutChangingItsMagnification() {
+        val zoom = VideoZoom()
+        assertTrue(zoom.layout(1600, 900, 1600, 900, 0))
+        assertTrue(zoom.layout(1800, 300, 1600, 900, 0, fitWidth = 1600, fitHeight = 900))
+        assertEquals(1.0, zoom.scale)
+        assertEquals(3.0, zoom.displayScale)
+        assertTrue(zoom.canPan)
+        zoom.keepVisible(NormalizedPoint(0.5, 0.95, 1), margin = 30.0)
+        assertEquals(-285.0, zoom.panY, 0.001)
+        zoom.pan(100.0, 1000.0)
+        assertEquals(0.0, zoom.panX)
+        assertEquals(300.0, zoom.panY)
+        assertTrue(zoom.layout(1600, 900, 1600, 900, 0))
+        assertEquals(1.0, zoom.displayScale)
+        assertEquals(0.0, zoom.panY)
+        assertFalse(zoom.canPan)
+    }
+
+    @Test fun portraitKeyboardKeepsPinchZoomAndTheSelectedFieldInView() {
+        val zoom = VideoZoom()
+        assertTrue(zoom.layout(400, 800, 400, 600, 0))
+        zoom.zoom(2.0, 200.0, 400.0)
+        assertTrue(zoom.layout(400, 300, 400, 600, 0, fitWidth = 400, fitHeight = 800))
+        assertEquals(4.0, zoom.displayScale)
+        zoom.keepVisible(NormalizedPoint(0.5, 0.6, 1), margin = 50.0)
+        assertEquals(-20.0, zoom.panY, 0.001)
+        assertTrue(zoom.layout(400, 800, 400, 600, 0))
+        assertEquals(2.0, zoom.displayScale)
+        assertEquals(-20.0, zoom.panY, 0.001)
+    }
+
     @Test fun zoomKeepsFocusAndPanWithinVideoBounds() {
         val zoom = VideoZoom()
         assertTrue(zoom.layout(400, 800, 400, 200, 0))

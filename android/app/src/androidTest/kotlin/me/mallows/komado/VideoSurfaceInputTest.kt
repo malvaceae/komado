@@ -262,6 +262,32 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun keyboardKeepsTheTappedFieldAndItsInputCoordinatesVisible() = withSurface { viewport ->
+        val mapper = TapClickMapper()
+        var taps = 0
+        compose.runOnIdle { viewport.onVideoTap = { _, _ -> taps++ } }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(Offset(center.x, height * 0.7f))
+            up()
+        }
+        compose.runOnIdle {
+            val size = viewport.fitSize
+            val x = size.width / 2f
+            val y = size.height * 0.7f
+            val before = requireNotNull(viewport.mapTap(x, y, 1, mapper))
+            viewport.setSize(size.width, size.height / 3, size)
+            val shownY = viewport.height / 2f + y - size.height / 2f + viewport.videoPanY
+            assertTrue(shownY in 0f..viewport.height.toFloat())
+            val after = requireNotNull(viewport.mapTap(x, shownY, 1, mapper))
+            assertEquals(before.y.toDouble(), after.y.toDouble(), 1.0)
+            assertEquals(1, taps)
+            assertTrue(viewport.panKey(KeyEvent.KEYCODE_DPAD_UP))
+            viewport.setSize(size.width, size.height)
+            assertEquals(1f, viewport.videoScale)
+            assertEquals(0f, viewport.videoPanY)
+        }
+    }
+
     @Test fun movingZoomedVideoWithTheKeyboardCancelsInputAtTheOriginalPosition() = withSurface { viewport ->
         var taps = 0
         val drag = mutableListOf<Pair<PointerDrag.Phase, PointerClick>>()

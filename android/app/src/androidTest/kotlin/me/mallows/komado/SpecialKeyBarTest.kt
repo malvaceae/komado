@@ -120,8 +120,10 @@ class SpecialKeyBarTest {
         waitForKeyboard(true)
         if (landscape) {
             val escape = compose.onNodeWithText("Esc")
-            compose.waitUntil(10_000) { video.getUnclippedBoundsInRoot().right <= escape.getUnclippedBoundsInRoot().left }
+            compose.waitUntil(10_000) { video.getUnclippedBoundsInRoot().bottom <= escape.getUnclippedBoundsInRoot().top }
             escape.assertIsDisplayed()
+            command().assertIsDisplayed()
+            shift().assertIsDisplayed()
         }
         pressCommand()
         command().assertIsSelected()

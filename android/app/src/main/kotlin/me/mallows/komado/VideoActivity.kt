@@ -394,7 +394,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun desiredWindowSize(): WindowSize? {
         if (!remote.resizeWindow) return null
-        val view = viewport ?: return null
+        val view = viewport?.fitSize ?: return null
         if (view.width !in 1..65_535 || view.height !in 1..65_535) return null
         return WindowSize(view.width, view.height)
     }

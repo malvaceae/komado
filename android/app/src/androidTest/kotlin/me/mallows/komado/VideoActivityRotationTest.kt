@@ -128,10 +128,12 @@ class VideoActivityRotationTest {
     private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         rotateToPortrait(scenario, video)
         val originalBounds = video.fetchSemanticsNode().boundsInWindow
+        val before = findVisibleMark(scenario, video)
         openKeyboard(scenario, video)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
         assertTrue(apps.top >= video.fetchSemanticsNode().boundsInWindow.bottom)
+        assertEquals(before.width, findVisibleMark(scenario, video).width, 3f)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow == originalBounds }
     }
@@ -159,6 +161,8 @@ class VideoActivityRotationTest {
         }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
+        val before = findVisibleMark(scenario, video)
+        val original = video.fetchSemanticsNode().boundsInWindow
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
@@ -172,7 +176,19 @@ class VideoActivityRotationTest {
                 bounds.width >= minimumSize && bounds.height >= minimumSize,
             )
         }
-        tap(findVisibleMark(scenario, video))
+        val visible = video.fetchSemanticsNode().boundsInWindow
+        assertTrue(visible.width >= original.width)
+        val offset = original.center.y - before.center.y
+        val steps = kotlin.math.ceil(offset / (visible.height * 0.65f)).toInt().coerceAtLeast(1)
+        repeat(steps) {
+            video.performTouchInput {
+                val delta = Offset(0f, offset / steps / 2)
+                swipe(center - delta, center + delta, durationMillis = 200)
+            }
+        }
+        val mark = findVisibleMark(scenario, video)
+        assertEquals(before.width, mark.width, 3f)
+        tap(mark.center)
     }
 
     private fun tapMarkAfterRotatingZoomedVideo(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
@@ -191,7 +207,7 @@ class VideoActivityRotationTest {
             val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
             return PointF(240 + (bounds.center.x - point.x) / scale, 60 + (bounds.center.y - point.y) / scale)
         }
-        val portraitMark = findVisibleMark(scenario, video)
+        val portraitMark = findVisibleMark(scenario, video).center
         val portraitBounds = video.fetchSemanticsNode().boundsInWindow
         val portrait = centeredSourcePoint(portraitMark, portraitBounds)
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
@@ -205,7 +221,7 @@ class VideoActivityRotationTest {
                 scenario.onActivity { rotated = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
                 if (!rotated) return@waitUntil false
                 val bounds = video.fetchSemanticsNode().boundsInWindow
-                val mark = if (bounds != portraitBounds) findMark(scenario, bounds) else null
+                val mark = if (bounds != portraitBounds) findMark(scenario, bounds)?.center else null
                 val previousMark = landscape
                 val boundsChanged = bounds != previousBounds
                 previousBounds = bounds
@@ -228,8 +244,10 @@ class VideoActivityRotationTest {
         tap(requireNotNull(landscape))
     }
 
-    private fun findVisibleMark(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction): PointF {
-        var mark: PointF? = null
+    private data class VideoMark(val center: PointF, val width: Float)
+
+    private fun findVisibleMark(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction): VideoMark {
+        var mark: VideoMark? = null
         compose.waitUntil(10_000) {
             mark = findMark(scenario, video.fetchSemanticsNode().boundsInWindow)
             mark != null
@@ -286,7 +304,7 @@ class VideoActivityRotationTest {
         return frame
     }
 
-    private fun findMark(scenario: ActivityScenario<VideoActivity>, bounds: Rect): PointF? {
+    private fun findMark(scenario: ActivityScenario<VideoActivity>, bounds: Rect): VideoMark? {
         val displaySize = Point()
         scenario.onActivity {
             @Suppress("DEPRECATION")
@@ -308,6 +326,8 @@ class VideoActivityRotationTest {
             val pixels = IntArray(width * height)
             image.getPixels(pixels, 0, width, left, top, width, height)
             var count = 0
+            var minX = width
+            var maxX = 0
             var sumX = 0L
             var sumY = 0L
             for (i in pixels.indices) {
@@ -318,11 +338,14 @@ class VideoActivityRotationTest {
                 // 端で切れた目印の重心は、映像内の中心と一致しない。
                 if (x == 0 || x == width - 1 || y == 0 || y == height - 1) return null
                 count++
+                minX = minOf(minX, x)
+                maxX = maxOf(maxX, x)
                 sumX += x
                 sumY += y
             }
             if (count == 0) return null
-            return PointF((left + sumX.toFloat() / count) / scaleX, (top + sumY.toFloat() / count) / scaleY)
+            val center = PointF((left + sumX.toFloat() / count) / scaleX, (top + sumY.toFloat() / count) / scaleY)
+            return VideoMark(center, (maxX - minX + 1) / scaleX)
         } finally { image.recycle() }
     }
 
