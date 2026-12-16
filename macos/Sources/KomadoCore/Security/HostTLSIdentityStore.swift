@@ -82,6 +82,19 @@ public struct HostTLSIdentityStore {
         return result
     }
 
+    // ログインキーチェーンの確認表示はプロセス単位で切り替わる。接続受付前の同期処理に限る。
+    @MainActor
+    public func loadForRestoration() throws -> HostTLSIdentity? {
+        var allowed: DarwinBoolean = false
+        let status = SecKeychainGetUserInteractionAllowed(&allowed)
+        guard status == errSecSuccess else { throw StoreError.keychain(status) }
+        guard allowed.boolValue else { return try load() }
+        let disabled = SecKeychainSetUserInteractionAllowed(false)
+        guard disabled == errSecSuccess else { throw StoreError.keychain(disabled) }
+        defer { SecKeychainSetUserInteractionAllowed(true) }
+        return try load()
+    }
+
     public func load() throws -> HostTLSIdentity? {
         var query = certificateQuery()
         query[kSecReturnData as String] = true
@@ -125,11 +138,13 @@ public struct HostTLSIdentityStore {
             throw StoreError.incompleteOrInvalid
         }
         var identity: SecIdentity?
-        guard SecIdentityCreateWithCertificate(nil, secCertificate, &identity) == errSecSuccess,
-              let identity else { throw StoreError.incompleteOrInvalid }
+        let identityStatus = SecIdentityCreateWithCertificate(nil, secCertificate, &identity)
+        guard identityStatus == errSecSuccess else { throw StoreError.keychain(identityStatus) }
+        guard let identity else { throw StoreError.incompleteOrInvalid }
         var identityKey: SecKey?
-        guard SecIdentityCopyPrivateKey(identity, &identityKey) == errSecSuccess,
-              let identityKey,
+        let keyStatus = SecIdentityCopyPrivateKey(identity, &identityKey)
+        guard keyStatus == errSecSuccess else { throw StoreError.keychain(keyStatus) }
+        guard let identityKey,
               let actualPublic = SecKeyCopyPublicKey(identityKey),
               let expectedPublic = SecKeyCopyPublicKey(expectedKey),
               let actualData = SecKeyCopyExternalRepresentation(actualPublic, nil) as Data?,

@@ -20,7 +20,6 @@ struct PairingEndpoint: Hashable, Identifiable {
 enum HostError: String {
     case screenPermission = "画面収録の許可が必要です。システム設定で許可してから接続し直してください。"
     case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
-    case identityMissing = "先にこのMacの確認情報を作成してください。"
     case pairingReset = "ペアリングをリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
     case identityReset = "端末の登録は解除されましたが、このMacの確認情報を更新できませんでした。キーチェーンを確認し、設定からペアリングをもう一度リセットしてください。"
     case invitation = "ペアリング情報を作成できませんでした。"
@@ -33,14 +32,15 @@ enum HostError: String {
 final class HostModel: ObservableObject {
     @Published private(set) var fingerprint: String?
     @Published private(set) var devices: [PairedDevice] = []
-    @Published private(set) var identityError = false
     @Published private(set) var devicesError = false
     @Published private(set) var hasInvalidDevices = false
     enum ListenerState: Equatable {
-        case stopped, starting, waitingForNetwork, failed, ready([PairingEndpoint])
+        case stopped, starting, waitingForNetwork, keychainUnavailable, identityInvalid, failed, ready([PairingEndpoint])
+
+        var needsUserAction: Bool { self == .keychainUnavailable || self == .identityInvalid }
 
         mutating func update(endpoints: [PairingEndpoint], failed: Bool) {
-            guard self != .waitingForNetwork, self != .stopped else { return }
+            guard self != .waitingForNetwork, self != .stopped, !needsUserAction else { return }
             if !endpoints.isEmpty { self = .ready(endpoints) }
             else { self = failed ? .failed : .starting }
         }
@@ -59,7 +59,9 @@ final class HostModel: ObservableObject {
         return []
     }
     var ready: Bool { !pairingEndpoints.isEmpty }
-    var canRetryListening: Bool { restoreListening && listenerState == .failed }
+    var canRetryListening: Bool {
+        restoreListening && (listenerState == .failed || listenerState.needsUserAction)
+    }
     @Published private(set) var connectedDevice: PairedDevice?
     @Published private(set) var sharingScreen = false
     @Published private(set) var sharingWindow = false
@@ -228,18 +230,6 @@ final class HostModel: ObservableObject {
         }
     }
 
-    func refresh() {
-        refreshPermissions()
-        guard !running else { return }
-        do {
-            fingerprint = try identityStore.load().map { Self.format($0.fingerprintSHA256, separator: ":") }
-            identityError = try fingerprint == nil && !registry.isEmpty()
-        } catch {
-            fingerprint = nil
-            identityError = true
-        }
-    }
-
     func refreshDevices() {
         do {
             let snapshot = try registry.load()
@@ -271,38 +261,27 @@ final class HostModel: ObservableObject {
         refreshPermissions()
     }
 
-    func createIdentity() {
-        guard !busy else { return }
-        do {
-            guard try registry.isEmpty() else { identityError = true; return }
-            let identity = try identityStore.create()
-            fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
-            identityError = false
-        } catch {
-            identityError = true
-        }
-    }
-
     func resetPairing() async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         await stop()
-        defer {
-            refresh()
-            refreshDevices()
-        }
         do { try registry.removeAll() }
         catch { self.error = .pairingReset; return }
+        devices = []
+        devicesError = false
+        hasInvalidDevices = false
+        fingerprint = nil
         do {
-            _ = try identityStore.replace()
+            let identity = try identityStore.replace()
+            fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             error = nil
         } catch {
             self.error = .identityReset
         }
     }
 
-    func start() async {
+    func start(automatically: Bool = false) async {
         guard !busy, !running || canRetryListening else { return }
         busy = true
         defer { busy = false }
@@ -311,16 +290,28 @@ final class HostModel: ObservableObject {
             return
         }
         error = nil
+        let identity: HostTLSIdentity
         do {
-            guard let identity = try identityStore.load() else {
-                error = .identityMissing
-                return
+            let saved = try automatically ? identityStore.loadForRestoration() : identityStore.load()
+            if let saved {
+                identity = saved
+            } else {
+                guard !automatically, try registry.isEmpty() else {
+                    throw HostTLSIdentityStore.StoreError.incompleteOrInvalid
+                }
+                identity = try identityStore.create()
             }
-            fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
-            identityError = false
-            restoreListening = true
-            settings.set(true, forKey: Self.restoreListeningKey)
-            listenerState = .starting
+        } catch {
+            fingerprint = nil
+            listenerState = (error as? HostTLSIdentityStore.StoreError) == .incompleteOrInvalid
+                ? .identityInvalid : .keychainUnavailable
+            return
+        }
+        fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
+        restoreListening = true
+        settings.set(true, forKey: Self.restoreListeningKey)
+        listenerState = .starting
+        do {
             let selected = try selectBindings()
             guard !selected.isEmpty else {
                 listenerState = .waitingForNetwork
@@ -343,7 +334,6 @@ final class HostModel: ObservableObject {
         } catch {
             server = nil
             if listenerState == .starting { listenerState = .failed }
-            else { identityError = true }
         }
     }
 
@@ -502,8 +492,8 @@ final class HostModel: ObservableObject {
     private func networkChanged(_ current: [NWInterface]) async {
         interfaces = current
         networkReady = true
-        if !running && restoreListening && !busy {
-            await start()
+        if !running && restoreListening && !busy && !listenerState.needsUserAction {
+            await start(automatically: true)
             return
         }
         if let server { await updateListeners(on: server) }

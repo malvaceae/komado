@@ -20,9 +20,11 @@ final class HostModelTests: XCTestCase {
         state = .waitingForNetwork
         state.update(endpoints: [], failed: true)
         XCTAssertEqual(state, .waitingForNetwork)
-        state = .stopped
-        state.update(endpoints: [endpoint], failed: false)
-        XCTAssertEqual(state, .stopped)
+        for inactive in [HostModel.ListenerState.stopped, .keychainUnavailable, .identityInvalid] {
+            state = inactive
+            state.update(endpoints: [endpoint], failed: false)
+            XCTAssertEqual(state, inactive)
+        }
     }
 
     @MainActor
@@ -114,6 +116,34 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
+    func testRestorationWithoutAnIdentityStopsUntilTheUserEnablesListening() async throws {
+        let service = "me.mallows.komado.test.restore.\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: service))
+        let identity = HostTLSIdentityStore(service: service)
+        let registry = PairedDeviceRegistry(service: "\(service).devices")
+        defer {
+            settings.removePersistentDomain(forName: service)
+            SecItemDelete([kSecClass: kSecClassKey, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+                           kSecAttrApplicationTag: Data("\(service).private-key".utf8)] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+        }
+        settings.set(true, forKey: "restoreListening")
+        let model = HostModel(port: .any, identityStore: identity, registry: registry,
+                              pairing: PairingCoordinator(registry: registry, now: { .zero }),
+                              authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+        try await waitFor { model.networkReady && !model.busy }
+        XCTAssertEqual(model.listenerState, .identityInvalid)
+        XCTAssertTrue(model.restoreListening)
+        XCTAssertTrue(model.canRetryListening)
+        XCTAssertNil(try identity.load())
+        await model.start()
+        XCTAssertNil(model.error)
+        XCTAssertNotNil(model.fingerprint)
+        XCTAssertTrue(model.restoreListening)
+        await model.stop()
+    }
+
+    @MainActor
     func testRemovingDeviceRevokesOnlyItsPendingResume() async throws {
         let service = "me.mallows.komado.test.resume.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
@@ -130,8 +160,9 @@ final class HostModelTests: XCTestCase {
         let model = HostModel(port: .any, identityStore: HostTLSIdentityStore(service: service), registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
-        model.refresh()
-        XCTAssertTrue(model.identityError)
+        await model.start()
+        XCTAssertEqual(model.listenerState, .identityInvalid)
+        XCTAssertFalse(model.restoreListening)
         XCTAssertTrue(model.devices.isEmpty)
         model.refreshDevices()
         XCTAssertNotEqual(model.displayName(for: first), model.displayName(for: second))
@@ -173,8 +204,9 @@ final class HostModelTests: XCTestCase {
         let challenge = try XCTUnwrap(pending)
         XCTAssertEqual(SecItemDelete(keyQuery as CFDictionary), errSecSuccess)
         let model = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
-        model.refresh()
-        XCTAssertTrue(model.identityError)
+        await model.start()
+        XCTAssertEqual(model.listenerState, .identityInvalid)
+        XCTAssertFalse(model.restoreListening)
         XCTAssertTrue(model.devices.isEmpty)
         model.refreshDevices()
         XCTAssertEqual(model.devices, [device])
@@ -182,7 +214,7 @@ final class HostModelTests: XCTestCase {
         await model.resetPairing()
         XCTAssertTrue(model.devices.isEmpty)
         XCTAssertNil(model.error)
-        XCTAssertFalse(model.identityError)
+        XCTAssertNotNil(model.fingerprint)
         XCTAssertFalse(model.running)
         XCTAssertFalse(model.restoreListening)
         XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
@@ -273,11 +305,9 @@ final class HostModelTests: XCTestCase {
         XCTAssertTrue(settings.bool(forKey: "keepAwakeWhileListening"))
         XCTAssertFalse(try waitingAssertionExists())
         try await waitFor { model.networkReady }
-        model.refresh()
         XCTAssertNil(model.fingerprint)
-        model.createIdentity()
-        XCTAssertNotNil(model.fingerprint)
         await model.start()
+        XCTAssertNotNil(model.fingerprint)
         if model.waitingForNetwork { throw XCTSkip("No active local interface") }
         try await waitFor { model.ready || model.error != nil }
         XCTAssertNil(model.error)

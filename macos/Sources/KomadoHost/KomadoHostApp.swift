@@ -49,7 +49,7 @@ struct KomadoHostApp: App {
         Window("Komado", id: "host") {
             HostView(model: model)
                 .frame(minWidth: 520, minHeight: 480)
-                .onAppear { model.refresh() }
+                .onAppear { model.refreshPermissions() }
         }
     }
 }
@@ -63,6 +63,8 @@ private extension HostModel {
         case .starting: return "準備中"
         case .waitingForNetwork: return "ネットワーク接続待ち"
         case .failed: return "接続の受付に失敗"
+        case .keychainUnavailable: return "キーチェーンにアクセスできません"
+        case .identityInvalid: return "このMacの確認情報を読み込めません"
         case .ready: return "接続待機中"
         }
     }
@@ -75,6 +77,8 @@ private extension HostModel {
         case .starting: return "接続の準備をしています。"
         case .waitingForNetwork: return "ネットワークにつながると接続を受け付けます。"
         case .failed: return "ネットワークとポートを確認し、接続の受付を再試行してください。"
+        case .keychainUnavailable: return "もう一度試すと、キーチェーンへのアクセス許可を求められる場合があります。"
+        case .identityInvalid: return "確認情報が失われた場合は、設定からペアリングをリセットできます。"
         case .ready: return "登録済みの端末からの接続を待っています。"
         }
     }
@@ -207,24 +211,18 @@ private struct HostView: View {
                         get: { model.running || model.restoreListening },
                         set: { enabled in
                             Task {
-                                if enabled {
-                                    if model.fingerprint == nil && !model.identityError { model.createIdentity() }
-                                    if model.fingerprint != nil { await model.start() }
-                                } else { await model.stop() }
+                                if enabled { await model.start() }
+                                else { await model.stop() }
                             }
                         }))
                     .toggleStyle(.switch)
-                    .disabled(model.busy || (model.identityError && !model.running))
+                    .disabled(model.busy)
                 }
                 .padding(8)
             }
-            if model.identityError {
-                Text("このMacの確認情報を読み込めませんでした。キーチェーンを確認してください。情報が失われた場合は、設定からペアリングをリセットできます。")
-                    .foregroundStyle(.red)
-            }
             if model.canRetryListening {
                 Button("接続の受付を再試行") { Task { await model.start() } }
-                    .disabled(model.busy || !model.networkReady || model.fingerprint == nil)
+                    .disabled(model.busy || !model.networkReady)
             }
             if model.connectedDevice != nil {
                 VStack(alignment: .leading, spacing: 10) {
@@ -371,10 +369,8 @@ private struct HostView: View {
                 .toggleStyle(.switch)
                 .padding(8)
             }
-            if model.fingerprint != nil || model.identityError {
-                Button("ペアリングをリセット…") { confirmPairingReset = true }
-                    .disabled(model.busy)
-            }
+            Button("ペアリングをリセット…") { confirmPairingReset = true }
+                .disabled(model.busy)
         }
     }
 
