@@ -4,6 +4,16 @@ import XCTest
 @testable import KomadoHost
 
 final class CaptureFrameStatusPolicyTests: XCTestCase {
+    @MainActor func testFullscreenToolbarIsIncludedOnlyWhenTheWindowSpansTheDisplay() {
+        let display = CGRect(x: -1440, y: 120, width: 1440, height: 900)
+        let page = CGRect(x: -1440, y: 208, width: 1440, height: 812)
+        XCTAssertTrue(DisplayCapture.fillsDisplay(display, on: display, fullscreen: false))
+        XCTAssertTrue(DisplayCapture.fillsDisplay(page, on: display, fullscreen: true))
+        XCTAssertFalse(DisplayCapture.fillsDisplay(page, on: display, fullscreen: false))
+        XCTAssertFalse(DisplayCapture.fillsDisplay(page.offsetBy(dx: 0, dy: -1), on: display, fullscreen: true))
+        XCTAssertFalse(DisplayCapture.fillsDisplay(page.insetBy(dx: 10, dy: 0), on: display, fullscreen: true))
+    }
+
     func testOldFramesCannotProvideCoordinatesAfterMenuOrSheetResizesTheContent() throws {
         let frame = CGSize(width: 1280, height: 720)
         let content = CGRect(origin: .zero, size: frame)

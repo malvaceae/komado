@@ -106,13 +106,18 @@ final class DisplayCapture {
                                size: size, source: source, route: route, frameRate: limits.frameRate, audio: audio, onStopped: onStopped)
     }
 
-    static func start(window: SCWindow, displays: [SCDisplay], source: LKRTCVideoSource, route: MediaSessionGate,
+    static func fillsDisplay(_ frame: CGRect, on display: CGRect, fullscreen: Bool) -> Bool {
+        frame == display || (fullscreen && display.contains(frame) && frame.width == display.width && frame.maxY == display.maxY)
+    }
+
+    static func start(window: SCWindow, displays: [SCDisplay], fullscreen: Bool = false, source: LKRTCVideoSource, route: MediaSessionGate,
                       limits: CaptureLimits = CaptureLimits(), audio: AudioCapture? = nil,
                       onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
-        let scale = displayScale(for: window.frame) ?? 1
-        let size = try windowDimensions(frame: window.frame, scale: scale, maximumMacroblocks: limits.maximumMacroblocks)
-        let display = displays.first { $0.frame == window.frame }
-        // 単一ウインドウ収録はフルスクリーンで子ウインドウの有無により映像の原点が変わる。
+        // フルスクリーンではツールバーが別ウインドウになり、親の寸法に含まれないことがある。
+        let display = displays.first { fillsDisplay(window.frame, on: $0.frame, fullscreen: fullscreen) }
+        let frame = display?.frame ?? window.frame
+        let scale = displayScale(for: frame) ?? 1
+        let size = try windowDimensions(frame: frame, scale: scale, maximumMacroblocks: limits.maximumMacroblocks)
         let filter: SCContentFilter
         if let display, window.isOnScreen {
             filter = SCContentFilter(display: display, including: [window])
@@ -133,7 +138,10 @@ final class DisplayCapture {
         updatingFilter = true
         defer { updatingFilter = false }
         while !stopped, let windows = ControlWindowSnapshot.onScreen() {
-            let visible = windows.contains { $0.id == window.windowID && $0.processID == window.owningApplication?.processID && $0.bounds == display.frame }
+            let visible = windows.contains {
+                $0.id == window.windowID && $0.processID == window.owningApplication?.processID &&
+                    Self.fillsDisplay($0.bounds, on: display.frame, fullscreen: true)
+            }
             guard visible != usingDisplay else { return }
             let filter = visible ? SCContentFilter(display: display, including: [window])
                                  : SCContentFilter(desktopIndependentWindow: window)

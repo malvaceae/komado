@@ -53,6 +53,10 @@ enum WindowActions {
                        candidates: candidates, onScreenBounds: onScreenBounds(for: owner.processID), recheckBounds: true)
     }
 
+    static func isFullscreen(_ element: AXUIElement) -> Bool {
+        attribute("AXFullScreen", of: element) == true
+    }
+
     static func visibleElements(processID: Int32, among windows: [SCWindow]) -> [CGWindowID: AXUIElement] {
         let owned = windows.filter { $0.owningApplication?.processID == processID }
         guard let owner = owned.first?.owningApplication,

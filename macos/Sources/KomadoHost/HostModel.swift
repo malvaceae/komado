@@ -885,7 +885,11 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    captured = try await DisplayCapture.start(window: window, displays: content.displays, source: session.videoSource, route: route,
+                    let element = self.controlWindow?.accessibilityElement ??
+                        (self.accessibilityPermission ? WindowActions.element(for: window, among: content.windows) : nil)
+                    captured = try await DisplayCapture.start(window: window, displays: content.displays,
+                                                              fullscreen: element.map(WindowActions.isFullscreen) ?? false,
+                                                              source: session.videoSource, route: route,
                                                               limits: limits, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.mediaID == id, !self.captureInvalidated else { return }
