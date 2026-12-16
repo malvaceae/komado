@@ -1251,6 +1251,11 @@ final class HostModel: ObservableObject {
             }
             return
         }
+        guard capture.hasFrame else {
+            pointerDispatcher?.cancel()
+            rejectUnfocusedKeyboard(input, route: route, id: id)
+            return
+        }
         if case .preview = input, pointerDispatcher?.isDragging == true { return }
         if let confirmedText, case .discarding = textBatch {
             respondToText(confirmedText, posted: false, route: route, id: id)

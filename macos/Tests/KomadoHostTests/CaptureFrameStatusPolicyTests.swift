@@ -37,12 +37,12 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertEqual(.init(error: HostPermission.screenRecording), DisplayCapture.StopReason.permissionRequired)
     }
 
-    func testBlankSuspendedOrStoppedFramesEndCapture() {
+    func testSuspensionDiscardsTheLastFrameWithoutEndingCapture() {
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .complete), .deliver)
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .idle), .repeatIfIdle)
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .started), .reset)
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .blank), .stop)
-        XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .suspended), .stop)
+        XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .suspended), .reset)
         XCTAssertEqual(CaptureFrameStatusPolicy.action(for: .stopped), .stop)
     }
 }

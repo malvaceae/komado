@@ -82,6 +82,7 @@ final class DisplayCapture {
     private var fullscreen: (window: SCWindow, display: SCDisplay)?
     private var usingDisplay = false
     private var updatingFilter = false
+    var hasFrame: Bool { bridge.activeLayout != nil }
     var frameMapping: CaptureFrameMapping? {
         guard let layout = bridge.activeLayout, windowResolution == nil || !layout.changed else { return nil }
         return layout.current
@@ -356,7 +357,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
             lastFrame = nil
         }
     }
-    var activeLayout: CaptureLayout? { lock.withLock { active ? layout : nil } }
+    var activeLayout: CaptureLayout? { lock.withLock { active && lastFrame != nil ? layout : nil } }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         captureFailed(.init(error: error))
@@ -364,7 +365,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         if type == .audio {
-            if lock.withLock({ active }), route.isAllowed { audio?.capture(sampleBuffer) }
+            if activeLayout != nil, route.isAllowed { audio?.capture(sampleBuffer) }
             return
         }
         guard type == .screen else { return }
@@ -456,8 +457,9 @@ enum CaptureFrameStatusPolicy {
         switch status {
         case .complete: return .deliver
         case .idle: return .repeatIfIdle
-        case .started: return .reset
-        case .blank, .suspended, .stopped: return .stop
+        // 別のデスクトップのウインドウでは、一時停止後も同じストリームから映像が届く。
+        case .started, .suspended: return .reset
+        case .blank, .stopped: return .stop
         @unknown default: return .stop
         }
     }
