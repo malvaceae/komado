@@ -13,9 +13,7 @@ internal fun <T : Activity> ComposeTestRule.withRestoredOrientation(scenario: Ac
         request = it.requestedOrientation
         orientation = it.resources.configuration.orientation
     }
-    try {
-        test()
-    } finally {
+    val resetOrientation = AutoCloseable {
         scenario.onActivity { it.requestedOrientation = request }
         waitUntil(10_000) {
             var restored = false
@@ -23,4 +21,5 @@ internal fun <T : Activity> ComposeTestRule.withRestoredOrientation(scenario: Ac
             restored
         }
     }
+    resetOrientation.use { test() }
 }

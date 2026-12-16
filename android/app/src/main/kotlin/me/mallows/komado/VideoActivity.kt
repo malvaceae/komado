@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.keepScreenOn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.network.DeviceAuthenticationRejected
 import me.mallows.komado.network.HostCatalogUnavailableException
 import me.mallows.komado.network.HostPermissionException
@@ -1353,13 +1352,6 @@ class VideoActivity : ComponentActivity() {
         if (value && (!active || !firstFrameShown)) return
         if (remote.fullscreen == value) return
         remote.fullscreen = value
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (value) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
         scheduleWindowResize()
     }
 

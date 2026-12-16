@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -78,7 +79,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.DisplayInfo
 
@@ -206,7 +209,15 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     val keepScreenOn = if (state.videoReady) Modifier.keepScreenOn() else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().then(keepScreenOn)) {
         val screenWidth = maxWidth
-        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0 || imeVisible
+        val density = LocalDensity.current
+        val imeHeight = WindowInsets.ime.getBottom(density)
+        val keyboardOpen = imeHeight > 0 || imeVisible
+        val statusHeight = WindowInsets.systemBarsIgnoringVisibility.getTop(density)
+        val hideStatus = landscape && canSendInput && keyboardOpen &&
+            maxHeight - with(density) { (imeHeight + statusHeight).toDp() } < 48.dp
+        if (state.fullscreen || hideStatus) {
+            HideSystemBars(if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars())
+        }
         // キーボードで映像領域が縮んでも、入力欄のフォーカスを維持する。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
         Scaffold(modifier = Modifier.imePadding(),
@@ -294,21 +305,16 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                   }
               } else if (landscape && !state.fullscreen && !showReturnToMacs) {
                   if (keyboardOpen && state.controlMode && !showRecovery) {
-                      BoxWithConstraints(Modifier.width((screenWidth * 0.4f).coerceAtMost(280.dp)).fillMaxHeight()) {
-                          val toolbar: @Composable (Modifier) -> Unit = { modifier ->
-                              Row(modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                                  RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
-                                  RemoteShareButtons(state, actions, Modifier, iconOnly = true)
-                                  RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
-                              }
-                          }
+                      BoxWithConstraints(Modifier.fillMaxHeight()) {
                           if (maxHeight < 96.dp) {
-                              Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                                  toolbar(Modifier.weight(1f))
-                                  Box(Modifier.weight(1.5f)) { keyBar() }
+                              val keyWidth = (maxWidth * 0.25f).coerceAtMost(240.dp)
+                              Row(Modifier.widthIn(max = maxWidth * 0.75f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                                  CompactToolbar(state, actions, { more = true }, Modifier.weight(1f, fill = false))
+                                  Box(Modifier.width(keyWidth)) { keyBar() }
                               }
-                          } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                              toolbar(Modifier.fillMaxWidth())
+                          } else Column(Modifier.width((maxWidth * 0.4f).coerceIn(240.dp, 280.dp)).fillMaxHeight(),
+                              verticalArrangement = Arrangement.Center) {
+                              CompactToolbar(state, actions, { more = true }, Modifier.fillMaxWidth())
                               keyBar()
                           }
                       }
@@ -317,16 +323,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                       val labeledButtonHeight = maxOf(48.dp, 32.dp + lineHeight)
                       val requiredHeight = if (showRecovery) labeledButtonHeight else labeledButtonHeight * 2
                       if (maxHeight < requiredHeight) {
-                          Row(Modifier.widthIn(max = maxOf(96.dp, maxWidth / 2)).align(Alignment.CenterEnd),
-                              verticalAlignment = Alignment.CenterVertically) {
-                              RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
-                              if (!showRecovery) {
-                                  Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
-                                      RemoteShareButtons(state, actions, Modifier, iconOnly = true)
-                                  }
-                                  RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier, iconOnly = true)
-                              }
-                          }
+                          CompactToolbar(state, actions, { more = true },
+                              Modifier.widthIn(max = maxOf(96.dp, maxWidth / 2)).align(Alignment.CenterEnd))
                       } else Column(Modifier.width(92.dp).fillMaxHeight()) {
                           Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                               horizontalAlignment = Alignment.CenterHorizontally) {
@@ -455,6 +453,34 @@ private fun RemoteTextButton(label: Int, enabled: Boolean, onClick: () -> Unit, 
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun HideSystemBars(bars: Int) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, bars) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val behavior = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(bars)
+        onDispose {
+            controller.show(bars)
+            controller.systemBarsBehavior = behavior
+        }
+    }
+}
+
+@Composable
+private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenActions, showMore: () -> Unit, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
+        if (!state.ended) {
+            Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
+                RemoteShareButtons(state, actions, Modifier, iconOnly = true)
+            }
+            RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, showMore, Modifier, iconOnly = true)
+        }
     }
 }
 

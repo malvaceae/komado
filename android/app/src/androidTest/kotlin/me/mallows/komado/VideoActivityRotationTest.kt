@@ -158,12 +158,17 @@ class VideoActivityRotationTest {
         compose.onNodeWithText(context.getString(R.string.more)).assertIsDisplayed().performClick()
         val changeTarget = context.getString(R.string.change_target)
         compose.onNodeWithText(changeTarget).assertIsDisplayed()
+        compose.waitUntil(10_000) {
+            var opened = false
+            scenario.onActivity { opened = !it.hasWindowFocus() }
+            opened
+        }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
         openKeyboard(scenario, video)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
-        for (label in listOf(R.string.back, R.string.more)) {
+        for (label in listOf(R.string.back, R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {
             val description = context.getString(label)
             val button = compose.onNode((hasText(description) or hasContentDescription(description)) and hasClickAction())
             button.assertIsDisplayed()
