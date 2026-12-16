@@ -160,7 +160,7 @@ enum FocusedWindow {
         let menuOwner = isMenu ? element(kAXTopLevelUIElementAttribute, of: item) : nil
         let owner: AXUIElement?
         if isMenu {
-            owner = menuOwner ?? {
+            owner = menuOwner ?? windowAncestor(of: item) ?? {
                 let menu = itemRole == kAXMenuRole as String ? item : element(kAXParentAttribute, of: item)
                 return menu.flatMap { expandedPopUpWindow(for: $0, application: application, processID: pid) }
             }()

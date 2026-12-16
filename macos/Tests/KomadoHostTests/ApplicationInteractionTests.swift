@@ -53,7 +53,10 @@ final class ApplicationInteractionTests: DesktopTestCase {
                 if FileManager.default.fileExists(atPath: file) {
                     try? FileManager.default.removeItem(atPath: file)
                     let menu = NSMenu(); let item = menu.addItem(withTitle: "Komado Probe Item", action: #selector(MenuTarget.selected(_:)), keyEquivalent: ""); item.target = target
-                    menu.popUp(positioning: nil, at: NSPoint(x: 110, y: 100), in: view)
+                    let event = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 110, y: 100),
+                                                   modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    NSMenu.popUpContextMenu(menu, with: event, for: view)
                 }
                 let dialogPath = CommandLine.arguments[1] + "/open-dialog"
                 if FileManager.default.fileExists(atPath: dialogPath) {
@@ -125,6 +128,12 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let point = try XCTUnwrap(menuPoint, "Menu item must be topmost")
         let hitProcessID = try XCTUnwrap(FocusedWindow.processID(at: point))
         XCTAssertTrue(ApplicationControlSafety(processID: helper.processIdentifier).permits(hitProcessID: hitProcessID))
+        let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+        let parent = try XCTUnwrap(windows.first { baseline.contains($0.id) && $0.bounds.contains(point) })
+        let surface = ControlSurface.window(WindowControlSafety(target: parent), parent, windows)
+        let windowMapping = try XCTUnwrap(CaptureFrameMapping(frameSize: parent.bounds.size,
+            contentRect: CGRect(origin: .zero, size: parent.bounds.size), pixelsPerSourcePoint: 1))
+        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: windowMapping), .allowed)
         let samplePoint = CGPoint(x: (point.x - display.frame.minX) / display.frame.width,
                                   y: (point.y - display.frame.minY) / display.frame.height)
         var menuVisible = false
