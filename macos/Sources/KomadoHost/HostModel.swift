@@ -625,28 +625,18 @@ final class HostModel: ObservableObject {
 
     private func waitForLaunchedWindow(processID: pid_t) async {
         guard CGPreflightScreenCaptureAccess() else { return }
-        let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let monitor = WindowChangeMonitor(processID: processID) { changes.yield() }
-        monitor.start()
-        changes.yield()
-        let ready = Task {
-            for await _ in updates {
-                guard !Task.isCancelled, sessionActive,
-                      NSRunningApplication(processIdentifier: processID)?.isTerminated == false,
-                      let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
-                else { return }
-                if (try? await WindowCatalog.shareableWindows(for: processID, among: content.windows).isEmpty) == false { return }
-            }
+        let ready = WindowChangeMonitor.watch(processID: processID) { [weak self] in
+            guard self?.sessionActive == true,
+                  NSRunningApplication(processIdentifier: processID)?.isTerminated == false else { return true }
+            guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
+                  let windows = try? await WindowCatalog.shareableWindows(for: processID, among: content.windows) else { return false }
+            return !windows.isEmpty
         }
         let deadline = Task {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             ready.cancel()
         }
-        defer {
-            deadline.cancel()
-            monitor.stop()
-            changes.finish()
-        }
+        defer { deadline.cancel() }
         await withTaskCancellationHandler {
             await ready.value
         } onCancel: {
@@ -959,35 +949,16 @@ final class HostModel: ObservableObject {
     }
 
     private func watchSharedApplication(processID: Int32, id: UUID) {
-        let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observer = WindowChangeMonitor(processID: processID) { changes.yield() }
-        observer.start()
-        changes.yield()
-        applicationWindowWatch = Task { [weak self] in
-            // アクセシビリティ権限がない場合や、アプリが通知を送らない場合もウインドウを確認する。
-            let reconciliation = Task {
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    changes.yield()
-                }
-            }
-            defer {
-                reconciliation.cancel()
-                observer.stop()
-            }
-            for await _ in updates {
-                guard let self, !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false) else { continue }
-                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                guard let windows = try? await WindowCatalog.shareableWindows(for: processID, among: content.windows) else { continue }
-                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
-                let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays)
-                if display != self.captureDisplay {
-                    self.applicationWindowWatch = nil
-                    await self.invalidateCapture(id: id, notifying: display == nil ? .targetUnavailable : .captureChanged)
-                    return
-                }
-            }
+        applicationWindowWatch = WindowChangeMonitor.watch(processID: processID) { [weak self] in
+            guard let self, self.mediaID == id, !self.captureInvalidated else { return true }
+            guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
+                  let windows = try? await WindowCatalog.shareableWindows(for: processID, among: content.windows) else { return false }
+            guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return true }
+            let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays)
+            guard display != self.captureDisplay else { return false }
+            self.applicationWindowWatch = nil
+            await self.invalidateCapture(id: id, notifying: display == nil ? .targetUnavailable : .captureChanged)
+            return true
         }
     }
 
@@ -1145,10 +1116,6 @@ final class HostModel: ObservableObject {
                 case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
                 case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
                 case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
-                case .activeSpaceChanged:
-                    guard self.mediaID == id, !self.captureInvalidated else { return }
-                    do { try await self.capture?.refreshWindowSpace() }
-                    catch { await self.screenConfigurationChanged(id: id, stopped: .failed) }
                 }
             }
         }
@@ -1181,15 +1148,32 @@ final class HostModel: ObservableObject {
         if let connection { Task { await current?.disconnect(sessionID: connection) } }
     }
 
+    private func visibleWindow(_ window: WindowControlSafety, action: PointerInput.Action?,
+                               id: UUID, route: MediaSessionGate) async -> (ControlWindowSnapshot, [ControlWindowSnapshot])? {
+        guard let windows = ControlWindowSnapshot.onScreen() else { return nil }
+        if let current = window.currentTarget(in: windows) { return (current, windows) }
+        // ポインターの移動や文字入力だけで別のデスクトップに切り替えない。
+        guard case .click = action, let selection = mediaTarget?.selectedWindow,
+              let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
+              mediaID == id, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
+        guard let target = content.windows.first(where: selection.matches) else {
+            await invalidateCapture(id: id, notifying: .targetUnavailable)
+            return nil
+        }
+        let raised = try? await FocusedWindow.bringOnScreen(target, windows: content.windows, retained: window.accessibilityElement)
+        guard mediaID == id, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
+        guard let raised, selection.matches(raised), let visible = ControlWindowSnapshot.onScreen(),
+              let current = window.currentTarget(in: visible) else {
+            mediaSession?.notifyInputBlocked(.pointerClick)
+            return nil
+        }
+        return (current, visible)
+    }
+
     private func controlSurface(id: UUID, route: MediaSessionGate, capture: DisplayCapture,
-                                mapping: CaptureFrameMapping?) -> (ControlSurface, CaptureGeometry)? {
+                                mapping: CaptureFrameMapping?, action: PointerInput.Action?) async -> (ControlSurface, CaptureGeometry)? {
         if let window = controlWindow {
-            guard let windows = ControlWindowSnapshot.onScreen() else { return nil }
-            guard let current = window.currentTarget(in: windows) else {
-                route.endCapture()
-                Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
-                return nil
-            }
+            guard let (current, windows) = await visibleWindow(window, action: action, id: id, route: route) else { return nil }
             if current.bounds.size != window.target.bounds.size || capture.needsNewWindowMapping {
                 scheduleWindowRefresh(current, id: id)
             }
@@ -1269,7 +1253,10 @@ final class HostModel: ObservableObject {
         }
 
         let mapping = input.pointer.flatMap { _ in capture.frameMapping }
-        guard let (surface, geometry) = controlSurface(id: id, route: route, capture: capture, mapping: mapping) else {
+        let targetSurface = await controlSurface(id: id, route: route, capture: capture, mapping: mapping,
+                                                 action: mapping == nil ? nil : input.pointer?.action)
+        guard mediaID == id, route.isAllowed else { return }
+        guard let (surface, geometry) = targetSurface else {
             if confirmedText == nil { pointerDispatcher?.cancel() }
             rejectUnfocusedKeyboard(input, route: route, id: id)
             return
@@ -1339,7 +1326,7 @@ final class HostModel: ObservableObject {
             return
         }
         let access = surface.access(at: event.point, for: pointer.action, mapping: mapping)
-        guard access == .allowed, capture.frameMapping == mapping, !capture.needsNewWindowMapping else {
+        guard access == .allowed, capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()
             if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }
             return

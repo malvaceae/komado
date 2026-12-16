@@ -79,9 +79,8 @@ final class DisplayCapture {
     private let windowResolution: (scale: Double, maximumMacroblocks: Int)?
     private var stopped = false
     private var audioOutputAdded = false
-    private var fullscreen: (window: SCWindow, display: SCDisplay)?
+    private var windowWatch: Task<Void, Never>?
     private var usingDisplay = false
-    private var updatingFilter = false
     var hasFrame: Bool { bridge.activeLayout != nil }
     var frameMapping: CaptureFrameMapping? {
         guard let layout = bridge.activeLayout, windowResolution == nil || !layout.changed else { return nil }
@@ -126,30 +125,63 @@ final class DisplayCapture {
         }
         let result = try await start(filter: filter, size: size, source: source, route: route, frameRate: limits.frameRate, audio: audio,
                                      windowResolution: (scale, limits.maximumMacroblocks), onLayoutChanged: onLayoutChanged, onStopped: onStopped)
-        if let display {
-            result.fullscreen = (window, display)
-            result.usingDisplay = window.isOnScreen
-        }
+        result.usingDisplay = display != nil && window.isOnScreen
+        result.watchWindow(window, display: display)
         return result
     }
 
-    func refreshWindowSpace() async throws {
-        guard let (window, display) = fullscreen, !updatingFilter else { return }
-        updatingFilter = true
-        defer { updatingFilter = false }
-        while !stopped, let windows = ControlWindowSnapshot.onScreen() {
-            let visible = windows.contains {
-                $0.id == window.windowID && $0.processID == window.owningApplication?.processID &&
-                    Self.fillsDisplay($0.bounds, on: display.frame, fullscreen: true)
+    private func watchWindow(_ window: SCWindow, display: SCDisplay?) {
+        guard let pid = window.owningApplication?.processID else { return }
+        windowWatch = WindowChangeMonitor.watch(processID: pid) { [weak self] in
+            guard let self, !self.stopped else { return true }
+            if let state = ControlWindowSnapshot.windowState(withID: window.windowID), state.window.processID == pid {
+                guard let display else { return false }
+                do { try await self.refreshWindowSpace(window, on: display, state: state) }
+                catch {
+                    if !Task.isCancelled { self.bridge.captureFailed(.init(error: error)) }
+                    return true
+                }
+                return false
             }
-            guard visible != usingDisplay else { return }
-            let filter = visible ? SCContentFilter(display: display, including: [window])
-                                 : SCContentFilter(desktopIndependentWindow: window)
-            try await Self.captureCompletion(timeoutError: .filterUpdateTimedOut) {
-                stream.updateContentFilter(filter, completionHandler: $0)
-            }
-            usingDisplay = visible
-            try Task.checkCancellation()
+            // 閉じても収録終了の通知が届かず、収録一覧にだけウインドウが残る場合がある。
+            guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
+                  let windows = try? await WindowCatalog.shareableWindows(for: pid, among: content.windows),
+                  !Task.isCancelled else { return false }
+            guard !windows.contains(where: { $0.windowID == window.windowID }) else { return false }
+            self.bridge.captureFailed(.sourceUnavailable)
+            return true
+        }
+    }
+
+    private func includeChildWindows(_ include: Bool) async throws {
+        guard #available(macOS 14.2, *), configuration.includeChildWindows != include else { return }
+        configuration.includeChildWindows = include
+        try await Self.captureCompletion(timeoutError: .filterUpdateTimedOut) {
+            stream.updateConfiguration(configuration, completionHandler: $0)
+        }
+    }
+
+    private func refreshWindowSpace(_ window: SCWindow, on display: SCDisplay,
+                                    state: (window: ControlWindowSnapshot, isOnScreen: Bool)) async throws {
+        let bounds = state.window.bounds
+        let visible = state.isOnScreen && Self.fillsDisplay(bounds, on: display.frame, fullscreen: true)
+        // デスクトップの移動中は親とツールバーが別々に動き、一時的に画面より広く収録される。
+        if !visible {
+            let sameSize = bounds.size == window.frame.size
+            bridge.setFullscreenSize(sameSize ? display.frame.size : nil)
+            // 別デスクトップでは、親だけで画面を覆う場合に非表示のタイトルバーを収録から外す。
+            try await includeChildWindows(!sameSize || window.frame != display.frame)
+        }
+        guard !Task.isCancelled, visible != usingDisplay else { return }
+        let filter = visible ? SCContentFilter(display: display, including: [window])
+                             : SCContentFilter(desktopIndependentWindow: window)
+        try await Self.captureCompletion(timeoutError: .filterUpdateTimedOut) {
+            stream.updateContentFilter(filter, completionHandler: $0)
+        }
+        usingDisplay = visible
+        if visible {
+            bridge.setFullscreenSize(nil)
+            try await includeChildWindows(true)
         }
     }
 
@@ -213,6 +245,8 @@ final class DisplayCapture {
     func stop() async throws {
         guard !stopped else { return }
         stopped = true
+        windowWatch?.cancel()
+        windowWatch = nil
         bridge.deactivate()
         do { try await Self.stopCapture(stream) }
         catch let error as SCStreamError where error.code == .attemptToStopStreamState { }
@@ -320,16 +354,20 @@ struct CaptureLayout {
     private var initial: CaptureFrameMapping?
     private(set) var current: CaptureFrameMapping?
     private(set) var changed = false
+    var fullscreenSize: CGSize?
 
-    mutating func update(_ mapping: CaptureFrameMapping?) {
+    @discardableResult mutating func update(_ mapping: CaptureFrameMapping?) -> Bool {
+        if let fullscreenSize, let mapping, mapping.sourceSize != nil,
+           !mapping.sourceSizeMatches(fullscreenSize) { return false }
         current = mapping
-        guard let mapping else { return }
+        guard let mapping else { return true }
         if let initial {
             // 以前の映像への操作が遅れて届くため、元の寸法に戻っても同じ接続で座標を再利用しない。
-            if mapping != initial { changed = true }
+            if !mapping.hasSameCoordinates(as: initial) { changed = true }
         } else {
             initial = mapping
         }
+        return true
     }
 }
 
@@ -366,6 +404,10 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
     }
     var activeLayout: CaptureLayout? { lock.withLock { active && lastFrame != nil ? layout : nil } }
+
+    func setFullscreenSize(_ size: CGSize?) {
+        lock.withLock { layout.fullscreenSize = size }
+    }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         captureFailed(.init(error: error))
@@ -415,7 +457,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         let layoutChanged = lock.withLock {
             guard active else { return false }
             let changed = layout.current != newMapping || contentScale != scale
-            layout.update(newMapping)
+            guard layout.update(newMapping) else { return false }
             contentScale = scale
             deliver(LKRTCCVPixelBuffer(pixelBuffer: image), at: timestamp)
             return changed
@@ -433,7 +475,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
     }
 
-    private func captureFailed(_ reason: DisplayCapture.StopReason = .failed) {
+    func captureFailed(_ reason: DisplayCapture.StopReason = .failed) {
         let notify = lock.withLock {
             guard active else { return false }
             active = false

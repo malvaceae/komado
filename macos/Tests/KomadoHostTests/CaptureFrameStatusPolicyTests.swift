@@ -14,6 +14,47 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertFalse(DisplayCapture.fillsDisplay(page.insetBy(dx: 10, dy: 0), on: display, fullscreen: true))
     }
 
+    func testSpaceChangesAllowRoundingButRejectShiftedContent() throws {
+        let frame = CGSize(width: 1820, height: 1136)
+        func mapping(_ x: CGFloat) throws -> CaptureFrameMapping {
+            try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect: CGRect(x: x, y: 0, width: 1817.6, height: 1136),
+                                               pixelsPerSourcePoint: 1136.0 / 900))
+        }
+        var layout = CaptureLayout()
+        layout.update(try mapping(1.2))
+        layout.update(try mapping(0))
+        layout.update(try mapping(1.2))
+        XCTAssertFalse(layout.changed)
+        var shifted = CaptureLayout()
+        shifted.update(try mapping(0))
+        shifted.update(try mapping(1.2))
+        shifted.update(try mapping(2))
+        XCTAssertTrue(shifted.changed)
+    }
+
+    func testSpaceAnimationDoesNotReplaceTheLastUsableFullscreenFrame() throws {
+        func mapping(width: CGFloat) throws -> CaptureFrameMapping {
+            let frame = CGSize(width: 1820, height: 1136)
+            let scale = min(frame.width / width, frame.height / 900)
+            return try XCTUnwrap(CaptureFrameMapping(frameSize: frame,
+                contentRect: CGRect(x: 0, y: 0, width: width * scale, height: 900 * scale), pixelsPerSourcePoint: scale))
+        }
+        var layout = CaptureLayout()
+        let initial = try mapping(width: 1440)
+        XCTAssertTrue(layout.update(initial))
+        layout.fullscreenSize = CGSize(width: 1440, height: 900)
+        for width: CGFloat in [1482, 1470] {
+            XCTAssertFalse(layout.update(try mapping(width: width)))
+            XCTAssertEqual(layout.current, initial)
+        }
+        XCTAssertTrue(layout.update(initial))
+        XCTAssertFalse(layout.changed)
+
+        layout.fullscreenSize = nil
+        XCTAssertTrue(layout.update(try mapping(width: 1200)))
+        XCTAssertTrue(layout.changed)
+    }
+
     func testOldFramesCannotProvideCoordinatesAfterMenuOrSheetResizesTheContent() throws {
         let frame = CGSize(width: 1280, height: 720)
         let content = CGRect(origin: .zero, size: frame)

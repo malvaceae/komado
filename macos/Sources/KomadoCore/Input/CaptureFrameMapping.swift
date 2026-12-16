@@ -33,6 +33,18 @@ public struct CaptureFrameMapping: Equatable, Sendable {
                        y: (point.y - content.minY) / content.height)
     }
 
+    public func hasSameCoordinates(as other: Self) -> Bool {
+        if self == other { return true }
+        guard frame == other.frame, let size = sourceSize, let previous = other.sourceSize,
+              size.width.rounded() == previous.width.rounded(),
+              size.height.rounded() == previous.height.rounded() else { return false }
+        // 同じ収録範囲でも、ディスプレイとウインドウの収録では端数の画素を置く側が異なる。
+        let dx = max(abs(content.minX - other.content.minX), abs(content.maxX - other.content.maxX))
+        let dy = max(abs(content.minY - other.content.minY), abs(content.maxY - other.content.maxY))
+        return dx * max(size.width / content.width, previous.width / other.content.width) < 1 &&
+               dy * max(size.height / content.height, previous.height / other.content.height) < 1
+    }
+
     public func sourceSizeMatches(_ size: CGSize) -> Bool {
         guard let sourceSize else { return false }
         // 収録の寸法は出力フレームの画素境界に丸められる。

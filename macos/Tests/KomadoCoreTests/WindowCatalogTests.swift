@@ -20,6 +20,24 @@ final class WindowTitleTests: XCTestCase {
     }
 }
 
+final class WindowChangeMonitorTests: XCTestCase {
+    @MainActor
+    func testWorkspaceChangesNotifyUntilStopped() {
+        let changes = expectation(description: "Workspace changes")
+        changes.expectedFulfillmentCount = 2
+        changes.assertForOverFulfill = true
+        let monitor = WindowChangeMonitor(processID: 0) { changes.fulfill() }
+        let center = NSWorkspace.shared.notificationCenter
+        monitor.start()
+        center.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        monitor.stop()
+        center.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        wait(for: [changes], timeout: 1)
+    }
+}
+
 final class WindowCatalogTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()

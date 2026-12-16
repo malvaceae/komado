@@ -26,6 +26,7 @@ public final class WindowChangeMonitor {
     private let onChange: @Sendable () -> Void
     private let lifetime = Lifetime()
     private var applicationObservation: NSKeyValueObservation?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var registrations: [pid_t: Registration] = [:]
     private var pending: Set<pid_t> = []
     private var running: Set<pid_t> = []
@@ -36,8 +37,37 @@ public final class WindowChangeMonitor {
         self.onChange = onChange
     }
 
+    public static func watch(processID: pid_t, until finished: @escaping @MainActor () async -> Bool) -> Task<Void, Never> {
+        Task {
+            let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let monitor = WindowChangeMonitor(processID: processID) { changes.yield() }
+            monitor.start()
+            changes.yield()
+            // アクセシビリティ権限がない場合や、アプリが通知を送らない場合もウインドウを確認する。
+            let reconciliation = Task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    changes.yield()
+                }
+            }
+            defer {
+                reconciliation.cancel()
+                monitor.stop()
+            }
+            for await _ in updates {
+                guard !Task.isCancelled else { return }
+                if await finished() { return }
+            }
+        }
+    }
+
     public func start() {
-        guard !stopped, AXIsProcessTrusted() else { return }
+        guard !stopped, workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: nil) { [onChange] _ in onChange() })
+        }
+        guard AXIsProcessTrusted() else { return }
         applicationObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.reconcile() }
         }
@@ -47,6 +77,9 @@ public final class WindowChangeMonitor {
     public func stop() {
         stopped = true
         lifetime.stop()
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+        workspaceObservers.removeAll()
         applicationObservation?.invalidate()
         applicationObservation = nil
         for registration in registrations.values {

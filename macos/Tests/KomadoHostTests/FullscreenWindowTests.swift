@@ -124,6 +124,15 @@ final class FullscreenWindowTests: DesktopTestCase {
             let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: nil) { _ in
                 MainActor.assumeIsolated { marker.record("full") }
             }
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
+                guard FileManager.default.fileExists(atPath: CommandLine.arguments[1] + "/background") else { return }
+                timer.invalidate()
+                MainActor.assumeIsolated {
+                    marker.color = .green
+                    marker.needsDisplay = true
+                    window.display()
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { window.toggleFullScreen(nil) }
             app.run(); NotificationCenter.default.removeObserver(observer)
             """, directory.path]
@@ -207,7 +216,7 @@ final class FullscreenWindowTests: DesktopTestCase {
         let current = try XCTUnwrap(safety.currentTarget(in: windows))
         let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: mapping, windows: windows))
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: bounds))
-        func clickMarker(_ marker: WindowMarkerRenderer, name: String, sequence: UInt64) throws {
+        func clickMarker(_ marker: WindowMarkerRenderer, mapping: CaptureFrameMapping, name: String, sequence: UInt64) throws {
             let location = try XCTUnwrap(marker.point)
             let click = PointerInput(sequence: sequence, captureRevision: 1,
                                      x: UInt32((location.x * 1_000_000).rounded()), y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
@@ -216,12 +225,12 @@ final class FullscreenWindowTests: DesktopTestCase {
             let point = event.point
             let expected = try JSONDecoder().decode([CGFloat].self, from: Data(contentsOf: directory.appendingPathComponent(name)))
             guard expected.count == 2, abs(point.x - expected[0]) <= 1, abs(point.y - expected[1]) <= 1 else {
-                return XCTFail("Marker and click positions differ by more than a point")
+                return XCTFail("Click \(sequence) at \(point) missed the marker at \(expected)")
             }
             let latest = try XCTUnwrap(ControlWindowSnapshot.onScreen())
             let surface = ControlSurface.window(safety, try XCTUnwrap(safety.currentTarget(in: latest)), latest)
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
-                  capture.frameMapping == mapping,
+                  capture.frameMapping?.hasSameCoordinates(as: mapping) == true,
                   surface.access(at: point, for: click.action, mapping: mapping) == .allowed else {
                 return XCTFail("The test button is not the active click target")
             }
@@ -229,7 +238,7 @@ final class FullscreenWindowTests: DesktopTestCase {
             XCTAssertTrue(dispatcher.send(event))
             input.didClick()
         }
-        try clickMarker(marker, name: "full", sequence: 1)
+        try clickMarker(marker, mapping: mapping, name: "full", sequence: 1)
         try await waitForMarker("clicked", seconds: 3)
         if #available(macOS 14.2, *) {
             try await waitForMarker("sheet")
@@ -241,7 +250,7 @@ final class FullscreenWindowTests: DesktopTestCase {
                 if sheet.point != nil { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            try clickMarker(sheet, name: "sheet", sequence: 2)
+            try clickMarker(sheet, mapping: mapping, name: "sheet", sequence: 2)
             try await waitForMarker("closed", seconds: 3)
         }
 
@@ -259,15 +268,40 @@ final class FullscreenWindowTests: DesktopTestCase {
         XCTAssertEqual(activatedNormal.windowID, normalID)
         XCTAssertTrue(activatedNormal.isOnScreen)
         XCTAssertEqual(FocusedWindow.snapshot()?.bounds, activatedNormal.frame)
-        try await capture.refreshWindowSpace()
-        let background = WindowMarkerRenderer()
+        let inactive = try XCTUnwrap(ControlWindowSnapshot.windowState(withID: id))
+        XCTAssertFalse(inactive.isOnScreen)
+        let background = WindowMarkerRenderer(green: true)
         track.add(background)
         defer { track.remove(background) }
+        try Data().write(to: directory.appendingPathComponent("background"))
         for _ in 0..<50 {
             try input.check()
             if background.point != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertNotNil(background.point)
+        let backgroundMapping = try XCTUnwrap(capture.frameMapping)
+        XCTAssertTrue(backgroundMapping.hasSameCoordinates(as: mapping))
+        try input.check()
+        let updated = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+        let hidden = try XCTUnwrap(updated.windows.first { $0.windowID == id })
+        XCTAssertFalse(hidden.isOnScreen)
+        let returned = try await FocusedWindow.bringOnScreen(hidden, windows: updated.windows, retained: safety.accessibilityElement)
+        XCTAssertEqual(returned?.windowID, id)
+        let visible = try XCTUnwrap(ControlWindowSnapshot.windowState(withID: id))
+        XCTAssertTrue(visible.isOnScreen)
+        let foreground = WindowMarkerRenderer(green: true)
+        track.add(foreground)
+        defer { track.remove(foreground) }
+        for _ in 0..<50 {
+            try input.check()
+            if foreground.point != nil, let windows = ControlWindowSnapshot.onScreen(),
+               safety.currentTarget(in: windows) != nil, capture.frameMapping == mapping { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("clicked"))
+        XCTAssertNotNil(foreground.point)
+        try clickMarker(background, mapping: backgroundMapping, name: "full", sequence: 3)
+        try await waitForMarker("clicked", seconds: 3)
     }
 }

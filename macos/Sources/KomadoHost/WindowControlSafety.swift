@@ -31,10 +31,14 @@ extension ControlWindowSnapshot {
     }
 
     static func window(withID id: CGWindowID) -> ControlWindowSnapshot? {
+        windowState(withID: id)?.window
+    }
+
+    static func windowState(withID id: CGWindowID) -> (window: ControlWindowSnapshot, isOnScreen: Bool)? {
         guard id != kCGNullWindowID,
               let descriptions = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
               let info = descriptions.first, let hit = Self(info: info), hit.id == id else { return nil }
-        return hit
+        return (hit, info[kCGWindowIsOnscreen as String] as? Bool == true)
     }
 
     private init?(info: [String: Any]) {
