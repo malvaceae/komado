@@ -120,10 +120,16 @@ class SpecialKeyBarTest {
         waitForKeyboard(true)
         if (landscape) {
             val escape = compose.onNodeWithText("Esc")
-            compose.waitUntil(10_000) { video.getUnclippedBoundsInRoot().bottom <= escape.getUnclippedBoundsInRoot().top }
+            compose.waitUntil(10_000) {
+                val frame = video.getUnclippedBoundsInRoot()
+                val keys = escape.getUnclippedBoundsInRoot()
+                frame.bottom - frame.top >= 32.dp && frame.right - frame.left >= 48.dp &&
+                    (frame.bottom <= keys.top || frame.right <= keys.left)
+            }
             escape.assertIsDisplayed()
             command().assertIsDisplayed()
-            shift().assertIsDisplayed()
+            val lastKey = shift().performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(lastKey.size.width.toFloat(), lastKey.boundsInRoot.width, 1f)
         }
         pressCommand()
         command().assertIsSelected()
