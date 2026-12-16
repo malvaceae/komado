@@ -70,6 +70,24 @@ final class DeviceAuthenticationCoordinatorTests: XCTestCase {
         XCTAssertNil(unavailable)
     }
 
+    func testReplacingTheKeyDuringAuthenticationRejectsTheOriginalSignature() async throws {
+        let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
+        defer { clean(service) }
+        let registry = PairedDeviceRegistry(service: service)
+        let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
+        let key = P256.Signing.PrivateKey()
+        let device = PairedDevice(id: UUID(), name: "Android", publicKeyDER: key.publicKey.derRepresentation)
+        try registry.add(device)
+        let session = UUID()
+        let issued = try await auth.issue(sessionID: session, deviceID: device.id)
+        let signed = try signature(key, XCTUnwrap(issued))
+        XCTAssertTrue(try registry.remove(id: device.id))
+        try registry.add(PairedDevice(id: device.id, name: device.name,
+                                      publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation))
+        let result = try await auth.authenticate(sessionID: session, signatureDER: signed)
+        XCTAssertNil(result)
+    }
+
     func testExpiryAndExternalRemovalAreRejected() async throws {
         let service = "me.mallows.komado.test.auth.\(UUID().uuidString)"
         defer { clean(service) }

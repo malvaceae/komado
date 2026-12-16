@@ -56,17 +56,6 @@ public actor DeviceAuthenticationCoordinator {
             await challenges.invalidate(sessionID: id)
             return nil
         }
-        do {
-            guard try registry.find(id: deviceID) == device else {
-                attempts.removeValue(forKey: sessionID)
-                await challenges.invalidate(sessionID: id)
-                return nil
-            }
-        } catch {
-            attempts.removeValue(forKey: sessionID)
-            await challenges.invalidate(sessionID: id)
-            throw error
-        }
         attempts[sessionID]?.phase = .awaitingSignature
         return challenge
     }
