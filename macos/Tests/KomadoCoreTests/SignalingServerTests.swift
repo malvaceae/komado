@@ -126,8 +126,11 @@ private final class ServerTestPeer: @unchecked Sendable {
     func receiveWatchMessage() async throws -> SignalMessage {
         while true {
             let message = try await receive()
-            guard case let .applicationIconResult(id, _) = message else { return message }
-            windowIconIDs.append(id)
+            switch message {
+            case .applicationIconResult(let id, _): windowIconIDs.append(id)
+            case .windowPing: try await send(.windowPong)
+            default: return message
+            }
         }
     }
 

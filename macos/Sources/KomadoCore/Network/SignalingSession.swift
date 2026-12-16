@@ -43,6 +43,8 @@ actor SignalingSession {
     private var watchingWindows: Bool { windowWatchID != nil }
     private var changedWindows: [WindowSelection]?
     private var windowWatchReady = false
+    private var awaitingWindowPong = false
+    private var windowWatchDeadline = ContinuousClock.now
     private var windowIconDelivery: Task<Void, Never>?
     private var sentWindowIcons: [Int32: String] = [:]
     private var windowMonitor: WindowChangeMonitor?
@@ -246,6 +248,11 @@ actor SignalingSession {
                     guard await checkSession() else { return }
                     if watchingWindows {
                         switch message {
+                        case .windowPong where awaitingWindowPong:
+                            awaitingWindowPong = false
+                            windowWatchDeadline = .now + .seconds(10)
+                            receive()
+                            return
                         case .listWindows, .stopWatchingWindows: break
                         default: await close(); return
                         }
@@ -380,8 +387,11 @@ actor SignalingSession {
                         windowWatchReady = true
                         sendWindowIcons(for: windows)
                         if changedWindows != nil { try await notifyWindowsChanged() }
+                        awaitingWindowPong = false
+                        windowWatchDeadline = .now + .seconds(10)
                         windowReconciliation = Task { [weak self] in
                             while !Task.isCancelled {
+                                await self?.checkWindowWatch()
                                 await self?.reconcileWindows()
                                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                             }
@@ -584,9 +594,22 @@ actor SignalingSession {
         await reconcileWindows()
     }
 
+    private func checkWindowWatch() async {
+        // 仮想回線や中継機器が端末との切断後もTCP接続を維持することがある。
+        guard !closed, watchingWindows, ContinuousClock.now >= windowWatchDeadline else { return }
+        guard !awaitingWindowPong else { await close(); return }
+        awaitingWindowPong = true
+        windowWatchDeadline = .now + .seconds(20)
+        do { try sendWindowEvent(.windowPing) } catch { await close() }
+    }
+
     private func notifyWindowsChanged() async throws {
         guard await checkSession(), watchingWindows, changedWindows != nil else { return }
-        let message = try SignalFrame.encode(SignalMessage.windowsChanged.encode())
+        try sendWindowEvent(.windowsChanged)
+    }
+
+    private func sendWindowEvent(_ event: SignalMessage) throws {
+        let message = try SignalFrame.encode(event.encode())
         connection.send(content: message, completion: .contentProcessed { [weak self] error in
             if error != nil { Task { await self?.close() } }
         })

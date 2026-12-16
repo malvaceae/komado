@@ -321,7 +321,8 @@
     },
     {
       "type": "array",
-      "prefixItems": [{ "const": "1" }, { "enum": ["window.watch", "window.watching", "window.changed", "window.watch.stop", "window.watch.stopped"] }],
+      "description": "While watching windows the host sends window.ping and the client answers window.pong. A pending watch stop replaces the reply.",
+      "prefixItems": [{ "const": "1" }, { "enum": ["window.watch", "window.watching", "window.ping", "window.pong", "window.changed", "window.watch.stop", "window.watch.stopped"] }],
       "minItems": 2, "maxItems": 2, "items": false
     },
     {

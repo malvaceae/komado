@@ -272,6 +272,7 @@ class AuthenticatedHostConnection private constructor(
         private var stopped = false
         private var started = false
         private var busy = false
+        private val watchWriter = Any()
         private var stopSent = false
         private var stopDeadline: ScheduledFuture<*>? = null
 
@@ -287,7 +288,7 @@ class AuthenticatedHostConnection private constructor(
             if (stopSent) return
             stopSent = true
             Thread({
-                try { send(socket, SignalMessage.StopWatchingWindows) }
+                try { synchronized(watchWriter) { send(socket, SignalMessage.StopWatchingWindows) } }
                 catch (_: Exception) { runCatching { close() } }
             }, "komado-window-watch-stop").apply { isDaemon = true; start() }
         }
@@ -295,8 +296,13 @@ class AuthenticatedHostConnection private constructor(
         private fun receiveWatchMessage(): SignalMessage {
             while (true) {
                 val message = receive(socket)
-                if (message !is SignalMessage.ApplicationIconResult) return message
-                if (!synchronized(lock) { stopped }) onIcon(message.id, message.data)
+                when (message) {
+                    SignalMessage.WindowPing -> synchronized(watchWriter) {
+                        if (!synchronized(lock) { stopped }) send(socket, SignalMessage.WindowPong)
+                    }
+                    is SignalMessage.ApplicationIconResult -> if (!synchronized(lock) { stopped }) onIcon(message.id, message.data)
+                    else -> return message
+                }
             }
         }
 
@@ -307,7 +313,7 @@ class AuthenticatedHostConnection private constructor(
                     if (closed || mediaState != MediaState.IDLE || listedWindows == null) throw IOException("Unexpected signaling state")
                     val oldTimeout = socket.soTimeout
                     try {
-                        socket.soTimeout = 0
+                        socket.soTimeout = HANDSHAKE_TIMEOUT_SECONDS.toInt() * 1000
                         synchronized(lock) {
                             if (stopped) return
                             send(socket, SignalMessage.WatchWindows)

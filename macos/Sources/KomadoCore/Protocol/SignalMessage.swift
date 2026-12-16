@@ -72,7 +72,7 @@ public enum SignalMessage: Equatable, Sendable {
     case displays([DisplayInfo])
     case listWindows(UInt16)
     case windows(next: UInt16, values: [WindowInfo])
-    case watchWindows, windowsWatching, windowsChanged, stopWatchingWindows, windowsWatchStopped
+    case watchWindows, windowsWatching, windowPing, windowPong, windowsChanged, stopWatchingWindows, windowsWatchStopped
     case listApplications(UInt16)
     case applications(next: UInt16, values: [ApplicationInfo])
     case applicationIcon(UInt32)
@@ -165,11 +165,13 @@ public enum SignalMessage: Equatable, Sendable {
         case "window.list":
             guard fields.count == 3, let offset = nonnegativeInteger(fields[2], max: 65_535) else { throw MessageError.invalid }
             return .listWindows(UInt16(offset))
-        case "window.watch", "window.watching", "window.changed", "window.watch.stop", "window.watch.stopped":
+        case "window.watch", "window.watching", "window.ping", "window.pong", "window.changed", "window.watch.stop", "window.watch.stopped":
             guard fields.count == 2 else { throw MessageError.invalid }
             switch fields[1] {
             case "window.watch": return .watchWindows
             case "window.watching": return .windowsWatching
+            case "window.ping": return .windowPing
+            case "window.pong": return .windowPong
             case "window.changed": return .windowsChanged
             case "window.watch.stop": return .stopWatchingWindows
             default: return .windowsWatchStopped
@@ -326,6 +328,8 @@ public enum SignalMessage: Equatable, Sendable {
             fields = ["1", "window.list", String(offset)]
         case .watchWindows: fields = ["1", "window.watch"]
         case .windowsWatching: fields = ["1", "window.watching"]
+        case .windowPing: fields = ["1", "window.ping"]
+        case .windowPong: fields = ["1", "window.pong"]
         case .windowsChanged: fields = ["1", "window.changed"]
         case .stopWatchingWindows: fields = ["1", "window.watch.stop"]
         case .windowsWatchStopped: fields = ["1", "window.watch.stopped"]

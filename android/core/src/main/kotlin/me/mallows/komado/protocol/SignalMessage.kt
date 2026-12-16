@@ -35,6 +35,8 @@ sealed interface SignalMessage {
     data class Windows(val next: Int, val values: List<WindowInfo>) : SignalMessage
     data object WatchWindows : SignalMessage
     data object WindowsWatching : SignalMessage
+    data object WindowPing : SignalMessage
+    data object WindowPong : SignalMessage
     data object WindowsChanged : SignalMessage
     data object StopWatchingWindows : SignalMessage
     data object WindowsWatchStopped : SignalMessage
@@ -137,11 +139,13 @@ object SignalMessageCodec {
                     if (fields.size != 3) throw MessageException()
                     SignalMessage.ListWindows(nonnegativeInteger(fields[2], 65_535).toInt())
                 }
-                "window.watch", "window.watching", "window.changed", "window.watch.stop", "window.watch.stopped" -> {
+                "window.watch", "window.watching", "window.ping", "window.pong", "window.changed", "window.watch.stop", "window.watch.stopped" -> {
                     if (fields.size != 2) throw MessageException()
                     when (fields[1]) {
                         "window.watch" -> SignalMessage.WatchWindows
                         "window.watching" -> SignalMessage.WindowsWatching
+                        "window.ping" -> SignalMessage.WindowPing
+                        "window.pong" -> SignalMessage.WindowPong
                         "window.changed" -> SignalMessage.WindowsChanged
                         "window.watch.stop" -> SignalMessage.StopWatchingWindows
                         else -> SignalMessage.WindowsWatchStopped
@@ -321,6 +325,8 @@ object SignalMessageCodec {
             is SignalMessage.ListWindows -> listOf("1", "window.list", message.offset.toString())
             SignalMessage.WatchWindows -> listOf("1", "window.watch")
             SignalMessage.WindowsWatching -> listOf("1", "window.watching")
+            SignalMessage.WindowPing -> listOf("1", "window.ping")
+            SignalMessage.WindowPong -> listOf("1", "window.pong")
             SignalMessage.WindowsChanged -> listOf("1", "window.changed")
             SignalMessage.StopWatchingWindows -> listOf("1", "window.watch.stop")
             SignalMessage.WindowsWatchStopped -> listOf("1", "window.watch.stopped")
