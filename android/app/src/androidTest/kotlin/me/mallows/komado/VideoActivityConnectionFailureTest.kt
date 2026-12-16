@@ -369,11 +369,19 @@ class VideoActivityConnectionFailureTest {
                         }
                     }
                 }
-                ActivityScenario.launch<VideoActivity>(intent(host)).use {
+                ActivityScenario.launch<VideoActivity>(intent(host)).use { scenario ->
                     assertTrue(requested.await(10, TimeUnit.SECONDS))
+                    compose.waitUntil(5_000) {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        focused
+                    }
                     InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     val failure = hasText(context.getString(R.string.mac_capture_failed))
-                    compose.waitUntil(10_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(10_000) {
+                        if (request.isDone) request.get()
+                        compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty()
+                    }
                     compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
                     compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
                     val desktop = hasText(context.getString(R.string.open_desktop)) and hasClickAction()
