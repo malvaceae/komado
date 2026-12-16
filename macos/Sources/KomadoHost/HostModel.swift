@@ -230,13 +230,17 @@ final class HostModel: ObservableObject {
 
     func refresh() {
         refreshPermissions()
+        guard !running else { return }
         do {
             fingerprint = try identityStore.load().map { Self.format($0.fingerprintSHA256, separator: ":") }
-            identityError = false
+            identityError = try fingerprint == nil && !registry.isEmpty()
         } catch {
             fingerprint = nil
             identityError = true
         }
+    }
+
+    func refreshDevices() {
         do {
             let snapshot = try registry.load()
             devices = snapshot.devices
@@ -247,7 +251,6 @@ final class HostModel: ObservableObject {
             hasInvalidDevices = false
             devicesError = true
         }
-        if fingerprint == nil && (!devices.isEmpty || devicesError || hasInvalidDevices) { identityError = true }
     }
 
     func refreshPermissions() {
@@ -271,7 +274,7 @@ final class HostModel: ObservableObject {
     func createIdentity() {
         guard !busy else { return }
         do {
-            guard try registry.load().isEmpty else { identityError = true; return }
+            guard try registry.isEmpty() else { identityError = true; return }
             let identity = try identityStore.create()
             fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             identityError = false
@@ -285,7 +288,10 @@ final class HostModel: ObservableObject {
         busy = true
         defer { busy = false }
         await stop()
-        defer { refresh() }
+        defer {
+            refresh()
+            refreshDevices()
+        }
         do { try registry.removeAll() }
         catch { self.error = .pairingReset; return }
         do {
@@ -310,6 +316,8 @@ final class HostModel: ObservableObject {
                 error = .identityMissing
                 return
             }
+            fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
+            identityError = false
             restoreListening = true
             settings.set(true, forKey: Self.restoreListeningKey)
             listenerState = .starting
@@ -373,7 +381,6 @@ final class HostModel: ObservableObject {
         peer?.close()
         await cleanup?.value
         if let invitationCleanup { await invitationCleanup.value }
-        refresh()
     }
 
     func disconnectDevice(notifying notice: SignalMessage = .sessionEnded(.hostStopped)) async {
@@ -469,7 +476,7 @@ final class HostModel: ObservableObject {
         } catch {
             self.error = .deviceRemoval
         }
-        refresh()
+        refreshDevices()
     }
 
     func remove(_ device: PairedDevice) async {
@@ -486,7 +493,7 @@ final class HostModel: ObservableObject {
             if let server { _ = try await server.removeDevice(id: device.id) }
             else { _ = try await authentication.removeDevice(id: device.id) }
             if error == .deviceRemoval { error = nil }
-            refresh()
+            devices.removeAll { $0.id == device.id }
         } catch {
             self.error = .deviceRemoval
         }
@@ -551,8 +558,12 @@ final class HostModel: ObservableObject {
         case let .authenticated(id, device):
             connectedSession = id
             connectedDevice = device
+            if pairingSession == id {
+                devices.removeAll { $0.id == device.id }
+                devices.append(device)
+                devices.sort { $0.id.uuidString < $1.id.uuidString }
+            }
             invalidateInvitation()
-            refresh()
         case let .mediaRequested(id, device, target, resuming):
             let preparation = UUID()
             mediaPreparationID = preparation
@@ -571,7 +582,7 @@ final class HostModel: ObservableObject {
         case let .disconnected(id):
             if pairingSession == id {
                 invalidateInvitation()
-                refresh()
+                refreshDevices()
             }
             if mediaConnection == id { stopMedia(.connectionLost) }
             if connectedSession == id {

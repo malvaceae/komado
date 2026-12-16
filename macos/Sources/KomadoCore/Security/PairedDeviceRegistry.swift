@@ -58,7 +58,13 @@ public struct PairedDeviceRegistry: Sendable {
         public fileprivate(set) var devices: [PairedDevice] = []
         fileprivate var invalidAccounts: [String] = []
         public var hasInvalidDevices: Bool { !invalidAccounts.isEmpty }
-        public var isEmpty: Bool { devices.isEmpty && !hasInvalidDevices }
+    }
+
+    public func isEmpty() throws -> Bool {
+        let status = SecItemCopyMatching(baseQuery() as CFDictionary, nil)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess else { throw RegistryError.keychain(status) }
+        return false
     }
 
     public func load() throws -> Snapshot {

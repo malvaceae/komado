@@ -23,7 +23,7 @@ final class ServerHandshakeTests: XCTestCase {
         let first = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
         let initial = await first.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         guard case let .pairingChallenge(_, challenge) = initial else { return XCTFail("Expected challenge") }
-        XCTAssertTrue(try registry.load().isEmpty)
+        XCTAssertTrue(try registry.isEmpty())
         let result = await first.receive(.proof(try sign(key, challenge)))
         guard case let .accepted(id) = result else { return XCTFail("Expected acceptance") }
         XCTAssertEqual(initial, .pairingChallenge(deviceID: id, challenge))

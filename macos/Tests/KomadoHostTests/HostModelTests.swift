@@ -131,6 +131,9 @@ final class HostModelTests: XCTestCase {
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
         model.refresh()
+        XCTAssertTrue(model.identityError)
+        XCTAssertTrue(model.devices.isEmpty)
+        model.refreshDevices()
         XCTAssertNotEqual(model.displayName(for: first), model.displayName(for: second))
         XCTAssertTrue(model.displayName(for: second).contains(second.id.uuidString.prefix(8)))
         await model.remove(second)
@@ -172,8 +175,12 @@ final class HostModelTests: XCTestCase {
         let model = HostModel(port: .any, identityStore: identity, registry: registry, pairing: pairing, authentication: auth, settings: settings)
         model.refresh()
         XCTAssertTrue(model.identityError)
+        XCTAssertTrue(model.devices.isEmpty)
+        model.refreshDevices()
+        XCTAssertEqual(model.devices, [device])
 
         await model.resetPairing()
+        XCTAssertTrue(model.devices.isEmpty)
         XCTAssertNil(model.error)
         XCTAssertFalse(model.identityError)
         XCTAssertFalse(model.running)

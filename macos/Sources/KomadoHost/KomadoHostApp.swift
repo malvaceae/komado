@@ -21,7 +21,6 @@ struct KomadoHostApp: App {
             if let device = model.connectedDevice { Text(model.displayName(for: device)) }
             Divider()
             Button("Komadoを開く") {
-                model.refresh()
                 openWindow(id: "host")
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -127,7 +126,7 @@ private struct HostView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     switch page {
                     case .overview: overview
-                    case .devices: devices
+                    case .devices: devices.onAppear { model.refreshDevices() }
                     case .settings: settings
                     }
                 }
@@ -313,7 +312,7 @@ private struct HostView: View {
             }
             if model.devicesError {
                 Text("端末情報を読み込めませんでした。").foregroundStyle(.red)
-                Button("再読み込み") { model.refresh() }
+                Button("再読み込み") { model.refreshDevices() }
             } else if model.hasInvalidDevices {
                 Text("一部の端末の登録情報が壊れています。").foregroundStyle(.red)
                 Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)

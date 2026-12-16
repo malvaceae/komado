@@ -11,9 +11,11 @@ final class PairedDeviceRegistryTests: XCTestCase {
         let second = PairedDevice(id: UUID(), name: "Another Android", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         defer { _ = try? registry.remove(id: device.id); _ = try? registry.remove(id: second.id) }
         XCTAssertNil(try registry.find(id: device.id))
+        XCTAssertTrue(try registry.isEmpty())
         XCTAssertEqual(try registry.load().devices, [])
         try registry.add(device)
         XCTAssertEqual(try registry.find(id: device.id), device)
+        XCTAssertFalse(try registry.isEmpty())
         XCTAssertEqual(try registry.load().devices, [device])
         try registry.add(second)
         XCTAssertEqual(Set(try registry.load().devices.map(\.id)), Set([device.id, second.id]))
@@ -45,6 +47,7 @@ final class PairedDeviceRegistryTests: XCTestCase {
                                     kSecValueData as String: Data("invalid".utf8)]
         XCTAssertEqual(SecItemAdd(query as CFDictionary, nil), errSecSuccess)
         defer { _ = try? registry.remove(id: id) }
+        XCTAssertFalse(try registry.isEmpty())
         XCTAssertThrowsError(try registry.find(id: id)) { XCTAssertEqual($0 as? PairedDeviceRegistry.RegistryError, .corruptRecord) }
         let valid = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
         try registry.add(valid)
