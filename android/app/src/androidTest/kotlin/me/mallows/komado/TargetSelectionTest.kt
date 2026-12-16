@@ -2207,9 +2207,12 @@ class TargetSelectionTest {
                         val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                         compose.onNode(keyboard).performClick()
                         compose.waitUntil(5_000) {
-                            var focused = false
-                            scenario.onActivity { focused = it.window.decorView.findFocus() is RemoteKeyboardView }
-                            focused
+                            var visible = false
+                            scenario.onActivity {
+                                val view = it.window.decorView.findFocus() as? RemoteKeyboardView
+                                visible = view?.isKeyboardVisible() == true
+                            }
+                            visible
                         }
                         scenario.onActivity { activity ->
                             val view = activity.window.decorView.findFocus() as RemoteKeyboardView
