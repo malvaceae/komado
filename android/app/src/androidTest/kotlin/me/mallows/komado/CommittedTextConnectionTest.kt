@@ -60,6 +60,26 @@ class CommittedTextConnectionTest {
         }
     }
 
+    @Test fun sendsOnlyStandaloneImeLineBreaksAsEnter() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val keys = mutableListOf<Pair<SpecialKey, Int>>()
+            val texts = mutableListOf<String>()
+            val connection = CommittedTextConnection(View(instrument.targetContext),
+                sendKey = { key, modifiers -> keys.add(key to modifiers) }, send = { texts.add(it) })
+            assertTrue(connection.setComposingText("te", 1))
+            assertTrue(connection.commitText("teh", 1))
+            assertTrue(connection.commitText("\n", 1))
+            assertTrue(connection.commitText("日本語\n", 1))
+            assertTrue(connection.setComposingText("変換中", 1))
+            assertTrue(connection.commitText("\n", 1))
+            assertTrue(connection.finishComposingText())
+            assertEquals(listOf(SpecialKey.ENTER to 0), keys)
+            assertEquals(listOf("teh", "日本語\n", "\n"), texts)
+            connection.closeConnection()
+        }
+    }
+
     @Test fun deletesWholeCodePointNextToComposition() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         instrument.runOnMainSync {

@@ -65,6 +65,8 @@ internal class CommittedTextConnection(private val view: View, private val sendK
         if (closed || text == null) return false
         rawText.reset()
         val value = validateText(text) ?: return false
+        // IMEによってはEnterキーを単独の改行として通知する。
+        if (value == "\n" && !hasComposition()) return sendKey(SpecialKey.ENTER, 0)
         if (value.isNotEmpty() && !send(value)) return false
         if (!super.commitText(text, newCursorPosition)) return false
         clearLocalText()
