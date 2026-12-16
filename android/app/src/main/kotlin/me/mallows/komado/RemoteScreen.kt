@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.draggable2D
+import androidx.compose.foundation.gestures.rememberDraggable2DState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,14 +57,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -75,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
@@ -283,16 +289,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
-                if (state.fullscreen && !keyboardOpen && !shortcutOpen) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.controlMode && !showRecovery) IconButton(onClick = actions.keyboard, enabled = state.available) {
-                            Icon(painterResource(R.drawable.ic_keyboard), contentDescription = stringResource(R.string.keyboard))
-                        }
-                        TextButton(onClick = { actions.fullscreen(false) }) { Text(stringResource(R.string.exit_fullscreen)) }
-                    }
-                }
+                if (state.fullscreen) FullscreenControls(state, actions, hidden = keyboardOpen || shortcutOpen)
               }
               if (landscape && shortcutOpen && !keyboardOpen) {
                   val direction = LocalLayoutDirection.current
@@ -348,6 +345,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
             item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
             item { MoreAction(R.string.change_target, state.videoReady) { more = false; actions.target() } }
+            item { MoreAction(R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
             item { MoreAction(R.string.zoom_in, state.zoomAvailable) { actions.zoom(1) } }
             item { MoreAction(R.string.zoom_out, state.zoomAvailable) { actions.zoom(-1) } }
             item { MoreAction(R.string.zoom_reset, state.zoomAvailable) { actions.zoom(0) } }
@@ -361,7 +359,6 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                 }
             }
             item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
-            item { MoreAction(R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
             item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
         }
     }
@@ -446,6 +443,40 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             dismissButton = { TextButton(onClick = actions.dismissTrackpadSettings) { Text(stringResource(R.string.cancel)) } },
             modifier = dialogModifier,
             properties = dialogProperties)
+    }
+}
+
+@Composable
+private fun FullscreenControls(state: RemoteScreenState, actions: RemoteScreenActions, hidden: Boolean) {
+    var horizontalBias by remember { mutableFloatStateOf(1f) }
+    var verticalBias by remember { mutableFloatStateOf(-1f) }
+    if (hidden) return
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(
+        WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    )) {
+        var size by remember { mutableStateOf(IntSize.Zero) }
+        val drag = rememberDraggable2DState { delta ->
+            val width = constraints.maxWidth - size.width
+            val height = constraints.maxHeight - size.height
+            if (width > 0) horizontalBias = (horizontalBias + 2 * delta.x / width).coerceIn(-1f, 1f)
+            if (height > 0) verticalBias = (verticalBias + 2 * delta.y / height).coerceIn(-1f, 1f)
+        }
+        Surface(
+            modifier = Modifier.align(BiasAbsoluteAlignment(horizontalBias, verticalBias))
+                .onSizeChanged { size = it }.draggable2D(drag),
+            shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { verticalBias = if (verticalBias < 0) 1f else -1f }) {
+                    Icon(painterResource(R.drawable.ic_drag_indicator),
+                        contentDescription = stringResource(if (verticalBias < 0) R.string.move_controls_down else R.string.move_controls_up))
+                }
+                if (state.controlMode && !state.ended) IconButton(onClick = actions.keyboard, enabled = state.available) {
+                    Icon(painterResource(R.drawable.ic_keyboard), contentDescription = stringResource(R.string.keyboard))
+                }
+                TextButton(onClick = { actions.fullscreen(false) }) { Text(stringResource(R.string.exit_fullscreen)) }
+            }
+        }
     }
 }
 

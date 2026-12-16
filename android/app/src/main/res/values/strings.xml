@@ -195,6 +195,8 @@
     <string name="return_to_macs">Macの一覧に戻る</string>
     <string name="fullscreen">全画面表示</string>
     <string name="exit_fullscreen">全画面を終了</string>
+    <string name="move_controls_down">操作バーを下に移動</string>
+    <string name="move_controls_up">操作バーを上に移動</string>
     <string name="change_target">表示対象を変更</string>
     <string name="resize_window_automatically">ウインドウサイズを自動調整</string>
     <string name="switching_target">表示対象を切り替えています…</string>

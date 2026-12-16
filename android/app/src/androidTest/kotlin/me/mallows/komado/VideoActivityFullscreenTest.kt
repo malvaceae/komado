@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.allViews
@@ -140,6 +141,29 @@ class VideoActivityFullscreenTest {
             textNode(R.string.more).assertIsDisplayed()
             compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.height < fullscreenHeight }
             compose.waitUntil(10_000) { displaysTestFrame() }
+        }
+    }
+
+    @Test fun movingFullscreenControlsExposesTheVideoWithoutSendingInput() {
+        val firstInput = CompletableFuture<ByteArray>()
+        withVideoSession(onChannel = { it.nextMessage().thenAccept(firstInput::complete) }) { scenario, _ ->
+            enterFullscreen()
+            compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
+            val bounds = video.fetchSemanticsNode().boundsInWindow
+            val handle = compose.onNodeWithContentDescription(context.getString(R.string.move_controls_down))
+            val start = handle.fetchSemanticsNode().boundsInWindow.center
+            val target = Offset(start.x * 0.8f, bounds.top + bounds.height * 0.45f)
+            handle.performTouchInput { swipe(center, center + (target - start)) }
+            val covered = handle.fetchSemanticsNode().boundsInWindow.center
+            assertTrue((target - covered).getDistance() < bounds.minDimension * 0.1f)
+            handle.performTouchInput { click(center) }
+            val moved = compose.onNodeWithContentDescription(context.getString(R.string.move_controls_up))
+            assertTrue(moved.assertIsDisplayed().fetchSemanticsNode().boundsInWindow.top > bounds.center.y)
+            assertFalse(firstInput.isDone)
+            video.performTouchInput { click(covered - bounds.topLeft) }
+            TestHost.read<PointerClick>(firstInput.get(5, TimeUnit.SECONDS))
+            textNode(R.string.exit_fullscreen).performClick()
+            textNode(R.string.more).assertIsDisplayed()
         }
     }
 
