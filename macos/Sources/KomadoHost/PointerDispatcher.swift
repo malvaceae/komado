@@ -50,7 +50,7 @@ final class PointerDispatcher {
     func send(_ event: Event) -> Bool {
         let input = event.input
         let point = event.point
-        guard accepts(input), trusted(), let source = CGEventSource(stateID: .hidSystemState) else { return false }
+        guard accepts(input), trusted(), let source = CGEventSource(stateID: .privateState) else { return false }
         func mouse(_ type: CGEventType, _ button: CGMouseButton = .left) -> CGEvent? {
             CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
         }

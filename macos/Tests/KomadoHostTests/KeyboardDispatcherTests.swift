@@ -51,7 +51,7 @@ final class KeyboardDispatcherTests: XCTestCase {
         XCTAssertTrue(dispatcher.send(input, captureRevision: 2))
         XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
         XCTAssertEqual(events.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [Int64(kVK_ANSI_C), Int64(kVK_ANSI_C)])
-        XCTAssertEqual(events.map(\.flags), [[.maskCommand, .maskShift], [.maskCommand, .maskShift]])
+        XCTAssertEqual(events.map(\.flags), [[.maskCommand, .maskShift], []])
         XCTAssertFalse(dispatcher.send(input, captureRevision: 2))
         dispatcher.close()
         XCTAssertFalse(dispatcher.send(KeyboardKey(sequence: 2, captureRevision: 2, key: .tab, modifiers: 0),
@@ -72,12 +72,12 @@ final class KeyboardDispatcherTests: XCTestCase {
                 let pair = events.suffix(2)
                 XCTAssertEqual(pair.map(\.type), [.keyDown, .keyUp])
                 XCTAssertEqual(pair.first?.getIntegerValueField(.keyboardEventKeycode), pair.last?.getIntegerValueField(.keyboardEventKeycode))
-                XCTAssertEqual(pair.first?.flags, pair.last?.flags)
                 var expected: CGEventFlags = switch key {
                 case .left, .right, .up, .down: [.maskNumericPad, .maskSecondaryFn]
                 case .keypadenter: [.maskNumericPad]
                 default: []
                 }
+                XCTAssertEqual(pair.last?.flags, expected)
                 if modifiers & 1 != 0 { expected.insert(.maskCommand) }
                 if modifiers & 2 != 0 { expected.insert(.maskAlternate) }
                 if modifiers & 4 != 0 { expected.insert(.maskControl) }

@@ -40,6 +40,7 @@ final class PointerDispatcherTests: XCTestCase {
         XCTAssertTrue(dispatcher.send(click))
         XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp])
         XCTAssertEqual(events.map(\.location), [begin.point, begin.point, click.point, click.point])
+        XCTAssertTrue(events.allSatisfy { $0.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty })
     }
 
     @MainActor
@@ -237,6 +238,7 @@ final class PointerDispatcherTests: XCTestCase {
         XCTAssertTrue(dispatcher.dispatch(scroll, geometry: geometry, mapping: mapping))
         XCTAssertEqual(events.count, 1)
         XCTAssertEqual(events[0].type, .scrollWheel)
+        XCTAssertTrue(events[0].flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty)
         XCTAssertEqual(events[0].location, CGPoint(x: 200, y: 250))
         XCTAssertEqual(events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis1), -20)
         XCTAssertEqual(events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2), 12)

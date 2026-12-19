@@ -50,7 +50,8 @@ final class KeyboardDispatcher {
             }
         }
         down.flags = flags
-        up.flags = flags
+        // HIDへ送ると、キーを離した時点の修飾キーが次のマウス操作にも引き継がれる。
+        up.flags = flags.intersection([.maskNumericPad, .maskSecondaryFn])
         guard trusted(), !closed else { return false }
         self.sequence = sequence
         post(down)
