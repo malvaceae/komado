@@ -12,6 +12,8 @@ import android.view.inputmethod.InputConnection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -305,14 +307,14 @@ class VideoActivityFullscreenTest {
                     }
                     assertTrue(command.fetchSemanticsNode().boundsInWindow.right <= rightEdge + 1)
                     command.performTouchInput { click(center) }
-                    compose.waitUntil(10_000) {
-                        !keyboardVisible() && compose.onAllNodes(hasText("T") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-                    }
+                    command.assertIsSelected()
+                    assertTrue(keyboardVisible())
                     val shortcut = channel.nextMessage()
-                    compose.onNodeWithText("T").performClick()
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_T)
                     val key = TestHost.read<KeyboardKey>(shortcut.get(10, TimeUnit.SECONDS))
                     assertEquals(SpecialKey.T, key.key)
                     assertEquals(1, key.modifiers)
+                    command.assertIsSelected().performClick().assertIsNotSelected()
                     compose.waitUntil(10_000) {
                         keyboardVisible() && compose.onAllNodes(hasText(context.getString(R.string.exit_fullscreen))).fetchSemanticsNodes().isEmpty()
                     }

@@ -150,38 +150,27 @@ internal class RemoteScreenActions(
     val editTrackpadSettings: () -> Unit,
     val saveTrackpadSettings: (TrackpadSettings.Values) -> Unit,
     val dismissTrackpadSettings: () -> Unit,
-    val key: (SpecialKey, Int) -> Boolean,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
-    var modifiers by remember { mutableIntStateOf(0) }
-    var restoreKeyboard by remember { mutableStateOf(false) }
+    val modifiers = keyboard?.modifiers ?: 0
     val canSendInput = state.controlMode && state.available
-    val shortcutOpen = canSendInput && modifiers != 0
     val showRecovery = state.ended
     val showReturnToMacs = state.recoveryAction == RecoveryAction.RETURN_TO_MACS
     val size = LocalWindowInfo.current.containerDpSize
     val landscape = size.width > size.height
     val shortLandscape = size.isShortLandscape
     val root = LocalView.current.rootView
-    var imeVisible by remember(root) { mutableStateOf(false) }
-    DisposableEffect(root) {
+    var imeVisible by remember(root, keyboard) { mutableStateOf(keyboard?.isKeyboardVisible() == true) }
+    DisposableEffect(root, keyboard) {
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             imeVisible = ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         }
         root.viewTreeObserver.addOnGlobalLayoutListener(listener)
         onDispose { if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
-    }
-    fun finishShortcut(restore: Boolean) {
-        modifiers = 0
-        if (restore && restoreKeyboard) keyboard?.showKeyboard()
-        restoreKeyboard = false
-    }
-    LaunchedEffect(canSendInput) {
-        if (!canSendInput) finishShortcut(restore = false)
     }
     LaunchedEffect(keyboard, canSendInput) {
         if (canSendInput) keyboard?.requestFocus()
@@ -189,27 +178,17 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     LaunchedEffect(state.videoReady) {
         if (!state.videoReady) more = false
     }
-    val sendKey: (SpecialKey) -> Unit = { key ->
-        if (actions.key(key, modifiers) && modifiers != 0) finishShortcut(restore = true)
+    val sendShortcutKey: (SpecialKey) -> Unit = { key ->
+        if (keyboard != null && keyboard.modifiers != 0) keyboard.press(key)
     }
-    val sendShortcutKey: (SpecialKey) -> Unit = { key -> if (modifiers != 0) sendKey(key) }
     val keyBar: @Composable () -> Unit = {
-        RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
-            val selected = modifiers xor mask
-            if (selected == 0) {
-                finishShortcut(restore = true)
-            } else {
-                if (modifiers == 0) {
-                    restoreKeyboard = keyboard?.isKeyboardVisible() == true
-                    keyboard?.hideKeyboard()
-                }
-                modifiers = selected
-            }
-        }, onKey = sendKey)
+        if (keyboard != null) RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
+            keyboard.selectModifiers(keyboard.modifiers xor mask)
+        }, onKey = keyboard::press)
     }
     BackHandler {
         when {
-            shortcutOpen -> finishShortcut(restore = true)
+            modifiers != 0 -> keyboard?.selectModifiers(0)
             state.fullscreen -> actions.fullscreen(false)
             else -> actions.back()
         }
@@ -220,9 +199,10 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         val density = LocalDensity.current
         val imeHeight = WindowInsets.ime.getBottom(density)
         val keyboardOpen = imeHeight > 0 || imeVisible
+        val shortcutOpen = canSendInput && modifiers != 0 && !keyboardOpen
         val inputVisible = keyboardOpen || shortcutOpen
         val hideStatus = landscape && canSendInput && keyboardOpen
-        val sideKeys = hideStatus && !shortcutOpen && maxHeight - with(density) { imeHeight.toDp() } < 80.dp
+        val sideKeys = hideStatus && maxHeight - with(density) { imeHeight.toDp() } < 80.dp
         if (state.fullscreen || hideStatus) {
             val bars = if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars()
             HideSystemBars(bars, keyboardOpen)
@@ -252,7 +232,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     if (!landscape && !inputVisible) Text(stringResource(if (state.trackpadEnabled) R.string.trackpad_mode else R.string.direct_touch_mode),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (landscape && keyboardOpen && !state.fullscreen && !shortcutOpen && screenWidth >= 600.dp) {
+                    if (landscape && keyboardOpen && !state.fullscreen && screenWidth >= 600.dp) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { keyBar() }
                             VerticalDivider(Modifier.height(28.dp))
@@ -260,7 +240,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         }
                     } else keyBar()
                 }
-                if (!landscape && shortcutOpen && !keyboardOpen) {
+                if (!landscape && shortcutOpen) {
                     ShortcutKeyboard(landscape = false, onKey = sendShortcutKey)
                 }
                 if (!state.fullscreen && !landscape && !shortcutOpen) {
@@ -287,7 +267,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
               Box(Modifier.weight(1f).fillMaxHeight().background(if (showRecovery) MaterialTheme.colorScheme.surface else Color.Black)) {
                 if (viewport != null && !showRecovery) VideoSurface(renderer, viewport, Modifier.fillMaxSize(), inputVisible)
                 if (!state.videoReady) ConnectionStatus(state, actions.recover, Modifier.align(Alignment.Center))
-                if (canSendInput && keyboardOpen && !shortcutOpen) keyboard?.previewText?.let { text ->
+                if (canSendInput && keyboardOpen) keyboard?.previewText?.let { text ->
                     Text(
                         text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.inverseOnSurface,
                         maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis, textDecoration = TextDecoration.Underline,
@@ -300,7 +280,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
               }
               if (sideKeys) {
                   Box(Modifier.width(minOf(320.dp, screenWidth * 2 / 3)).align(Alignment.CenterVertically)) { keyBar() }
-              } else if (landscape && shortcutOpen && !keyboardOpen) {
+              } else if (landscape && shortcutOpen) {
                   val direction = LocalLayoutDirection.current
                   val width = screenWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
                   ShortcutKeyboard(landscape = true, onKey = sendShortcutKey,

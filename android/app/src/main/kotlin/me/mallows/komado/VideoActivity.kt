@@ -869,7 +869,6 @@ class VideoActivity : ComponentActivity() {
                 remote.trackpadSettings = null
             },
             dismissTrackpadSettings = { remote.trackpadSettings = null },
-            key = ::sendRemoteKey,
         )
         setContent {
             SelectionTheme {
@@ -1365,7 +1364,10 @@ class VideoActivity : ComponentActivity() {
     private fun updateControlAvailability() {
         val available = active && firstFrameShown && captureRevision != null
         remote.available = available && !switching
-        if (!remote.available) keyboard?.hidePreview()
+        if (!remote.available) {
+            keyboard?.hidePreview()
+            keyboard?.selectModifiers(0)
+        }
         remote.videoReady = active && firstFrameShown
         remote.trackpadAvailable = available && remote.controlMode && viewport?.supportsTrackpad() == true
         remote.clipboardAvailable = remote.available && remote.controlMode && media?.pendingClipboardAction == null

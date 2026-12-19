@@ -15,6 +15,7 @@ import me.mallows.komado.protocol.SpecialKey
 internal class CommittedTextConnection(private val view: View, private val sendKey: (SpecialKey, Int) -> Boolean = { _, _ -> false },
                                        private val onTextTooLarge: () -> Unit = {},
                                        private val onCompositionChanged: (CommittedTextConnection) -> Unit = {},
+                                       private val modifiers: () -> Int = { 0 },
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }
     private var closed = false
@@ -54,7 +55,7 @@ internal class CommittedTextConnection(private val view: View, private val sendK
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        if (closed || text == null || validateText(text) == null) return false
+        if (closed || modifiers() != 0 || text == null || validateText(text) == null) return false
         rawText.reset()
         if (!super.setComposingText(text, newCursorPosition)) return false
         edited()
@@ -64,6 +65,12 @@ internal class CommittedTextConnection(private val view: View, private val sendK
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
         if (closed || text == null) return false
         rawText.reset()
+        val selected = modifiers()
+        if (selected != 0) {
+            // 一括確定や貼り付けを複数のショートカットとして実行しない。
+            val chord = HardwareKeyMapper.shortcut(text, selected) ?: return false
+            return sendKey(chord.key, chord.modifiers)
+        }
         val value = validateText(text) ?: return false
         // IMEによってはEnterキーを単独の改行として通知する。
         if (value == "\n" && !hasComposition()) return sendKey(SpecialKey.ENTER, 0)
@@ -102,8 +109,8 @@ internal class CommittedTextConnection(private val view: View, private val sendK
             if (it) edited()
         }
         return when {
-            beforeLength == 1 && afterLength == 0 -> sendKey(SpecialKey.BACKSPACE, 0)
-            beforeLength == 0 && afterLength == 1 -> sendKey(SpecialKey.DELETE, 0)
+            beforeLength == 1 && afterLength == 0 -> sendKey(SpecialKey.BACKSPACE, modifiers())
+            beforeLength == 0 && afterLength == 1 -> sendKey(SpecialKey.DELETE, modifiers())
             else -> false
         }
     }
@@ -119,7 +126,9 @@ internal class CommittedTextConnection(private val view: View, private val sendK
         if (closed) return false
         if (getComposingSpanStart(content) >= 0) return false
         event.committedCharacters()?.let { return commitText(it, 1) }
-        val chord = HardwareKeyMapper.map(event)
+        val selected = modifiers()
+        val chord = HardwareKeyMapper.map(event, selected)
+        if (chord == null && selected != 0) return false
         if (chord == null) return when (event.action) {
             KeyEvent.ACTION_DOWN -> rawText.down(event)
             KeyEvent.ACTION_UP -> rawText.up(event)

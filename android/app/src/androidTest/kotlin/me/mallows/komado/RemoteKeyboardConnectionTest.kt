@@ -2,6 +2,7 @@ package me.mallows.komado
 
 import android.content.res.Configuration
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -17,6 +18,40 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RemoteKeyboardConnectionTest {
+    @Test fun modifierModeSendsSingleKeysAndDoesNotReinterpretPendingComposition() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext,
+                { key, modifiers -> sent.add("$key-$modifiers") }, { text, _ -> sent.add(text) }, requestPreview = { 1L })
+            val editor = EditorInfo()
+            val composing = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertTrue(composing.setComposingText("あ", 1))
+            keyboard.selectModifiers(4)
+            assertEquals(listOf("あ"), sent)
+            assertFalse(composing.commitText("t", 1))
+            val input = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_NULL, editor.inputType)
+            assertFalse(input.setComposingText("t", 1))
+            assertFalse(input.commitText("abc", 1))
+            assertFalse(input.commitText("あ", 1))
+            assertTrue(input.commitText("t", 1))
+            assertTrue(input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+            assertTrue(input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+            keyboard.selectModifiers(5)
+            assertTrue(input.deleteSurroundingText(1, 0))
+            keyboard.selectModifiers(8)
+            assertTrue(input.commitText("b", 1))
+            keyboard.selectModifiers(0)
+            assertFalse(input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C)))
+            val normal = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_CLASS_TEXT, editor.inputType)
+            assertTrue(normal.commitText("日本語", 1))
+            assertEquals(listOf("あ", "T-4", "A-4", "BACKSPACE-5", "B-8", "日本語"), sent)
+            keyboard.close()
+        }
+    }
+
     @Test fun keyboardAllowsConversionAndLineBreaksWithoutRequestingAutocorrection() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

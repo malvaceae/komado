@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
@@ -24,6 +25,8 @@ internal class RemoteKeyboardView(
     private val onTextRejected: () -> Unit = {},
     private val requestPreview: (Long?) -> Long?,
 ) : View(context) {
+    var modifiers by mutableIntStateOf(0)
+        private set
     private var preview by mutableStateOf<CompositionPreview?>(null)
     private var orientation = resources.configuration.orientation
     private var composing: CommittedTextConnection? = null
@@ -55,6 +58,7 @@ internal class RemoteKeyboardView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
+            modifiers = 0
             handledKeys.clear()
             rawText.reset()
             closeConnections()
@@ -65,10 +69,10 @@ internal class RemoteKeyboardView(
         if (closed) return null
         rawText.reset()
         connections.removeAll { it.isClosed }
-        // LatinIMEは複数行指定でも自動修正する。変換中の文字を失わないよう、Macのフォーカス移動でIMEを再起動しない。
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+        outAttrs.inputType = if (modifiers == 0) InputType.TYPE_CLASS_TEXT else InputType.TYPE_NULL
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        if (modifiers != 0) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_FORCE_ASCII
         outAttrs.initialSelStart = 0
         outAttrs.initialSelEnd = 0
         // IMEが接続を作り直した直後は、前の接続からも確定が届く。
@@ -86,13 +90,29 @@ internal class RemoteKeyboardView(
                     preview = null
                 }
             }
-        }) { text ->
+        }, modifiers = { modifiers }) { text ->
             if (draft.text != null && draft.composition == null) {
                 // 入力先を確認できなかった変換は、復帰後の別の欄へ持ち越さない。
                 onTextRejected()
                 true
             } else sendText(text, draft.composition)
         }.also { connections.add(it) }
+    }
+
+    fun selectModifiers(selected: Int) {
+        if (closed || modifiers == selected) return
+        val modeChanged = (modifiers == 0) != (selected == 0)
+        if (modeChanged && !finishComposition()) return
+        modifiers = selected
+        if (modeChanged) {
+            rawText.reset()
+            closeConnections()
+            if (hasFocus()) context.getSystemService(InputMethodManager::class.java).restartInput(this)
+        }
+    }
+
+    fun press(key: SpecialKey) {
+        if (!closed) sendKey(key, modifiers)
     }
 
     fun confirmPreview(sequence: Long) {
@@ -132,8 +152,8 @@ internal class RemoteKeyboardView(
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (closed || connections.any { !it.isClosed && it.hasComposition() }) { rawText.reset(); return super.onKeyDown(keyCode, event) }
-        val chord = HardwareKeyMapper.map(event)
-        if (chord == null) return rawText.down(event) || super.onKeyDown(keyCode, event)
+        val chord = HardwareKeyMapper.map(event, modifiers)
+        if (chord == null) return (modifiers == 0 && rawText.down(event)) || super.onKeyDown(keyCode, event)
         rawText.reset()
         if (!sendKey(chord.key, chord.modifiers)) return false
         handledKeys.add(keyCode)
@@ -151,7 +171,10 @@ internal class RemoteKeyboardView(
             val characters = event.committedCharacters()
             if (characters != null) {
                 rawText.reset()
-                return connections.lastOrNull { !it.isClosed }?.commitText(characters, 1) ?: sendText(characters, null)
+                connections.lastOrNull { !it.isClosed }?.let { return it.commitText(characters, 1) }
+                if (modifiers == 0) return sendText(characters, null)
+                val chord = HardwareKeyMapper.shortcut(characters, modifiers) ?: return false
+                return sendKey(chord.key, chord.modifiers)
             }
         }
         return super.onKeyMultiple(keyCode, repeatCount, event)
@@ -160,6 +183,7 @@ internal class RemoteKeyboardView(
     fun close() {
         if (closed) return
         closed = true
+        modifiers = 0
         handledKeys.clear()
         rawText.reset()
         closeConnections()

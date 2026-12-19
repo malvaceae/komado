@@ -65,6 +65,11 @@ class HardwareKeyMapperTest {
                 val newInput = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
                 assertTrue(newInput.commitText("新しい入力", 1))
                 assertEquals(listOf("新しい入力"), sent)
+                keyboard.selectModifiers(1)
+                val shortcut = requireNotNull(keyboard.onCreateInputConnection(editor))
+                assertTrue(other.requestFocus())
+                assertEquals(0, keyboard.modifiers)
+                assertFalse(shortcut.commitText("t", 1))
                 keyboard.close()
             }
         }
@@ -74,6 +79,8 @@ class HardwareKeyMapperTest {
         fun event(code: Int, meta: Int = 0) = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)
         assertNull(HardwareKeyMapper.map(event(KeyEvent.KEYCODE_A)))
         assertNull(HardwareKeyMapper.map(event(KeyEvent.KEYCODE_A, KeyEvent.META_SHIFT_ON)))
+        assertEquals(HardwareKeyMapper.Chord(SpecialKey.T, 9), HardwareKeyMapper.map(event(KeyEvent.KEYCODE_T, KeyEvent.META_SHIFT_ON), 1))
+        assertEquals(HardwareKeyMapper.Chord(SpecialKey.T, 4), HardwareKeyMapper.map(event(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON), 4))
         assertEquals(HardwareKeyMapper.Chord(SpecialKey.C, 5), HardwareKeyMapper.map(event(KeyEvent.KEYCODE_C, KeyEvent.META_META_ON or KeyEvent.META_CTRL_ON)))
         assertEquals(HardwareKeyMapper.Chord(SpecialKey.DIGIT9, 10), HardwareKeyMapper.map(event(KeyEvent.KEYCODE_9, KeyEvent.META_ALT_ON or KeyEvent.META_SHIFT_ON)))
         assertEquals(HardwareKeyMapper.Chord(SpecialKey.F12, 4), HardwareKeyMapper.map(event(KeyEvent.KEYCODE_F12, KeyEvent.META_CTRL_ON)))

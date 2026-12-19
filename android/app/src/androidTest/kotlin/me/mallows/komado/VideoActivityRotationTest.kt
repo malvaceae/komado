@@ -164,6 +164,8 @@ class VideoActivityRotationTest {
         val before = findVisibleMark(scenario, video)
         val original = video.fetchSemanticsNode().boundsInWindow
         openKeyboard(scenario, video)
+        // システムバーの切り替えで映像の高さが変わると、開始済みのスワイプが中断される。
+        instrumentation.uiAutomation.waitForIdle(500, 5_000)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
         for (label in listOf(R.string.back, R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {

@@ -50,9 +50,9 @@ import java.util.concurrent.TimeUnit
 class SpecialKeyBarTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun shortcutsUseSelectedModifiersOnceAndRestoreTheKeyboard() = verifyShortcuts(landscape = false)
+    @Test fun shortcutsKeepTheKeyboardAndSelectedModifiers() = verifyShortcuts(landscape = false)
 
-    @Test fun landscapeShortcutsKeepVideoVisibleAndRestoreTheKeyboard() = verifyShortcuts(landscape = true)
+    @Test fun landscapeShortcutsKeepVideoVisibleAndSelectedModifiers() = verifyShortcuts(landscape = true)
 
     @Test fun physicalKeysAndFallbackTextUseTheSameChannel() = withVideo(landscape = false) { scenario, channel ->
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -131,47 +131,64 @@ class SpecialKeyBarTest {
             val lastKey = shift().performScrollTo().assertIsDisplayed().fetchSemanticsNode()
             assertEquals(lastKey.size.width.toFloat(), lastKey.boundsInRoot.width, 1f)
         }
-        pressCommand()
-        command().assertIsSelected()
+        fun checkKey(key: SpecialKey, modifiers: Int, sequence: Long, press: () -> Unit) {
+            val message = channel.nextMessage()
+            press()
+            val sent = TestHost.read<KeyboardKey>(message.get(10, TimeUnit.SECONDS))
+            assertEquals(key, sent.key)
+            assertEquals(modifiers, sent.modifiers)
+            assertEquals(sequence, sent.sequence)
+        }
+        val control = compose.onNodeWithContentDescription(context.getString(R.string.modifier_control))
+        control.performScrollTo().performClick().assertIsSelected()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        repeat(2) { index ->
+            checkKey(SpecialKey.T, 4, index + 1L) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_T) }
+            control.assertIsSelected()
+            waitForKeyboard(true)
+            compose.onNode(letter).assertDoesNotExist()
+        }
+        control.performClick().assertIsNotSelected()
+        waitForKeyboard(true)
+        scenario.onActivity { (it.currentFocus as RemoteKeyboardView).hideKeyboard() }
         waitForKeyboard(false)
+        pressCommand()
         compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
         command().assertIsSelected()
         compose.onNode(hasText(";") and hasContentDescription(context.getString(R.string.key_semicolon))).assertExists()
         compose.onNode(hasText("/") and hasContentDescription(context.getString(R.string.key_slash))).assertExists()
         if (videoBeforeShortcut != null) {
+            val originalHeight = videoBeforeShortcut.bottom - videoBeforeShortcut.top
+            // Android 8ではIMEが閉じた後にステータスバーの余白が戻る。
+            compose.waitUntil(5_000) {
+                val frame = video.getUnclippedBoundsInRoot()
+                frame.bottom - frame.top == originalHeight
+            }
             val videoDuringShortcut = video.getUnclippedBoundsInRoot()
             val letterBounds = compose.onNode(letter).getUnclippedBoundsInRoot()
             assertTrue("The shortcut keys should be beside the video", videoDuringShortcut.right <= letterBounds.left)
             val videoHeight = videoDuringShortcut.bottom - videoDuringShortcut.top
-            assertEquals(videoBeforeShortcut.bottom - videoBeforeShortcut.top, videoHeight)
             if (videoHeight >= 176.dp) {
                 val lastRow = compose.onNodeWithText("Space").getUnclippedBoundsInRoot()
                 assertTrue("The last shortcut row should fit", lastRow.bottom <= videoDuringShortcut.bottom + 1.dp)
             }
         }
         shift().performScrollTo().performClick().assertIsSelected()
-        val message = channel.nextMessage()
-        compose.onNode(letter).performClick()
-        val shortcut = TestHost.read<KeyboardKey>(message.get(10, TimeUnit.SECONDS))
-        assertEquals(SpecialKey.T, shortcut.key)
-        assertEquals(9, shortcut.modifiers)
-        assertEquals(1L, shortcut.sequence)
-        command().assertIsNotSelected()
-        shift().assertIsNotSelected()
-        waitForKeyboard(true)
-        pressCommand()
-        waitForKeyboard(false)
+        repeat(2) { index ->
+            checkKey(SpecialKey.T, 9, index + 3L) { compose.onNode(letter).performClick() }
+            command().assertIsSelected()
+            shift().assertIsSelected()
+            compose.onNode(letter).assertIsDisplayed()
+        }
+        shift().performScrollTo().performClick().assertIsNotSelected()
+        checkKey(SpecialKey.T, 1, 5L) { compose.onNode(letter).performClick() }
         pressCommand()
         command().assertIsNotSelected()
         compose.onNode(letter).assertDoesNotExist()
-        waitForKeyboard(true)
-
-        val following = channel.nextMessage()
-        compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
-        val escape = TestHost.read<KeyboardKey>(following.get(10, TimeUnit.SECONDS))
-        assertEquals(SpecialKey.ESCAPE, escape.key)
-        assertEquals(0, escape.modifiers)
-        assertEquals(shortcut.sequence + 1, escape.sequence)
+        waitForKeyboard(false)
+        checkKey(SpecialKey.ESCAPE, 0, 6L) {
+            compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        }
     }
 
     private fun withVideo(landscape: Boolean, verify: (ActivityScenario<VideoActivity>, DataChannel) -> Unit) {
