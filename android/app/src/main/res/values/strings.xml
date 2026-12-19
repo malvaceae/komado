@@ -138,7 +138,7 @@
     <string name="window_restore">復元</string>
     <string name="window_close">閉じる</string>
     <string name="window_action_sent">Macに操作を要求しました。</string>
-    <string name="window_action_failed">操作できませんでした。Macのアクセシビリティ権限とウインドウの状態を確認してください。</string>
+    <string name="window_action_failed">ウインドウを操作できませんでした。</string>
     <string name="window_selection_failed">ウインドウ一覧を取得できませんでした。Macの画面収録の許可とアプリのバージョンを確認してください。</string>
     <string name="capture_catalog_unavailable">Macからアプリ一覧を取得できませんでした。</string>
     <string name="retry_capture_catalog">再読み込み</string>

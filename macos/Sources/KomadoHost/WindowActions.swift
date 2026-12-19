@@ -25,12 +25,13 @@ enum WindowActions {
             guard AXUIElementGetPid(reference.element, &pid) == .success, pid == owner.processID else { return false }
             element = reference.element
         } else {
+            // 同名や無題のウインドウは一覧取得後に位置が入れ替わり得るため、取得時の参照が必要。
             guard let title = window.title, !title.isEmpty,
-                  let candidates = accessibleWindows(of: AXUIElementCreateApplication(owner.processID)),
-                  let named = Self.element(matching: title, application: owner.applicationName, id: window.windowID,
-                                           candidates: candidates.map(WindowCandidate.init),
-                                           windows: windows.filter { $0.owningApplication?.processID == owner.processID }) else { return false }
-            element = named
+                  !windows.contains(where: {
+                      $0.owningApplication?.processID == owner.processID && $0.windowID != window.windowID && $0.title == title
+                  }),
+                  let target = Self.element(for: window, among: windows) else { return false }
+            element = target
         }
         switch action {
         case .minimize, .restore:

@@ -285,7 +285,10 @@ final class WindowActionsTests: DesktopTestCase {
             import AppKit
             let app = NSApplication.shared
             app.setActivationPolicy(.regular)
-            let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 450, height: 300), styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
+            final class Window: NSWindow {
+                override func accessibilityTitle() -> String? { "Komado window action test (CPU)" }
+            }
+            let window = Window(contentRect: NSRect(x: 150, y: 150, width: 450, height: 300), styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = "Komado window action test"
             let hidden = NSWindow(contentRect: NSRect(x: 170, y: 180, width: 250, height: 120),
@@ -311,6 +314,10 @@ final class WindowActionsTests: DesktopTestCase {
         try await Task.sleep(for: .seconds(2))
         var content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
         var window = try XCTUnwrap(content.windows.first { $0.windowID == id && $0.owningApplication?.processID == helper.processIdentifier })
+        let target = try XCTUnwrap(WindowActions.element(for: window, among: content.windows))
+        var title: CFTypeRef?
+        XCTAssertEqual(AXUIElementCopyAttributeValue(target, kAXTitleAttribute as CFString, &title), .success)
+        XCTAssertNotEqual(title as? String, window.title)
         XCTAssertTrue(WindowActions.perform(.minimize, window: window, windows: content.windows))
         for _ in 0..<50 {
             if ControlWindowSnapshot.onScreen()?.contains(where: { $0.id == id }) == false { break }
