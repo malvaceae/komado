@@ -125,7 +125,7 @@ enum FocusedWindow {
             }
             let fieldRole = role(of: field)
             guard fieldRole == kAXTextFieldRole as String || (!sheetOnly && fieldRole == kAXTextAreaRole as String),
-                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly, excludingWebContent: true),
+                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly, forDirectInsertion: true),
                   CFEqual(owner, window) else { return nil }
             var writable: DarwinBoolean = false
             guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
@@ -218,13 +218,13 @@ enum FocusedWindow {
     }
 
     private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false,
-                                       excludingWebContent: Bool = false) -> AXUIElement? {
+                                       forDirectInsertion: Bool = false) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []
         var foundSheet = false
         while visited.insert(current).inserted, let role = role(of: current) {
-            // WebページではAXSelectedTextが成功しても文字が入らないことがあるため、キーイベントで送る。
-            if excludingWebContent && role == "AXWebArea" { return nil }
+            // AXSelectedTextが成功しても、Webページでは文字が入らず、アドレスバーでは候補が更新されないことがある。
+            if forDirectInsertion && (role == "AXWebArea" || role == kAXToolbarRole as String) { return nil }
             if role == kAXPopoverRole as String { return requiresSheet ? nil : element(kAXWindowAttribute, of: current) }
             // 補助ウインドウのコントロールは、AXWindow属性とAXParentでたどり着くウインドウが異なることがある。
             if role == kAXWindowRole as String { return !requiresSheet || foundSheet ? current : nil }

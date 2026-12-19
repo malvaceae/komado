@@ -8,6 +8,16 @@ import XCTest
 final class SystemInputTests: DesktopTestCase {
     @MainActor
     func testWebTextFieldAllowsPreviewButLeavesInsertionToKeyEvents() async throws {
+        try await checkKeyEventInsertion(in: "AXWebArea")
+    }
+
+    @MainActor
+    func testToolbarFieldUsesKeyEventsToTriggerSuggestions() async throws {
+        try await checkKeyEventInsertion(in: kAXToolbarRole as String)
+    }
+
+    @MainActor
+    private func checkKeyEventInsertion(in role: String) async throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility permission is required") }
         let input = try DesktopInput()
         let prior = NSWorkspace.shared.frontmostApplication
@@ -19,10 +29,10 @@ final class SystemInputTests: DesktopTestCase {
             app.setActivationPolicy(.regular)
             let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 300, height: 100),
                                   styleMask: [.titled], backing: .buffered, defer: false)
-            window.title = "Komado Web Input"
+            window.title = "Komado Input"
             let area = NSView(frame: window.contentView!.bounds)
             area.setAccessibilityElement(true)
-            area.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXWebArea"))
+            area.setAccessibilityRole(NSAccessibility.Role(rawValue: "\(role)"))
             window.contentView!.addSubview(area)
             let field = NSTextView(frame: area.bounds)
             area.addSubview(field)
@@ -50,7 +60,7 @@ final class SystemInputTests: DesktopTestCase {
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTFail("Web text field did not receive focus")
+        XCTFail("Text field in \(role) did not receive focus")
     }
 
     @MainActor
