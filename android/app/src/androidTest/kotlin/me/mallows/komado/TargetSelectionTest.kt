@@ -703,7 +703,7 @@ class TargetSelectionTest {
                     val returning = hasText(context.getString(R.string.returning_to_apps))
                     compose.waitUntil(4_000) { compose.onAllNodes(returning).fetchSemanticsNodes().isNotEmpty() }
                     acknowledgeStop.countDown()
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
@@ -780,7 +780,7 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(intent).use screen@{ scenario ->
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     assertTrue(requested.await(10, TimeUnit.SECONDS))
@@ -855,7 +855,7 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     if (entry != PickerEntry.CAPTURE_TIMEOUT) chooseAppsBeforeInput(entry)
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(32_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
                     waitForControls()
@@ -1455,7 +1455,7 @@ class TargetSelectionTest {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(35_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.first_frame_unavailable)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
@@ -2143,7 +2143,7 @@ class TargetSelectionTest {
                         compose.onNodeWithText(context.getString(R.string.target)).performClick()
                         compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                     }
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) {
                         if (task.isDone) task.get()
                         compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty()
@@ -2401,7 +2401,7 @@ class TargetSelectionTest {
                     change.countDown()
                     val label = if (removed) context.getString(R.string.open_desktop) else display.name
                     if (removed) {
-                        val search = hasText(context.getString(R.string.application_search))
+                        val search = hasText(context.getString(R.string.window_search))
                         compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(label).performClick()
                     }
@@ -2560,7 +2560,7 @@ class TargetSelectionTest {
                     assertTrue(zoomedTapReceived.await(10, TimeUnit.SECONDS))
                     drop.countDown()
                     val desktop = context.getString(R.string.open_desktop)
-                    compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.application_search))).fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.window_search))).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(desktop).assertIsDisplayed().performClick()
                     waitForControls()
                     tapVideo()

@@ -115,6 +115,9 @@
     <string name="clear_application_search">検索をクリア</string>
     <string name="search">検索</string>
     <string name="application_search_empty">一致するアプリがありません。</string>
+    <string name="windows">ウインドウ</string>
+    <string name="window_search">ウインドウを検索</string>
+    <string name="window_search_empty">一致するウインドウがありません。</string>
     <string name="application_list_waiting">アプリ一覧を取得中…</string>
     <string name="launch_application">アプリを起動</string>
     <string name="launch_picker_title">起動するアプリを選択</string>
@@ -132,7 +135,7 @@
     <string name="window_action_sent">Macに操作を要求しました。</string>
     <string name="window_action_failed">ウインドウを操作できませんでした。</string>
     <string name="window_selection_failed">ウインドウ一覧を取得できませんでした。Macの画面収録の許可とアプリのバージョンを確認してください。</string>
-    <string name="capture_catalog_unavailable">Macからアプリ一覧を取得できませんでした。</string>
+    <string name="capture_catalog_unavailable">Macから一覧を取得できませんでした。</string>
     <string name="retry_capture_catalog">再読み込み</string>
     <string name="screen_authenticating">Macを認証中…</string>
     <string name="no_available_screens">利用できる画面がありません。</string>

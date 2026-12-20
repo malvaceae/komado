@@ -80,7 +80,7 @@ class VideoActivityConnectionFailureTest {
                     }
                 }
                 ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use { scenario ->
-                    val picker = hasText(context.getString(R.string.application_search))
+                    val picker = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     result.get(15, TimeUnit.SECONDS)
@@ -178,7 +178,7 @@ class VideoActivityConnectionFailureTest {
                     }
                 }
                 ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use {
-                    val picker = hasText(context.getString(R.string.application_search))
+                    val picker = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     val rejected = hasText(context.getString(R.string.host_certificate_untrusted))
@@ -259,7 +259,7 @@ class VideoActivityConnectionFailureTest {
         val authenticating = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val reopened = CountDownLatch(1)
-        val picker = hasText(context.getString(R.string.application_search))
+        val picker = hasText(context.getString(R.string.window_search))
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
             val pairing = host.pairing
@@ -561,7 +561,7 @@ class VideoActivityConnectionFailureTest {
                 }
                 val picker = intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(picker).use {
-                    val search = hasText(context.getString(R.string.application_search))
+                    val search = hasText(context.getString(R.string.window_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     val notice = hasText(context.getString(if (needsPermission) R.string.local_network_connection_failed else R.string.reconnect_waiting))
