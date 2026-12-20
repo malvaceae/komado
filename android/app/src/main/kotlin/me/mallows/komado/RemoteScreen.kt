@@ -124,6 +124,7 @@ internal class RemoteScreenState {
     var trackpadSettings by mutableStateOf<TrackpadSettings.Values?>(null)
     var choosingTarget by mutableStateOf(false)
     var displayPicker by mutableStateOf<DisplayPicker?>(null)
+    var controlHelp by mutableStateOf<List<String>>(emptyList())
 }
 
 internal enum class TargetOption { DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLICATIONS }
@@ -158,6 +159,7 @@ internal class RemoteScreenActions(
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf(false) }
     val modifiers = keyboard?.modifiers ?: 0
     val canSendInput = state.controlMode && state.available
     val showRecovery = state.ended
@@ -329,6 +331,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     MoreSwitch(R.string.resize_window_automatically, state.resizeWindow, state.available, actions.resizeWindow)
                 }
             }
+            if (state.controlMode) item { MoreAction(R.string.control_help, state.controlHelp.isNotEmpty()) { more = false; help = true } }
             item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
             item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
         }
@@ -375,6 +378,16 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             modifier = dialogModifier,
             properties = dialogProperties)
     }
+    if (help && state.controlHelp.isNotEmpty()) AlertDialog(onDismissRequest = { help = false },
+        title = { Text(stringResource(R.string.control_help)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.controlHelp.forEach { Text(it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(R.string.close_dialog)) } },
+        modifier = dialogModifier,
+        properties = dialogProperties)
     state.statisticsMessage?.let { message ->
         val title = stringResource(R.string.statistics_title)
         val close = stringResource(R.string.close_dialog)

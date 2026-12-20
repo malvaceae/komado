@@ -1,6 +1,8 @@
 package me.mallows.komado
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Choreographer
 import android.view.ViewConfiguration
 import androidx.compose.runtime.getValue
@@ -33,6 +35,12 @@ internal class VideoViewportState(context: Context) {
     private var config = ViewConfiguration.get(context)
     private var density = context.resources.displayMetrics.density
     private val choreographer = Choreographer.getInstance()
+    private val handler = Handler(Looper.getMainLooper())
+    // 指を離す前に、右クリックやドラッグになる時点を知らせる。
+    private val longPressReady = Runnable {
+        if (primary != null && !moved && twoFingerMode == TwoFingerMode.NONE && mouseButton == null) onLongPressReady?.invoke()
+    }
+    private var twoFingerDownTime = 0L
     var width by mutableIntStateOf(0)
         private set
     var height by mutableIntStateOf(0)
@@ -67,6 +75,8 @@ internal class VideoViewportState(context: Context) {
     var onVideoDrag: ((PointerDrag.Phase, Float, Float) -> Boolean)? = null
     var onVideoHover: ((Float, Float) -> Unit)? = null
     var onMouseClick: ((Float, Float, PointerClick.Button) -> Unit)? = null
+    var onLongPressReady: (() -> Unit)? = null
+    var onTwoFingerTap: ((Float, Float) -> Unit)? = null
 
     private var pendingHover: Offset? = null
     private var hoverScheduled = false
@@ -271,8 +281,13 @@ internal class VideoViewportState(context: Context) {
             last = change.position
             moved = false
             dragAttempted = false
+            handler.removeCallbacks(longPressReady)
+            if (onLongPressReady != null && onVideoLongPress != null) {
+                handler.postDelayed(longPressReady, ViewConfiguration.getLongPressTimeout().toLong())
+            }
         }
         if (newlyPressed.isNotEmpty() && pressed.size >= 2) {
+            handler.removeCallbacks(longPressReady)
             finishDrag(dragPosition)
             primary = null
             moved = true
@@ -283,6 +298,7 @@ internal class VideoViewportState(context: Context) {
                 previousFocus = initialFocus
                 initialSpan = (pressed[0].position - pressed[1].position).getDistance()
                 previousSpan = initialSpan
+                twoFingerDownTime = newlyPressed.first().uptimeMillis
                 twoFingerMode = TwoFingerMode.PENDING
             } else twoFingerMode = TwoFingerMode.NONE
         }
@@ -346,13 +362,23 @@ internal class VideoViewportState(context: Context) {
                 last = point
             }
         }
-        if (event.changes.any { !it.pressed && it.previousPressed } && pressed.size == 1 && twoFingerMode != TwoFingerMode.NONE) {
+        val lifted = event.changes.filter { !it.pressed && it.previousPressed }
+        // トラックパッドの2本指タップは、macOSのトラックパッドと同じく右クリックにする。
+        if (lifted.isNotEmpty() && pressed.size < 2 && twoFingerMode == TwoFingerMode.PENDING) {
+            val target = cursor
+            if (trackpadMode && target != null && lifted.maxOf { it.uptimeMillis } - twoFingerDownTime < ViewConfiguration.getLongPressTimeout()) {
+                onTwoFingerTap?.invoke(target.x, target.y)
+            }
+            if (pressed.isEmpty()) twoFingerMode = TwoFingerMode.NONE
+        }
+        if (lifted.isNotEmpty() && pressed.size == 1 && twoFingerMode != TwoFingerMode.NONE) {
             twoFingerMode = TwoFingerMode.NONE
             scrollRemainder = Offset.Zero
             if (!trackpadMode) { primary = pressed[0].id; last = pressed[0].position }
             moved = true
         }
         val released = event.changes.firstOrNull { it.id == primary && !it.pressed && it.previousPressed }
+        if (released != null) handler.removeCallbacks(longPressReady)
         if (released != null && pressed.isEmpty()) {
             val point = if (trackpadMode) cursor else released.position
             if (dragging) finishDrag(point ?: dragPosition)
@@ -485,6 +511,7 @@ internal class VideoViewportState(context: Context) {
     }
 
     fun cancelGesture() {
+        handler.removeCallbacks(longPressReady)
         finishDrag(dragPosition)
         primary = null
         mouseButton = null

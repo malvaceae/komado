@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.view.HapticFeedbackConstants
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -232,6 +233,7 @@ class VideoActivity : ComponentActivity() {
             lastVideoTapSent = sendPointerClick(x, y, PointerClick.Button.LEFT)
         }
         viewport?.onVideoLongPress = { x, y -> sendPointerClick(x, y, PointerClick.Button.RIGHT) }
+        viewport?.onTwoFingerTap = { x, y -> sendPointerClick(x, y, PointerClick.Button.RIGHT) }
         viewport?.onMouseClick = { x, y, button -> sendPointerClick(x, y, button) }
         viewport?.onVideoDoubleTap = { x, y ->
             sendPointerClick(x, y, PointerClick.Button.LEFT,
@@ -1510,16 +1512,22 @@ class VideoActivity : ComponentActivity() {
             viewport?.contentDescription = getString(R.string.video_description)
             viewport?.onVideoHover = null
             viewport?.onVideoDrag = null
+            viewport?.onLongPressReady = null
+            remote.controlHelp = emptyList()
             return
         }
         val descriptions = mutableListOf(getString(if (remote.trackpadEnabled) R.string.control_trackpad else R.string.control_tap))
         descriptions.add(getString(R.string.control_double))
         descriptions.add(getString(R.string.control_long_press))
+        if (remote.trackpadEnabled) descriptions.add(getString(R.string.control_two_finger_tap))
         descriptions.add(getString(R.string.control_drag))
         descriptions.add(getString(R.string.control_scroll))
         descriptions.add(getString(R.string.control_hover))
         descriptions.add(getString(R.string.control_zoom))
-        viewport?.contentDescription = descriptions.joinToString("。", postfix = "。")
+        remote.controlHelp = descriptions
+        val surface = getString(if (remote.trackpadEnabled) R.string.trackpad else R.string.video_control_initial_description)
+        viewport?.contentDescription = (listOf(surface) + descriptions).joinToString("。", postfix = "。")
+        viewport?.onLongPressReady = { window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
         viewport?.onVideoHover = { x, y ->
             if (active && firstFrameShown) {
                 val location = viewport?.mapTap(x, y, pointerRevision(), tapMapper)

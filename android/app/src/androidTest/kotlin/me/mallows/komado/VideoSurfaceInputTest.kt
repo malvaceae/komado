@@ -419,6 +419,85 @@ class VideoSurfaceInputTest {
         }
     }
 
+    @Test fun trackpadTwoFingerTapRightClicksAtTheCursor() = withSurface { viewport ->
+        val positions = mutableListOf<Offset>()
+        val secondary = mutableListOf<Offset>()
+        var scrolled = false
+        compose.runOnIdle {
+            viewport.onVideoHover = { x, y -> positions.add(Offset(x, y)) }
+            viewport.onVideoTap = { _, _ -> throw AssertionError("Two fingers became a click") }
+            viewport.onVideoScroll = { _, _, _, _ -> scrolled = true }
+            viewport.onTwoFingerTap = { x, y -> secondary.add(Offset(x, y)) }
+            viewport.setTrackpadMode(true)
+        }
+        compose.waitUntil(5_000) { positions.isNotEmpty() }
+        val cursor = positions.last()
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-60f, 0f))
+            down(1, center + Offset(60f, 0f))
+            advanceEventTime(50)
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(listOf(cursor), secondary) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-60f, 0f))
+            down(1, center + Offset(60f, 0f))
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 20)
+            up(1)
+            up(0)
+        }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-60f, 0f))
+            down(1, center + Offset(60f, 0f))
+            updatePointerBy(0, Offset(0f, -80f))
+            updatePointerBy(1, Offset(0f, -80f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            assertTrue(scrolled)
+            assertEquals(1, secondary.size)
+        }
+        compose.runOnIdle { viewport.setTrackpadMode(false) }
+        compose.onNodeWithContentDescription(label).performTouchInput {
+            down(0, center + Offset(-60f, 0f))
+            down(1, center + Offset(60f, 0f))
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(1, secondary.size) }
+    }
+
+    @Test fun holdingStillAnnouncesTheLongPressBeforeRelease() = withSurface { viewport ->
+        var ready = 0
+        val calls = mutableListOf<String>()
+        compose.runOnIdle {
+            viewport.onLongPressReady = { ready++ }
+            viewport.onVideoTap = { _, _ -> calls.add("tap") }
+            viewport.onVideoLongPress = { _, _ -> calls.add("long") }
+        }
+        val video = compose.onNodeWithContentDescription(label)
+        video.performTouchInput { down(center); up() }
+        Thread.sleep(ViewConfiguration.getLongPressTimeout() + 300L)
+        compose.runOnIdle { assertEquals(0, ready) }
+        video.performTouchInput { down(center) }
+        Thread.sleep(ViewConfiguration.getLongPressTimeout() + 300L)
+        compose.runOnIdle { assertEquals(1, ready) }
+        video.performTouchInput {
+            advanceEventTime(ViewConfiguration.getLongPressTimeout().toLong() + 300)
+            up()
+        }
+        video.performTouchInput { down(center); moveBy(Offset(120f, 0f)) }
+        Thread.sleep(ViewConfiguration.getLongPressTimeout() + 300L)
+        video.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, ready)
+            assertEquals(listOf("tap", "long"), calls)
+        }
+    }
+
     @Test fun trackpadPansAtEdgesAndReachesAllCornersWithoutScrolling() = withSurface { viewport ->
         val taps = mutableListOf<PointerClick>()
         var scrolled = false
