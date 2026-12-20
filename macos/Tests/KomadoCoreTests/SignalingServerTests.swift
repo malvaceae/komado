@@ -190,7 +190,6 @@ final class SignalingServerTests: XCTestCase {
                 switch event {
                 case let .listenersChanged(_, endpoints, _): box.setEndpoints(endpoints)
                 case let .authenticated(id, _, _): box.setLastAuthenticated(id)
-                case .connectionThrottlingChanged(true): XCTFail("Successfully authenticated connections exhausted the attempt limit")
                 default: break
                 }
             }
@@ -232,6 +231,123 @@ final class SignalingServerTests: XCTestCase {
                 XCTAssertEqual(reconnected, device)
             }
             _ = try await authenticate(.authenticate(deviceID: device, sharingID: UUID()), inactive: true)
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
+    func testIdleUnauthenticatedConnectionsDoNotBlockPairing() async throws {
+        let box = ServerTestBox(), pathReady = expectation(description: "network path")
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            if box.setInterface(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                pathReady.fulfill()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global())
+        defer { monitor.cancel() }
+        await fulfillment(of: [pathReady], timeout: 10)
+        guard let interface = box.getInterface(),
+              let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
+            throw XCTSkip("No active local IPv4 interface")
+        }
+        let registry = try makePairingStore()
+        let pairing = PairingCoordinator(registry: registry, now: { .zero })
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
+        let invitation = try await pairing.issueInvitation()
+        let server = try SignalingServer.create(identity: identity,
+            bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
+            port: .any, pairing: pairing, authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
+                if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
+            }
+        try await server.start()
+        do {
+            try await waitForEndpoints(box, count: 1)
+            let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
+            let idle = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            defer { idle.connection.cancel() }
+            try await idle.start()
+            let key = P256.Signing.PrivateKey()
+            for value in UInt8(1)...2 {
+                let wrong = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                defer { wrong.connection.cancel() }
+                try await wrong.start()
+                try await wrong.send(.pair(name: "Other", invitation: Data(repeating: value, count: 32),
+                                           publicKeyDER: key.publicKey.derRepresentation))
+                let response = try await wrong.receive()
+                XCTAssertEqual(response, .rejected)
+            }
+            // 同じ接続元の認証前の接続は2件までなので、待機中の1件と並べて登録できる。
+            let device = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            defer { device.connection.cancel() }
+            try await device.start()
+            try await device.send(.pair(name: "Android", invitation: invitation, publicKeyDER: key.publicKey.derRepresentation))
+            guard case let .pairingChallenge(_, challenge) = try await device.receive() else { throw ServerTestPeer.PeerError.badFrame }
+            let signed = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
+            try await device.send(.proof(signed))
+            guard case .accepted = try await device.receive() else { throw ServerTestPeer.PeerError.badFrame }
+            do {
+                _ = try await idle.receive()
+                XCTFail("The idle connection stayed open after another device authenticated")
+            } catch {}
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
+    func testThirdUnauthenticatedConnectionFromTheSameSourceIsRefused() async throws {
+        let box = ServerTestBox(), pathReady = expectation(description: "network path")
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            if box.setInterface(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                pathReady.fulfill()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global())
+        defer { monitor.cancel() }
+        await fulfillment(of: [pathReady], timeout: 10)
+        guard let interface = box.getInterface(),
+              let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
+            throw XCTSkip("No active local IPv4 interface")
+        }
+        let registry = try makePairingStore()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
+        let server = try SignalingServer.create(identity: identity,
+            bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
+            port: .any, pairing: PairingCoordinator(registry: registry, now: { .zero }),
+            authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
+                if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
+            }
+        try await server.start()
+        do {
+            try await waitForEndpoints(box, count: 1)
+            let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
+            var peers: [ServerTestPeer] = []
+            defer { for peer in peers { peer.connection.cancel() } }
+            for _ in 0..<2 {
+                let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                peers.append(peer)
+                try await peer.start()
+            }
+            let third = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            peers.append(third)
+            do {
+                try await third.start()
+                try await third.send(.listWindows(0))
+                _ = try await third.receive()
+                XCTFail("A third unauthenticated connection from the same source was accepted")
+            } catch {}
+            peers[0].connection.cancel()
+            try await Task.sleep(for: .milliseconds(300))
+            let replacement = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            peers.append(replacement)
+            try await replacement.start()
         } catch {
             await server.stop()
             throw error

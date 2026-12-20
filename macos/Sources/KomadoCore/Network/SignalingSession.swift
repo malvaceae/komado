@@ -9,6 +9,7 @@ actor SignalingSession {
     private let handshake: ServerHandshake
     private let queue: DispatchQueue
     private let sessionActive: @MainActor @Sendable () -> Bool
+    private let claimAuthentication: @Sendable () async -> Bool
     private let onAuthenticated: @Sendable (PairedDevice, UUID?) async -> Void
     private let onMediaRequested: @Sendable (PairedDevice, MediaTarget, Bool) async -> Void
     private let canResume: @Sendable (PairedDevice) async -> Bool
@@ -54,6 +55,7 @@ actor SignalingSession {
 
     init(connection: NWConnection, handshake: ServerHandshake, queue: DispatchQueue,
          sessionActive: @escaping @MainActor @Sendable () -> Bool,
+         claimAuthentication: @escaping @Sendable () async -> Bool,
          onAuthenticated: @escaping @Sendable (PairedDevice, UUID?) async -> Void,
          onMediaRequested: @escaping @Sendable (PairedDevice, MediaTarget, Bool) async -> Void,
          canResume: @escaping @Sendable (PairedDevice) async -> Bool,
@@ -66,6 +68,7 @@ actor SignalingSession {
         self.handshake = handshake
         self.queue = queue
         self.sessionActive = sessionActive
+        self.claimAuthentication = claimAuthentication
         self.onAuthenticated = onAuthenticated
         self.onMediaRequested = onMediaRequested
         self.canResume = canResume
@@ -81,8 +84,9 @@ actor SignalingSession {
         connection.stateUpdateHandler = { [weak self] state in
             Task { await self?.stateChanged(state) }
         }
+        // 認証前の接続が枠を長く占めないよう、TLSと署名の往復に足りる時間で打ち切る。
         timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
             await self?.close()
         }
         connection.start(queue: queue)
@@ -528,6 +532,9 @@ actor SignalingSession {
                 let response = await handshake.receive(message)
                 guard !closed else { return }
                 guard let response else { await close(); return }
+                if case .accepted = response {
+                    guard await claimAuthentication(), !closed else { await close(); return }
+                }
                 let encoded = try SignalFrame.encode(response.encode())
                 connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
                     Task { await self?.sent(response: response, error: error) }

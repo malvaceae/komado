@@ -25,27 +25,34 @@ final class PairingTokenStoreTests: XCTestCase {
         let clock = PairingTestClock()
         let store = PairingTokenStore(now: { clock.now() }, makeToken: { Data(repeating: 7, count: 32) })
         let token = try await store.issue()
-        async let first = store.consume(token)
-        async let second = store.consume(token)
+        async let first = store.consume(token, source: "192.0.2.1")
+        async let second = store.consume(token, source: "192.0.2.1")
         let results = await [first, second]
         XCTAssertEqual(results.filter { $0 }.count, 1)
-        let replay = await store.consume(token)
+        let replay = await store.consume(token, source: "192.0.2.1")
         XCTAssertFalse(replay)
     }
 
-    func testInvalidAttemptsLockInvitationAndReissueReplacesIt() async throws {
+    func testInvalidAttemptsLockOnlyThatSourceAndReissueReplacesIt() async throws {
         let clock = PairingTestClock()
         let store = PairingTokenStore(now: { clock.now() }, makeToken: { Data(repeating: 8, count: 32) })
         let token = try await store.issue()
         for _ in 0..<5 {
-            let accepted = await store.consume(Data())
+            let accepted = await store.consume(Data(), source: "192.0.2.1")
             XCTAssertFalse(accepted)
         }
-        let afterLock = await store.consume(token)
+        let afterLock = await store.consume(token, source: "192.0.2.1")
         XCTAssertFalse(afterLock)
         let reissued = try await store.issue()
-        let accepted = await store.consume(reissued)
-        XCTAssertTrue(accepted)
+        let unlocked = await store.consume(reissued, source: "192.0.2.1")
+        XCTAssertTrue(unlocked)
+        let next = try await store.issue()
+        for _ in 0..<20 {
+            let accepted = await store.consume(Data(repeating: 1, count: 32), source: "192.0.2.66")
+            XCTAssertFalse(accepted)
+        }
+        let other = await store.consume(next, source: "192.0.2.2")
+        XCTAssertTrue(other)
     }
 
     func testFailedReissueStillInvalidatesPreviousInvitation() async throws {
@@ -56,7 +63,7 @@ final class PairingTokenStoreTests: XCTestCase {
             _ = try await store.issue()
             XCTFail("Invalid token generation accepted")
         } catch { XCTAssertEqual(error as? PairingTokenStore.IssueError, .randomGenerationFailed) }
-        let accepted = await store.consume(previous)
+        let accepted = await store.consume(previous, source: "192.0.2.1")
         XCTAssertFalse(accepted)
     }
 
@@ -65,11 +72,11 @@ final class PairingTokenStoreTests: XCTestCase {
         let store = PairingTokenStore(now: { clock.now() }, makeToken: { Data(repeating: 9, count: 32) })
         let token = try await store.issue()
         clock.advance(.seconds(120))
-        let expired = await store.consume(token)
+        let expired = await store.consume(token, source: "192.0.2.1")
         XCTAssertFalse(expired)
         _ = try await store.issue()
         await store.invalidate()
-        let cancelled = await store.consume(token)
+        let cancelled = await store.consume(token, source: "192.0.2.1")
         XCTAssertFalse(cancelled)
     }
 
@@ -80,8 +87,8 @@ final class PairingTokenStoreTests: XCTestCase {
         XCTAssertEqual(previous.count, 32)
         XCTAssertEqual(current.count, 32)
         XCTAssertNotEqual(previous, current)
-        let oldAccepted = await store.consume(previous)
-        let currentAccepted = await store.consume(current)
+        let oldAccepted = await store.consume(previous, source: "192.0.2.1")
+        let currentAccepted = await store.consume(current, source: "192.0.2.1")
         XCTAssertFalse(oldAccepted)
         XCTAssertTrue(currentAccepted)
     }

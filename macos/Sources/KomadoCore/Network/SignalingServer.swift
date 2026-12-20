@@ -36,7 +36,6 @@ public actor SignalingServer {
         case applicationLaunchRequested(UUID, PairedDevice, UInt32, URL)
         case answer(UUID, PairedDevice, String)
         case disconnected(UUID)
-        case connectionThrottlingChanged(Bool)
         case stopped
     }
 
@@ -80,9 +79,17 @@ public actor SignalingServer {
     private let clock = ContinuousClock()
     private let startedAt: ContinuousClock.Instant
     private var limiter = ConnectionRateLimit()
-    private var active: (id: UUID, session: SignalingSession, deviceID: UUID?)?
+    private struct Entry {
+        let session: SignalingSession
+        let source: String
+        var deviceID: UUID?
+    }
+    // 認証前の接続を複数受け付け、第三者の接続が残っていても登録済みの端末が認証できるようにする。
+    private static let pendingCapacity = 8
+    private static let pendingPerSource = 2
+    private var sessions: [UUID: Entry] = [:]
+    private var authenticatedID: UUID?
     private var resumeDeviceID: UUID?
-    private var retry: Task<Void, Never>?
     private var started = false
     private var stopped = false
     private var removing = false
@@ -107,7 +114,7 @@ public actor SignalingServer {
         let parameters = try ListenerAccess.parameters(identity: identity, scope: binding.scope,
                                                         interface: binding.interface, address: binding.address, port: binding.port ?? port)
         let listener = try NWListener(using: parameters)
-        listener.newConnectionLimit = 1
+        listener.newConnectionLimit = NWListener.InfiniteConnectionLimit
         let displayedAddress: String
         if case let .ipv6(address) = binding.address, let unscoped = IPv6Address(address.rawValue) {
             displayedAddress = "\(unscoped)"
@@ -144,26 +151,23 @@ public actor SignalingServer {
     public func stop(notifying notice: SignalMessage? = nil) async {
         guard !stopped else { return }
         stopped = true
-        retry?.cancel()
-        retry = nil
         advertisements.removeAll()
         for slot in listeners.values { slot.listener.cancel() }
         listeners.removeAll()
-        let current = active
-        active = nil
-        if let current {
-            await current.session.close(notifying: notice)
-        }
+        let current = sessions.values.map(\.session)
+        sessions.removeAll()
+        authenticatedID = nil
+        for session in current { await session.close(notifying: notice) }
         onEvent(.stopped)
     }
 
     public func disconnect(sessionID: UUID, notifying notice: SignalMessage? = nil) async {
-        guard let current = active, current.id == sessionID else { return }
+        guard let current = sessions[sessionID] else { return }
         await current.session.close(notifying: notice)
     }
 
     public func isActive(sessionID: UUID) -> Bool {
-        !stopped && active?.id == sessionID
+        !stopped && sessions[sessionID] != nil
     }
 
     public func setResumeDeviceID(_ id: UUID?) { resumeDeviceID = id }
@@ -180,7 +184,7 @@ public actor SignalingServer {
         for binding in bindings where !existing.contains("\(binding.interface.index)|\(binding.address)") {
             guard let slot = try? Self.makeSlot(identity: identity.value, binding: binding, port: port) else { failed = true; continue }
             let id = UUID()
-            slot.listener.newConnectionLimit = active == nil && retry == nil && !removing ? 1 : 0
+            slot.listener.newConnectionLimit = connectionLimit
             listeners[id] = slot
             startListener(id: id, slot: slot)
         }
@@ -188,27 +192,27 @@ public actor SignalingServer {
     }
 
     public func sendOffer(_ sdp: String, sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = sessions[sessionID], !stopped, authenticatedID == sessionID else { throw ServerError.noConnection }
         try await current.session.sendOffer(sdp)
     }
 
     public func sendCaptureNotice(_ message: SignalMessage, sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = sessions[sessionID], !stopped, authenticatedID == sessionID else { throw ServerError.noConnection }
         try await current.session.sendCaptureNotice(message)
     }
 
     public func sendMediaStopped(sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = sessions[sessionID], !stopped, authenticatedID == sessionID else { throw ServerError.noConnection }
         try await current.session.sendMediaStopped()
     }
 
     public func sendWindowActionResult(id: UInt32, success: Bool, sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = sessions[sessionID], !stopped, authenticatedID == sessionID else { throw ServerError.noConnection }
         try await current.session.sendWindowActionResult(id: id, success: success)
     }
 
     public func sendLaunchApplicationResult(id: UInt32, success: Bool, sessionID: UUID) async throws {
-        guard let current = active, !stopped, current.id == sessionID else { throw ServerError.noConnection }
+        guard let current = sessions[sessionID], !stopped, authenticatedID == sessionID else { throw ServerError.noConnection }
         try await current.session.sendLaunchApplicationResult(id: id, success: success)
     }
 
@@ -216,18 +220,26 @@ public actor SignalingServer {
     public func removeDevice(id: UUID) async throws -> Bool {
         guard !removing else { throw ServerError.removalBusy }
         removing = true
-        for slot in listeners.values { slot.listener.newConnectionLimit = 0 }
+        updateAcceptance()
         defer {
             removing = false
-            if started && !stopped && active == nil && retry == nil {
-                for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
-            }
+            updateAcceptance()
         }
-        if let current = active, current.deviceID == nil || current.deviceID == id {
-            sessionClosed(id: current.id)
-            await current.session.close()
+        // 認証途中の接続は削除する端末として認証され得るため、すべて閉じる。
+        for (sessionID, entry) in sessions where entry.deviceID == nil || entry.deviceID == id {
+            sessionClosed(id: sessionID)
+            await entry.session.close()
         }
         return try await authentication.removeDevice(id: id)
+    }
+
+    private var connectionLimit: Int {
+        started && !stopped && !removing && authenticatedID == nil ? NWListener.InfiniteConnectionLimit : 0
+    }
+
+    private func updateAcceptance() {
+        let limit = connectionLimit
+        for slot in listeners.values { slot.listener.newConnectionLimit = limit }
     }
 
     private func startListener(id: UUID, slot: Slot) {
@@ -282,22 +294,16 @@ public actor SignalingServer {
     }
 
     private func accept(_ connection: NWConnection, listenerID: UUID) async {
-        guard started && !stopped && listeners[listenerID] != nil && !removing && active == nil && retry == nil else { connection.cancel(); return }
-        for slot in listeners.values { slot.listener.newConnectionLimit = 0 }
-        let now = startedAt.duration(to: clock.now)
-        if let delay = limiter.admit(at: now) {
-            connection.cancel()
-            onEvent(.connectionThrottlingChanged(true))
-            retry = Task { [weak self] in
-                do { try await Task.sleep(for: delay) } catch { return }
-                await self?.resumeAccepting()
-            }
-            return
-        }
+        guard started && !stopped && listeners[listenerID] != nil && !removing && authenticatedID == nil,
+              sessions.count < Self.pendingCapacity else { connection.cancel(); return }
+        let source = ConnectionRateLimit.source(of: connection.endpoint)
+        guard sessions.values.filter({ $0.source == source }).count < Self.pendingPerSource,
+              limiter.admit(source, at: startedAt.duration(to: clock.now)) else { connection.cancel(); return }
         let id = UUID()
-        let handshake = ServerHandshake(sessionID: id, pairing: pairing, authentication: authentication)
+        let handshake = ServerHandshake(sessionID: id, source: source, pairing: pairing, authentication: authentication)
         let session = SignalingSession(connection: connection, handshake: handshake, queue: queue,
                                        sessionActive: sessionActive,
+                                       claimAuthentication: { [weak self] in await self?.claimAuthentication(id: id) ?? false },
                                        onAuthenticated: { [weak self] device, sharingID in
                                            await self?.authenticated(id: id, device: device, sharingID: sharingID)
                                        },
@@ -312,65 +318,65 @@ public actor SignalingServer {
                                        },
                                        onAnswer: { [weak self] device, sdp in await self?.answer(id: id, device: device, sdp: sdp) },
                                        onClosed: { [weak self] in await self?.sessionClosed(id: id) })
-        active = (id, session, nil)
+        sessions[id] = Entry(session: session, source: source)
         await session.start()
     }
 
+    private func claimAuthentication(id: UUID) async -> Bool {
+        guard !stopped, !removing, sessions[id] != nil, authenticatedID == nil else { return false }
+        authenticatedID = id
+        updateAcceptance()
+        let others = sessions.filter { $0.key != id }
+        for (sessionID, entry) in others {
+            sessionClosed(id: sessionID)
+            await entry.session.close()
+        }
+        return authenticatedID == id
+    }
+
     private func authenticated(id: UUID, device: PairedDevice, sharingID: UUID?) {
-        guard !stopped, active?.id == id, active?.deviceID == nil else { return }
-        // 同時に認証する接続は1件なので、直前の試行がこの接続に対応する。
-        limiter.confirmAuthentication()
-        active?.deviceID = device.id
+        guard !stopped, authenticatedID == id, let entry = sessions[id], entry.deviceID == nil else { return }
+        limiter.confirmAuthentication(entry.source)
+        sessions[id]?.deviceID = device.id
         onEvent(.authenticated(id, device, sharingID: sharingID))
     }
 
     private func answer(id: UUID, device: PairedDevice, sdp: String) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, authenticatedID == id else { return }
         onEvent(.answer(id, device, sdp))
     }
 
     private func mediaRequested(id: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, authenticatedID == id else { return }
         onEvent(.mediaRequested(id, device, target, resuming: resuming))
     }
 
     private func canResume(id: UUID, device: PairedDevice) -> Bool {
-        guard !stopped, active?.id == id, resumeDeviceID == device.id else { return false }
+        guard !stopped, authenticatedID == id, resumeDeviceID == device.id else { return false }
         onEvent(.resumeAllowed(id))
         return true
     }
 
     private func mediaStopRequested(id: UUID, device: PairedDevice) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, authenticatedID == id else { return }
         onEvent(.mediaStopRequested(id, device))
     }
 
     private func windowActionRequested(id: UUID, device: PairedDevice, window: WindowSelection, action: WindowAction) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, authenticatedID == id else { return }
         onEvent(.windowActionRequested(id, device, window, action))
     }
 
     private func applicationLaunchRequested(id: UUID, device: PairedDevice, applicationID: UInt32, url: URL) {
-        guard !stopped, active?.id == id else { return }
+        guard !stopped, authenticatedID == id else { return }
         onEvent(.applicationLaunchRequested(id, device, applicationID, url))
     }
 
     private func sessionClosed(id: UUID) {
-        guard active?.id == id else { return }
-        active = nil
+        guard sessions.removeValue(forKey: id) != nil else { return }
+        if authenticatedID == id { authenticatedID = nil }
         guard !stopped else { return }
         onEvent(.disconnected(id))
-        if !removing && retry == nil {
-            for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
-        }
-    }
-
-    private func resumeAccepting() {
-        retry = nil
-        guard !stopped else { return }
-        if !removing && active == nil {
-            for slot in listeners.values { slot.listener.newConnectionLimit = 1 }
-        }
-        onEvent(.connectionThrottlingChanged(false))
+        updateAcceptance()
     }
 }

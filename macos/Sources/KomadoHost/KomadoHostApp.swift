@@ -57,7 +57,6 @@ struct KomadoHostApp: App {
 private extension HostModel {
     var connectionStatus: String {
         if connectedDevice != nil { return "端末と接続中" }
-        if connectionsThrottled { return "接続受付を一時停止中" }
         switch listenerState {
         case .stopped: return restoreListening ? "接続の再開待ち" : "停止中"
         case .starting: return "準備中"
@@ -72,7 +71,6 @@ private extension HostModel {
 
     var connectionDetail: String {
         if let device = connectedDevice { return "\(displayName(for: device))が接続中です。受付をオフにすると接続も切断されます。" }
-        if connectionsThrottled { return "接続の試行が多いため、しばらくしてから自動で受付を再開します。" }
         switch listenerState {
         case .stopped: return restoreListening ? "接続の準備をしています。" : "接続を受け付けていません。"
         case .starting: return "接続の準備をしています。"
@@ -194,7 +192,7 @@ private struct HostView: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "desktopcomputer")
                         .font(.title2)
-                        .foregroundStyle(model.ready && !model.connectionsThrottled ? Color.green : Color.secondary)
+                        .foregroundStyle(model.ready ? Color.green : Color.secondary)
                         .frame(width: 40, height: 40)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 4) {
@@ -417,7 +415,7 @@ private struct HostView: View {
             Text("端末を追加").font(.title2.bold())
             if model.pairingSession != nil {
                 ProgressView("端末を登録しています…")
-            } else if !model.ready || model.connectionsThrottled {
+            } else if !model.ready {
                 Text(model.connectionDetail)
                     .foregroundStyle(.secondary)
             } else if let invitation = model.invitation, let image = pairingImage(invitation: invitation) {

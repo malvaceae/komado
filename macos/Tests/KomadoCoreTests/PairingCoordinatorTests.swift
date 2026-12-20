@@ -17,7 +17,7 @@ final class PairingCoordinatorTests: XCTestCase {
 
     private func begin(_ pairing: PairingCoordinator, session: UUID, invitation: Data, key: P256.Signing.PrivateKey) async throws -> Data {
         let result = try await pairing.begin(sessionID: session, invitation: invitation,
-                                             name: "Android", publicKeyDER: key.publicKey.derRepresentation)
+                                             name: "Android", publicKeyDER: key.publicKey.derRepresentation, source: "192.0.2.1")
         return try XCTUnwrap(result).challenge
     }
 
@@ -35,7 +35,7 @@ final class PairingCoordinatorTests: XCTestCase {
         XCTAssertEqual(results.count, 1)
         XCTAssertEqual(registry.devices, results)
         let retry = try await pairing.begin(sessionID: UUID(), invitation: invitation,
-                                            name: "Android", publicKeyDER: key.publicKey.derRepresentation)
+                                            name: "Android", publicKeyDER: key.publicKey.derRepresentation, source: "192.0.2.1")
         XCTAssertNil(retry)
     }
 
@@ -81,8 +81,8 @@ final class PairingCoordinatorTests: XCTestCase {
         let key = P256.Signing.PrivateKey(), keyDER = key.publicKey.derRepresentation
         let invitation = try await pairing.issueInvitation()
         let firstSession = UUID(), secondSession = UUID()
-        async let first = pairing.begin(sessionID: firstSession, invitation: invitation, name: "Android", publicKeyDER: keyDER)
-        async let second = pairing.begin(sessionID: secondSession, invitation: invitation, name: "Android", publicKeyDER: keyDER)
+        async let first = pairing.begin(sessionID: firstSession, invitation: invitation, name: "Android", publicKeyDER: keyDER, source: "192.0.2.1")
+        async let second = pairing.begin(sessionID: secondSession, invitation: invitation, name: "Android", publicKeyDER: keyDER, source: "192.0.2.1")
         let results = try await [first, second]
         XCTAssertEqual(results.compactMap { $0 }.count, 1)
         let session = results[0] == nil ? secondSession : firstSession
@@ -104,7 +104,7 @@ final class PairingCoordinatorTests: XCTestCase {
         let unused = try await pairing.issueInvitation()
         try await pairing.cancelInvitation()
         let rejected = try await pairing.begin(sessionID: UUID(), invitation: unused,
-                                                name: "Android", publicKeyDER: key.publicKey.derRepresentation)
+                                                name: "Android", publicKeyDER: key.publicKey.derRepresentation, source: "192.0.2.1")
         XCTAssertNil(rejected)
         XCTAssertEqual(registry.devices, [])
     }

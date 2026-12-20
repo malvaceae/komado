@@ -10,7 +10,7 @@ public actor PairingTokenStore {
     private struct Pending {
         let authenticator: HMAC<SHA256>.MAC
         let expiresAt: Duration
-        var failures: Int
+        var failures: [String: Int] = [:]
     }
 
     private static let domain = Data("komado.pairing-token.v1\0".utf8)
@@ -44,13 +44,15 @@ public actor PairingTokenStore {
         guard token.count == 32 else { throw IssueError.randomGenerationFailed }
         let key = SymmetricKey(data: token)
         let authenticator = HMAC<SHA256>.authenticationCode(for: Self.domain, using: key)
-        pending = Pending(authenticator: authenticator, expiresAt: now() + Self.lifetime, failures: 0)
+        pending = Pending(authenticator: authenticator, expiresAt: now() + Self.lifetime)
         return token
     }
 
-    public func consume(_ candidate: Data) -> Bool {
+    // 誤りは接続元ごとに数え、他の接続元が試行を重ねても正しい端末の登録を妨げない。
+    public func consume(_ candidate: Data, source: String) -> Bool {
         guard var invitation = pending else { return false }
         guard invitation.expiresAt > now() else { pending = nil; return false }
+        guard invitation.failures[source, default: 0] < Self.maximumFailures else { return false }
         let valid: Bool
         if candidate.count == 32 {
             valid = HMAC<SHA256>.isValidAuthenticationCode(
@@ -63,8 +65,8 @@ public actor PairingTokenStore {
             pending = nil
             return true
         }
-        invitation.failures += 1
-        pending = invitation.failures >= Self.maximumFailures ? nil : invitation
+        invitation.failures[source, default: 0] += 1
+        pending = invitation
         return false
     }
 

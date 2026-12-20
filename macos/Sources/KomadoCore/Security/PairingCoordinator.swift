@@ -69,7 +69,8 @@ public actor PairingCoordinator {
         for id in previous { await challenges.invalidate(sessionID: id) }
     }
 
-    public func begin(sessionID: UUID, invitation: Data, name: String, publicKeyDER: Data) async throws -> (deviceID: UUID, challenge: Data)? {
+    public func begin(sessionID: UUID, invitation: Data, name: String, publicKeyDER: Data,
+                      source: String) async throws -> (deviceID: UUID, challenge: Data)? {
         await expireAttempts()
         guard !isIssuing else { throw PairingError.invitationBusy }
         guard attempts[sessionID] == nil else { throw PairingError.sessionAlreadyPending }
@@ -79,7 +80,7 @@ public actor PairingCoordinator {
         let id = UUID(), currentGeneration = generation
         attempts[sessionID] = Attempt(id: id, generation: currentGeneration, device: device,
                                       expiresAt: now() + Self.lifetime, phase: .checkingToken)
-        let accepted = await tokens.consume(invitation)
+        let accepted = await tokens.consume(invitation, source: source)
         if accepted && generation == currentGeneration {
             let notify = onConsumed
             onConsumed = nil

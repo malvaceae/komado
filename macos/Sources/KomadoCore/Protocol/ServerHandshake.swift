@@ -11,12 +11,14 @@ public actor ServerHandshake {
     }
 
     private let sessionID: UUID
+    private let source: String
     private let pairing: PairingCoordinator
     private let authentication: DeviceAuthenticationCoordinator
     private var state: State = .initial
 
-    public init(sessionID: UUID, pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator) {
+    public init(sessionID: UUID, source: String, pairing: PairingCoordinator, authentication: DeviceAuthenticationCoordinator) {
         self.sessionID = sessionID
+        self.source = source
         self.pairing = pairing
         self.authentication = authentication
     }
@@ -28,7 +30,7 @@ public actor ServerHandshake {
             state = .processing(operation)
             do {
                 let challenge = try await pairing.begin(sessionID: sessionID, invitation: invitation,
-                                                        name: name, publicKeyDER: publicKey)
+                                                        name: name, publicKeyDER: publicKey, source: source)
                 guard isProcessing(operation) else { await pairing.cancel(sessionID: sessionID); return nil }
                 guard let challenge else { await close(); return .rejected }
                 state = .awaitingProof(.pairing)

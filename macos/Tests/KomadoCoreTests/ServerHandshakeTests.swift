@@ -13,7 +13,7 @@ final class ServerHandshakeTests: XCTestCase {
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let key = P256.Signing.PrivateKey(), token = try await pairing.issueInvitation()
-        let first = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
+        let first = ServerHandshake(sessionID: UUID(), source: "192.0.2.1", pairing: pairing, authentication: auth)
         let initial = await first.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         guard case let .pairingChallenge(_, challenge) = initial else { return XCTFail("Expected challenge") }
         XCTAssertTrue(registry.devices.isEmpty)
@@ -27,7 +27,7 @@ final class ServerHandshakeTests: XCTestCase {
         XCTAssertNil(paired?.sharingID)
         await first.disconnect()
 
-        let second = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
+        let second = ServerHandshake(sessionID: UUID(), source: "192.0.2.1", pairing: pairing, authentication: auth)
         let sharingID = UUID()
         let reconnect = await second.receive(.authenticate(deviceID: id, sharingID: sharingID))
         guard case let .challenge(secondChallenge) = reconnect else { return XCTFail("Expected challenge") }
@@ -44,14 +44,14 @@ final class ServerHandshakeTests: XCTestCase {
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let key = P256.Signing.PrivateKey(), token = try await pairing.issueInvitation()
-        let session = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
+        let session = ServerHandshake(sessionID: UUID(), source: "192.0.2.1", pairing: pairing, authentication: auth)
         let result = await session.receive(.proof(Data([1])))
         XCTAssertEqual(result, .rejected)
         let closed = await session.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         XCTAssertNil(closed)
         XCTAssertEqual(registry.devices, [])
 
-        let second = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
+        let second = ServerHandshake(sessionID: UUID(), source: "192.0.2.1", pairing: pairing, authentication: auth)
         let begin = await second.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         guard case let .pairingChallenge(_, challenge) = begin else { return XCTFail("Expected challenge") }
         let bad = await second.receive(.proof(try sign(P256.Signing.PrivateKey(), challenge)))
@@ -68,7 +68,7 @@ final class ServerHandshakeTests: XCTestCase {
         let pairing = PairingCoordinator(registry: registry, now: { .zero })
         let auth = DeviceAuthenticationCoordinator(registry: registry, now: { .zero })
         let key = P256.Signing.PrivateKey(), token = try await pairing.issueInvitation()
-        let session = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
+        let session = ServerHandshake(sessionID: UUID(), source: "192.0.2.1", pairing: pairing, authentication: auth)
         let initial = await session.receive(.pair(name: "Android", invitation: token, publicKeyDER: key.publicKey.derRepresentation))
         guard case let .pairingChallenge(_, challenge) = initial else { return XCTFail("Expected challenge") }
         await session.disconnect()

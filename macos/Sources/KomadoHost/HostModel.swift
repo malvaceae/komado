@@ -52,7 +52,6 @@ final class HostModel: ObservableObject {
         didSet { updateWaitingSleepActivity() }
     }
     @Published private(set) var restoreListening: Bool
-    @Published private(set) var connectionsThrottled = false
     @Published private(set) var busy = false
     var running: Bool { server != nil }
     var waitingForNetwork: Bool { listenerState == .waitingForNetwork }
@@ -373,7 +372,6 @@ final class HostModel: ObservableObject {
         await current?.setResumeDeviceID(nil)
         generation = UUID()
         server = nil
-        connectionsThrottled = false
         connectedDevice = nil
         connectedSession = nil
         invalidateInvitation()
@@ -412,7 +410,7 @@ final class HostModel: ObservableObject {
     }
 
     var canIssueInvitation: Bool {
-        running && ready && !connectionsThrottled && !busy && connectedDevice == nil && pairingSession == nil
+        running && ready && !busy && connectedDevice == nil && pairingSession == nil
     }
 
     func issueInvitation() async {
@@ -428,7 +426,7 @@ final class HostModel: ObservableObject {
         if error == .invitation { error = nil }
         if let invitationCleanup { await invitationCleanup.value }
         guard generation == current, invitationGeneration == invitationID,
-              running && ready && !connectionsThrottled && connectedDevice == nil else { return }
+              running && ready && connectedDevice == nil else { return }
         do {
             let token = try await pairing.issueInvitation { @MainActor [weak self] session in
                 guard let self, self.invitationGeneration == invitationID else { return }
@@ -611,12 +609,10 @@ final class HostModel: ObservableObject {
                 connectedSession = nil
                 connectedDevice = nil
             }
-        case let .connectionThrottlingChanged(active): connectionsThrottled = active
         case .stopped:
             mediaPreparationID = nil
             server = nil
             listenerState = .stopped
-            connectionsThrottled = false
         }
     }
 
