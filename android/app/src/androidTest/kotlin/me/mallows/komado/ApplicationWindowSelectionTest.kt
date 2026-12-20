@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Build
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
@@ -465,6 +466,15 @@ class ApplicationWindowSelectionTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(renamed.title).fetchSemanticsNodes().isNotEmpty() }
                 minimize.assertIsDisplayed().performClick()
                 assertTrue(restarted.await(10, TimeUnit.SECONDS))
+                compose.onNodeWithContentDescription(context.getString(R.string.window_action_title, window.application, renamed.title))
+                    .performClick()
+                compose.onNodeWithText(context.getString(R.string.window_restore)).assertIsDisplayed()
+                compose.onAllNodesWithText(context.getString(R.string.window_minimize)).assertCountEquals(0)
+                compose.onNodeWithText(context.getString(R.string.window_close)).performClick()
+                val closeTitle = context.getString(R.string.window_close_title, renamed.title)
+                compose.onNodeWithText(closeTitle).assertIsDisplayed()
+                compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
+                compose.onAllNodesWithText(closeTitle).assertCountEquals(0)
                 compose.onNodeWithText(renamed.title).assertIsDisplayed().performClick()
                 task.get(15, TimeUnit.SECONDS)
             }

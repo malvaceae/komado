@@ -188,19 +188,38 @@ internal fun duplicateWindowNumbers(windows: List<WindowInfo>): Map<Long, Int> =
 @Composable
 private fun WindowActions(window: WindowInfo, label: String, enabled: Boolean, onAction: (WindowAction) -> Unit) {
     var expanded by remember(window.id, window.applicationId) { mutableStateOf(false) }
+    var confirmingClose by remember(window.id, window.applicationId) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled) {
             Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title, window.application, label))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            listOf(R.string.window_minimize to WindowAction.MINIMIZE, R.string.window_restore to WindowAction.RESTORE,
-                R.string.window_close to WindowAction.CLOSE).forEach { (label, action) ->
-                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                    expanded = false
-                    onAction(action)
-                })
-            }
+            // 一覧に出ていないウインドウは最小化されているか別のデスクトップにあるため、戻す操作だけを出す。
+            val visibility = if (window.onScreen) R.string.window_minimize to WindowAction.MINIMIZE
+            else R.string.window_restore to WindowAction.RESTORE
+            DropdownMenuItem(text = { Text(stringResource(visibility.first)) }, onClick = {
+                expanded = false
+                onAction(visibility.second)
+            })
+            DropdownMenuItem(text = { Text(stringResource(R.string.window_close)) }, onClick = {
+                expanded = false
+                confirmingClose = true
+            })
         }
+    }
+    if (confirmingClose) {
+        AlertDialog(
+            onDismissRequest = { confirmingClose = false },
+            title = { Text(stringResource(R.string.window_close_title, label)) },
+            text = { Text(stringResource(R.string.window_close_message, window.application)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingClose = false
+                    onAction(WindowAction.CLOSE)
+                }) { Text(stringResource(R.string.window_close)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingClose = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
