@@ -125,9 +125,8 @@ class VideoActivity : ComponentActivity() {
     private var mediaRequested = false
     private val retryConnection = Runnable { reconnect() }
     private val networkSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (!active && remote.recoveryAction == RecoveryAction.NETWORK_SETTINGS && !needsLocalNetworkPermission()) {
-            reopenConnection(controlMode)
-        }
+        if (remote.recoveryAction != RecoveryAction.NETWORK_SETTINGS || needsLocalNetworkPermission()) return@registerForActivityResult
+        if (reconnecting) reconnect() else if (!active) reopenConnection(controlMode)
     }
     @Volatile private var targetState: TargetState? = null
     private val selected get() = targetState?.target as? Selection
@@ -1231,6 +1230,13 @@ class VideoActivity : ComponentActivity() {
         mainHandler.postDelayed(retryConnection, if (afterFailure) 8_000L else 1_000L)
     }
 
+    // 許可がないまま自動で再試行しても失敗するため、共有の再開を保ったまま利用者の操作を待つ。
+    private fun waitForLocalNetworkPermission() {
+        mainHandler.removeCallbacks(retryConnection)
+        remote.status = R.string.local_network_connection_failed
+        remote.recoveryAction = RecoveryAction.NETWORK_SETTINGS
+    }
+
     private fun reconnect() {
         if (!active || !reconnecting) return
         val host = sessionHost ?: return stopSession(failed = true)
@@ -1385,6 +1391,7 @@ class VideoActivity : ComponentActivity() {
         }
         val (message, action) = when {
             !error.isConnectionFailure() -> R.string.mac_authentication_failed to RecoveryAction.RECONNECT
+            needsLocalNetworkPermission() && reconnecting -> return waitForLocalNetworkPermission()
             needsLocalNetworkPermission() -> R.string.local_network_connection_failed to RecoveryAction.NETWORK_SETTINGS
             reconnecting -> return scheduleReconnect(afterFailure = true)
             else -> R.string.mac_connection_failed to RecoveryAction.RECONNECT
