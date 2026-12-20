@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.draggable2D
 import androidx.compose.foundation.gestures.rememberDraggable2DState
 import androidx.compose.foundation.layout.Arrangement
@@ -40,8 +41,12 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -79,6 +84,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -163,6 +169,7 @@ internal class RemoteScreenActions(
 @Composable
 internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRenderer?, viewport: VideoViewportState?, keyboard: RemoteKeyboardView?, actions: RemoteScreenActions) {
     var more by remember { mutableStateOf(false) }
+    var zoomControls by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     val modifiers = keyboard?.modifiers ?: 0
     val canSendInput = state.controlMode && state.available
@@ -187,6 +194,9 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     }
     LaunchedEffect(state.videoReady) {
         if (!state.videoReady) more = false
+    }
+    LaunchedEffect(state.videoReady, state.zoomAvailable) {
+        if (!state.videoReady || !state.zoomAvailable) zoomControls = false
     }
     val keyBar: @Composable () -> Unit = {
         if (keyboard != null) RemoteKeyBar(state.available, modifiers, toggleModifier = { mask ->
@@ -291,6 +301,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         .semantics { liveRegion = LiveRegionMode.Polite }
                 )
                 if (state.fullscreen) FullscreenControls(state, actions, hidden = keyboardOpen)
+                if (zoomControls && !keyboardOpen) ZoomControls(actions.zoom, { zoomControls = false }, Modifier.align(Alignment.BottomCenter))
               }
               if (sideKeys) {
                   Box(Modifier.width(minOf(320.dp, screenWidth * 2 / 3)).align(Alignment.CenterVertically)) { keyBar() }
@@ -321,55 +332,65 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         }
     }
     if (more && state.videoReady) ModalBottomSheet(onDismissRequest = { more = false }) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
-            item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
-            item { MoreAction(R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
-            item { MoreAction(R.string.zoom_in, state.zoomAvailable) { actions.zoom(1) } }
-            item { MoreAction(R.string.zoom_out, state.zoomAvailable) { actions.zoom(-1) } }
-            item { MoreAction(R.string.zoom_reset, state.zoomAvailable) { actions.zoom(0) } }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+            item {
+                Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp).semantics { heading() })
+            }
+            item { MenuAction(R.drawable.ic_fullscreen, R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
+            item { MenuAction(R.drawable.ic_zoom_in, R.string.zoom, state.zoomAvailable) { more = false; zoomControls = true } }
             if (state.controlMode) {
-                item { MoreAction(R.string.trackpad_sensitivity, state.trackpadEnabled && state.trackpadAvailable) { more = false; actions.editTrackpadSettings() } }
-                item { MoreAction(R.string.clipboard_send, state.clipboardAvailable) { more = false; actions.sendClipboard() } }
-                item { MoreAction(R.string.clipboard_receive, state.clipboardAvailable) { more = false; actions.receiveClipboard() } }
-                item { MoreSwitch(R.string.clipboard_automatic, state.automaticClipboard, state.available, actions.automaticClipboard) }
+                item { MenuAction(R.drawable.ic_content_copy, R.string.clipboard_send, state.clipboardAvailable) { more = false; actions.sendClipboard() } }
+                item { MenuAction(R.drawable.ic_content_paste, R.string.clipboard_receive, state.clipboardAvailable) { more = false; actions.receiveClipboard() } }
+                item {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    MenuHeader(R.string.settings_section)
+                }
+                item {
+                    MenuAction(R.drawable.ic_trackpad, R.string.trackpad_sensitivity, state.trackpadEnabled && state.trackpadAvailable) {
+                        more = false; actions.editTrackpadSettings()
+                    }
+                }
+                item {
+                    MenuSwitch(R.drawable.ic_sync, R.string.clipboard_automatic, state.automaticClipboard, state.available,
+                        actions.automaticClipboard, supporting = R.string.clipboard_automatic_detail)
+                }
                 if (state.windowSelected) item {
-                    MoreSwitch(R.string.resize_window_automatically, state.resizeWindow, state.available, actions.resizeWindow)
+                    MenuSwitch(R.drawable.ic_aspect_ratio, R.string.resize_window_automatically, state.resizeWindow, state.available, actions.resizeWindow)
                 }
             }
-            if (state.controlMode) item { MoreAction(R.string.control_help, state.controlHelp.isNotEmpty()) { more = false; help = true } }
-            item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
-            item { MoreAction(R.string.return_to_macs, true) { more = false; actions.close() } }
+            item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+            if (state.controlMode) item { MenuAction(R.drawable.ic_help, R.string.control_help, state.controlHelp.isNotEmpty()) { more = false; help = true } }
+            item { MenuAction(R.drawable.ic_info, R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
+            item { MenuAction(R.drawable.ic_computer, R.string.return_to_macs, true) { more = false; actions.close() } }
         }
     }
     val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
     val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
-    if (state.choosingTarget) AlertDialog(onDismissRequest = actions.dismissTarget,
-        title = { Text(stringResource(R.string.change_target)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                MoreAction(R.string.select_window, true) { actions.chooseTarget(TargetOption.WINDOWS) }
-                MoreAction(R.string.open_desktop, true) { actions.chooseTarget(TargetOption.DESKTOP) }
-                MoreAction(R.string.select_screen, true) { actions.chooseTarget(TargetOption.DISPLAY) }
-                if (state.windowSelected) {
-                    MoreAction(R.string.show_current_application, true) { actions.chooseTarget(TargetOption.CURRENT_APPLICATION) }
-                }
-                MoreAction(R.string.select_whole_application, true) { actions.chooseTarget(TargetOption.APPLICATIONS) }
-            }
-        }, confirmButton = { TextButton(onClick = actions.dismissTarget) { Text(stringResource(R.string.cancel)) } },
-        modifier = dialogModifier,
-        properties = dialogProperties)
-    state.displayPicker?.let { picker ->
-        AlertDialog(onDismissRequest = actions.dismissDisplays, title = { Text(stringResource(R.string.select_screen)) },
+    // 表示対象の選択から画面の一覧へは同じダイアログの中で切り替え、ダイアログを開き直さない。
+    if (state.choosingTarget || state.displayPicker != null) {
+        val picker = state.displayPicker
+        val dismiss = if (picker == null) actions.dismissTarget else actions.dismissDisplays
+        AlertDialog(onDismissRequest = dismiss,
+            title = { Text(stringResource(if (picker == null) R.string.change_target else R.string.select_screen)) },
             text = {
                 when (picker) {
+                    null -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                        DialogOption(stringResource(R.string.select_window)) { actions.chooseTarget(TargetOption.WINDOWS) }
+                        DialogOption(stringResource(R.string.open_desktop)) { actions.chooseTarget(TargetOption.DESKTOP) }
+                        DialogOption(stringResource(R.string.select_screen)) { actions.chooseTarget(TargetOption.DISPLAY) }
+                        if (state.windowSelected) {
+                            DialogOption(stringResource(R.string.show_current_application)) { actions.chooseTarget(TargetOption.CURRENT_APPLICATION) }
+                        }
+                        DialogOption(stringResource(R.string.select_whole_application)) { actions.chooseTarget(TargetOption.APPLICATIONS) }
+                    }
                     is DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting), Modifier.verticalScroll(rememberScrollState()))
                     DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable), Modifier.verticalScroll(rememberScrollState()))
                     is DisplayPicker.Ready -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
                         if (picker.displays.isEmpty()) item { Text(stringResource(R.string.no_available_screens)) }
                         itemsIndexed(picker.displays) { index, display ->
-                            TextButton(onClick = { actions.chooseDisplay(display) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height),
-                                    modifier = Modifier.fillMaxWidth())
+                            DialogOption(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height)) {
+                                actions.chooseDisplay(display)
                             }
                         }
                     }
@@ -378,9 +399,11 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             confirmButton = {
                 if (picker == DisplayPicker.Unavailable) TextButton(onClick = actions.reloadDisplays) {
                     Text(stringResource(R.string.retry_capture_catalog))
-                }
+                } else TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
             },
-            dismissButton = { TextButton(onClick = actions.dismissDisplays) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = {
+                if (picker == DisplayPicker.Unavailable) TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
+            },
             modifier = dialogModifier,
             properties = dialogProperties)
     }
@@ -552,19 +575,54 @@ private fun toggleColors(checked: Boolean?): ButtonColors = if (checked == true)
 } else ButtonDefaults.textButtonColors()
 
 @Composable
-private fun MoreSwitch(label: Int, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-        .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+private fun ZoomControls(zoom: (Int) -> Unit, close: () -> Unit, modifier: Modifier) {
+    Surface(modifier.padding(16.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { zoom(-1) }) { Icon(painterResource(R.drawable.ic_zoom_out), contentDescription = stringResource(R.string.zoom_out)) }
+            TextButton(onClick = { zoom(0) }) { Text(stringResource(R.string.zoom_reset)) }
+            IconButton(onClick = { zoom(1) }) { Icon(painterResource(R.drawable.ic_zoom_in), contentDescription = stringResource(R.string.zoom_in)) }
+            VerticalDivider(Modifier.height(24.dp))
+            IconButton(onClick = close) { Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_zoom_controls)) }
+        }
     }
 }
 
 @Composable
-private fun MoreAction(label: Int, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(label), modifier = Modifier.fillMaxWidth())
-    }
+private fun menuItemColors(enabled: Boolean): ListItemColors {
+    val disabled = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    return if (enabled) ListItemDefaults.colors(containerColor = Color.Transparent)
+    else ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = disabled, supportingColor = disabled,
+        leadingIconColor = disabled)
+}
+
+@Composable
+private fun MenuHeader(label: Int) {
+    Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() })
+}
+
+@Composable
+private fun MenuAction(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit) {
+    ListItem(headlineContent = { Text(stringResource(label)) },
+        leadingContent = { Icon(painterResource(icon), contentDescription = null) },
+        colors = menuItemColors(enabled),
+        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+}
+
+@Composable
+private fun MenuSwitch(icon: Int, label: Int, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit, supporting: Int? = null) {
+    ListItem(headlineContent = { Text(stringResource(label)) },
+        supportingContent = supporting?.let { { Text(stringResource(it)) } },
+        leadingContent = { Icon(painterResource(icon), contentDescription = null) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        colors = menuItemColors(enabled),
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange))
+}
+
+@Composable
+private fun DialogOption(label: String, onClick: () -> Unit) {
+    ListItem(headlineContent = { Text(label) }, colors = menuItemColors(true),
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick))
 }
 
 @Composable

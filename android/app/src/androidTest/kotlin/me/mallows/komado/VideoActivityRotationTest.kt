@@ -197,10 +197,12 @@ class VideoActivityRotationTest {
         val context = instrumentation.targetContext
         rotateToPortrait(scenario, video)
         compose.onNodeWithText(context.getString(R.string.more)).performClick()
-        val zoom = compose.onNodeWithText(context.getString(R.string.zoom_in))
-        repeat(3) { zoom.performClick() }
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.zoom_in))).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(context.getString(R.string.zoom)).performClick()
+        val zoomIn = hasContentDescription(context.getString(R.string.zoom_in))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.zoom))).fetchSemanticsNodes().isEmpty() }
+        repeat(3) { compose.onNode(zoomIn).assertIsDisplayed().performClick() }
+        compose.onNode(hasContentDescription(context.getString(R.string.close_zoom_controls))).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(zoomIn).fetchSemanticsNodes().isEmpty() }
         video.performTouchInput {
             swipe(Offset(width * 0.91f, height * 0.13f), Offset(width * 0.11f, height * 0.87f), durationMillis = 230)
         }

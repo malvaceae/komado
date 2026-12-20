@@ -67,10 +67,11 @@
     <string name="control_trackpad">指を動かしてカーソルを移動し、タップでクリック</string>
     <string name="control_two_finger_tap">2本指のタップで右クリック</string>
     <string name="control_help">操作方法</string>
-    <string name="trackpad_sensitivity">感度</string>
+    <string name="trackpad_sensitivity">トラックパッドの感度</string>
     <string name="trackpad_cursor_speed">カーソル速度：%1$d%%</string>
     <string name="trackpad_scroll_speed">スクロール感度：%1$d%%</string>
-    <string name="clipboard_automatic">クリップボードを自動同期 (両端で許可が必要。機密情報が転送される場合があります)</string>
+    <string name="clipboard_automatic">クリップボードを自動同期</string>
+    <string name="clipboard_automatic_detail">両端で許可が必要です。機密情報が転送される場合があります。</string>
     <string name="statistics_title">接続情報</string>
     <string name="statistics_loading">接続情報を取得しています…</string>
     <string name="statistics_unavailable">接続情報を取得できませんでした。</string>
@@ -214,7 +215,10 @@
     <string name="video_description">Macの画面。ピンチで拡大・縮小、ドラッグまたは矢印キーで表示位置を移動します。</string>
     <string name="zoom_in">拡大</string>
     <string name="zoom_out">縮小</string>
-    <string name="zoom_reset">表示倍率をリセット</string>
+    <string name="zoom_reset">全体を表示</string>
+    <string name="zoom">拡大・縮小</string>
+    <string name="close_zoom_controls">拡大・縮小を閉じる</string>
+    <string name="settings_section">設定</string>
     <string name="registration_unconfirmed">%1$s (%2$s) の登録結果を確認できません。Macに接続して登録を確認してください。</string>
     <string name="registration_verifying">Macの登録を確認しています…</string>
     <string name="verification_failed_title">登録を確認できません</string>
