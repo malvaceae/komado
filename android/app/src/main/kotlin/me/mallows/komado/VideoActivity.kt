@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -1397,6 +1398,17 @@ class VideoActivity : ComponentActivity() {
         remote.trackpadAvailable = available && remote.controlMode && viewport?.supportsTrackpad() == true
         remote.clipboardAvailable = remote.available && remote.controlMode && media?.pendingClipboardAction == null
         clipboard.update()
+        setKeyboardCapture(remote.available && remote.controlMode)
+    }
+
+    // 操作中は⌘+←や⌘+Hなどをシステムの操作にせずMacへ送る。Escの長押しで利用者はいつでも解除できる。
+    private fun setKeyboardCapture(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return
+        val attributes = window.attributes
+        if (attributes.hasKeyboardCapture() == enabled) return
+        attributes.setKeyboardCaptureEnabled(enabled)
+        window.attributes = attributes
     }
 
     private fun setFullscreen(value: Boolean) {
