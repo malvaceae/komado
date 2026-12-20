@@ -21,7 +21,7 @@ struct KomadoHostApp: App {
         }
         Window("Komado", id: "host") {
             HostView(model: delegate.model)
-                .frame(minWidth: 520, minHeight: 480)
+                .frame(minWidth: 640, minHeight: 420)
                 .onAppear { delegate.model.refreshPermissions() }
         }
         Settings {
@@ -197,9 +197,11 @@ private extension HostModel {
 }
 
 private struct HostView: View {
+    private enum Page: Hashable { case overview, permissions, device(UUID) }
+
     @ObservedObject var model: HostModel
+    @State private var page: Page? = .overview
     @State private var deviceToRemove: PairedDevice?
-    @State private var selectedDevice: UUID?
     @State private var confirmRemoval = false
     @State private var confirmInvalidRemoval = false
     @State private var showingPairing = false
@@ -207,34 +209,31 @@ private struct HostView: View {
     @State private var selectedEndpoint = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if model.hasPendingRestores {
-                HStack {
-                    Text("共有したウインドウを元のサイズに戻せませんでした。ウインドウを表示してから再試行してください。")
-                    Button("再試行") { model.retryWindowRestoration() }
-                        .accessibilityLabel("ウインドウを元のサイズに戻す")
-                }
-            }
-            if let error = model.error {
-                errorBanner(error)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    overview
-                    devices
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 280)
+        } detail: {
+            detail
+                .safeAreaInset(edge: .top, spacing: 0) { banners }
+        }
+        .navigationTitle("Komado")
+        .navigationSubtitle(model.connectionStatus)
+        .toolbar {
+            ToolbarItem {
+                Button(action: addDevice) { Label("端末を追加", systemImage: "plus") }
+                    .disabled(!model.canIssueInvitation)
+                    .help(model.addDeviceHelp)
             }
         }
-        .padding(24)
-        .frame(maxWidth: 700, alignment: .leading)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
         }
         .onChange(of: model.devices) { devices in
+            if case let .device(id) = page, !devices.contains(where: { $0.id == id }) { page = .overview }
             guard let deviceIDsBeforePairing,
-                  devices.contains(where: { !deviceIDsBeforePairing.contains($0.id) }) else { return }
+                  let added = devices.first(where: { !deviceIDsBeforePairing.contains($0.id) }) else { return }
             showingPairing = false
+            page = .device(added.id)
         }
         .onChange(of: model.connectedDevice) { device in
             if device != nil { showingPairing = false }
@@ -257,119 +256,282 @@ private struct HostView: View {
         }
     }
 
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("このMacへの接続").font(.title2.bold())
-                    Text("接続した端末からMacの画面やアプリを使えます。")
-                        .foregroundStyle(.secondary)
+    private var missingPermissions: Int {
+        (model.screenPermission ? 0 : 1) + (model.accessibilityPermission ? 0 : 1)
+    }
+
+    private var sidebar: some View {
+        List(selection: $page) {
+            Label("このMac", systemImage: "desktopcomputer")
+                .tag(Page.overview)
+            Label("権限", systemImage: "lock.shield")
+                .badge(missingPermissions)
+                .tag(Page.permissions)
+            Section("端末") {
+                ForEach(model.devices, id: \.id) { device in
+                    Label(model.displayName(for: device), systemImage: "smartphone")
+                        .badge(model.connectedDevice?.id == device.id ? Text("接続中") : nil)
+                        .tag(Page.device(device.id))
                 }
-                Spacer()
-                addDeviceButton
+                if model.listenerState.needsUserAction {
+                    Text("登録情報を読み込めません").foregroundStyle(.secondary)
+                } else if model.devices.isEmpty {
+                    Text("登録された端末はありません").foregroundStyle(.secondary)
+                }
             }
-            GroupBox {
+        }
+        .contextMenu(forSelectionType: Page.self) { pages in
+            if let device = device(for: pages.first) {
+                if model.connectedDevice?.id == device.id {
+                    Button("切断") { Task { await model.disconnectDevice() } }.disabled(model.busy)
+                }
+                Button("登録を解除…") { requestRemoval(of: device) }.disabled(model.busy)
+            }
+        }
+        .onDeleteCommand {
+            if let device = device(for: page) { requestRemoval(of: device) }
+        }
+    }
+
+    private func device(for page: Page?) -> PairedDevice? {
+        guard case let .device(id) = page else { return nil }
+        return model.devices.first { $0.id == id }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch page {
+        case .permissions:
+            permissions
+        case let .device(id):
+            if let device = model.devices.first(where: { $0.id == id }) {
+                deviceDetail(device)
+            } else {
+                overview
+            }
+        case .overview, nil:
+            overview
+        }
+    }
+
+    @ViewBuilder private var banners: some View {
+        if model.hasPendingRestores || model.error != nil {
+            VStack(spacing: 8) {
+                if let error = model.error { errorBanner(error) }
+                if model.hasPendingRestores {
+                    banner(symbol: "arrow.uturn.backward.circle.fill", color: .accentColor,
+                           text: "共有したウインドウを元のサイズに戻せませんでした。ウインドウを表示してから再試行してください。") {
+                        Button("再試行") { model.retryWindowRestoration() }
+                            .accessibilityLabel("ウインドウを元のサイズに戻す")
+                    }
+                }
+            }
+            .padding([.horizontal, .top], 20)
+        }
+    }
+
+    private var statusColor: Color {
+        if model.connectedDevice != nil || model.ready { return .green }
+        if model.listenerState.needsUserAction || model.listenerState == .failed { return .orange }
+        return .secondary
+    }
+
+    private var sharingDescription: String? {
+        guard model.sharingScreen else { return nil }
+        let kind = model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面"
+        return "\(kind)を共有中：\(model.sharingDisplayName ?? "画面")"
+    }
+
+    private var overview: some View {
+        Form {
+            Section {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "desktopcomputer")
-                        .font(.title2)
-                        .foregroundStyle(model.ready ? Color.green : Color.secondary)
-                        .frame(width: 40, height: 40)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                    Circle().fill(statusColor)
+                        .frame(width: 10, height: 10)
+                        .padding(.top, 5)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.connectionStatus).font(.headline)
-                        Text(model.connectionDetail).foregroundStyle(.secondary)
-                        if model.sharingScreen {
-                            Label {
-                                Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中：\(model.sharingDisplayName ?? "画面")")
-                            } icon: {
-                                Image(nsImage: KomadoIcon.sharing)
-                            }
-                        }
+                        Text(model.connectionDetail)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Toggle("接続を受け付ける", isOn: model.listeningBinding)
-                    .toggleStyle(.switch)
+                    if model.listenerState.needsUserAction {
+                        pairingAccessButton
+                    } else if model.canRetryListening {
+                        Button("再試行") { Task { await model.start() } }.disabled(model.busy)
+                    }
+                }
+                Toggle("接続を受け付ける", isOn: model.listeningBinding)
                     .disabled(model.busy)
+                if let sharingDescription {
+                    Label {
+                        Text(sharingDescription)
+                    } icon: {
+                        Image(nsImage: KomadoIcon.sharing)
+                    }
                 }
-                .padding(8)
+                if model.controllingScreen {
+                    Label("端末から操作中", systemImage: "cursorarrow.rays")
+                }
             }
-            if model.listenerState.needsUserAction {
-                pairingAccessButton
-            } else if model.canRetryListening {
-                Button("再試行") { Task { await model.start() } }.disabled(model.busy)
-            }
-            if model.connectedDevice != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("接続中の操作と共有").font(.headline)
-                        Spacer()
-                        Button("接続を切断") { Task { await model.disconnectDevice() } }
+            if let device = model.connectedDevice {
+                Section {
+                    LabeledContent {
+                        Button("切断") { Task { await model.disconnectDevice() } }
                             .disabled(model.busy)
+                    } label: {
+                        Label(model.displayName(for: device), systemImage: "smartphone")
                     }
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 12) {
-                            switchRow(model.audioSharingTitle, isOn: $model.allowAudioSharing)
-                            if model.sharingWindow {
-                                Text("同じアプリのほかのウインドウの音声も含みます。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if model.audioSharingFailed {
-                                Text("音声を共有できませんでした。オンにすると再試行できます。")
-                                    .font(.caption).foregroundStyle(.red)
-                            }
-                            switchRow("クリップボードを共有", isOn: $model.allowClipboardSharing)
-                            switchRow("クリップボードを自動同期", isOn: $model.allowClipboardAutomatic)
-                                .disabled(!model.allowClipboardSharing)
+                    Toggle(isOn: $model.allowAudioSharing) {
+                        Text(model.audioSharingTitle)
+                        if model.audioSharingFailed {
+                            Text("音声を共有できませんでした。オンにすると再試行できます。").foregroundStyle(.red)
+                        } else if model.sharingWindow {
+                            Text("同じアプリのほかのウインドウの音声も含みます。")
                         }
-                        .toggleStyle(.switch)
-                        .padding(8)
                     }
-                    Text("クリップボードの自動同期では機密情報が転送される場合があります。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("クリップボードを共有", isOn: $model.allowClipboardSharing)
+                    Toggle(isOn: $model.allowClipboardAutomatic) {
+                        Text("クリップボードを自動同期")
+                        Text("機密情報が転送される場合があります。")
+                    }
+                    .disabled(!model.allowClipboardSharing)
+                } header: {
+                    Text("接続中の端末")
+                }
+            } else if model.devices.isEmpty && !model.listenerState.needsUserAction {
+                Section {
+                    LabeledContent {
+                        Button("端末を追加…", action: addDevice)
+                            .disabled(!model.canIssueInvitation)
+                            .help(model.addDeviceHelp)
+                    } label: {
+                        Text("端末を登録")
+                        Text("AndroidのKomadoでQRコードを読み取ると、このMacの画面やアプリを端末から使えます。")
+                    }
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("権限").font(.headline)
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 12) {
-                        permissionRow("画面収録", symbol: "rectangle.on.rectangle", description: "端末に画面やウインドウを表示", allowed: model.screenPermission) {
-                            model.requestScreenPermission()
-                        }
-                        Divider()
-                        permissionRow("アクセシビリティ", symbol: "accessibility", description: "端末からMacを操作", allowed: model.accessibilityPermission) {
-                            model.requestAccessibilityPermission()
-                        }
+            if model.hasInvalidDevices {
+                Section {
+                    LabeledContent {
+                        Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)
+                    } label: {
+                        Label("一部の端末の登録情報が壊れています", systemImage: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
                     }
-                    .padding(8)
                 }
-                if !model.screenPermission || !model.accessibilityPermission {
-                    Text("システム設定の「プライバシーとセキュリティ」でKomadoを許可できます。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !model.screenPermission {
-                        Text("画面収録を許可しても「未許可」のままなら、Komadoを終了して開き直してください。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        if !model.screenPermission {
-                            Button("画面収録の設定を開く") { Self.openPrivacySettings("Privacy_ScreenCapture") }
-                        }
-                        if !model.accessibilityPermission {
-                            Button("アクセシビリティの設定を開く") { Self.openPrivacySettings("Privacy_Accessibility") }
-                        }
+            }
+            if missingPermissions > 0 {
+                Section {
+                    LabeledContent {
+                        Button("権限を確認") { page = .permissions }
+                    } label: {
+                        Label("許可されていない権限があります", systemImage: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
                     }
                 }
             }
         }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+    }
+
+    private var permissions: some View {
+        Form {
+            Section {
+                permissionRow("画面収録", symbol: "rectangle.on.rectangle", description: "端末に画面やウインドウを表示", allowed: model.screenPermission) {
+                    model.requestScreenPermission()
+                } openSettings: {
+                    Self.openPrivacySettings("Privacy_ScreenCapture")
+                }
+                permissionRow("アクセシビリティ", symbol: "accessibility", description: "端末からMacを操作", allowed: model.accessibilityPermission) {
+                    model.requestAccessibilityPermission()
+                } openSettings: {
+                    Self.openPrivacySettings("Privacy_Accessibility")
+                }
+            } footer: {
+                if missingPermissions > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("システム設定の「プライバシーとセキュリティ」でKomadoを許可できます。")
+                        if !model.screenPermission {
+                            Text("画面収録を許可しても「未許可」のままなら、Komadoを終了して開き直してください。")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func deviceDetail(_ device: PairedDevice) -> some View {
+        let connected = model.connectedDevice?.id == device.id
+        return Form {
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "smartphone")
+                        .font(.largeTitle)
+                        .foregroundStyle(connected ? Color.green : Color.secondary)
+                        .frame(width: 44)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.displayName(for: device)).font(.title3.bold())
+                        Text(connected ? "接続中" : "未接続").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if connected {
+                        Button("切断") { Task { await model.disconnectDevice() } }
+                            .disabled(model.busy)
+                    }
+                }
+                .padding(.vertical, 4)
+                LabeledContent("最終接続") {
+                    if connected {
+                        Text("現在")
+                    } else if let date = model.lastConnections[device.id] {
+                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                    } else {
+                        Text("なし")
+                    }
+                }
+                if connected {
+                    LabeledContent("音声とクリップボードの共有") {
+                        Button("このMacを表示") { page = .overview }
+                    }
+                }
+            }
+            Section {
+                LabeledContent {
+                    Button("登録を解除…", role: .destructive) { requestRemoval(of: device) }
+                        .disabled(model.busy)
+                } label: {
+                    Text("登録を解除")
+                    Text("この端末からは、もう一度登録するまで接続できません。")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func banner<Actions: View>(symbol: String, color: Color, text: String,
+                                       @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            actions()
+        }
+        .padding(10)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func errorBanner(_ error: HostError) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.yellow)
-                .accessibilityHidden(true)
-            Text(error.rawValue)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
+        banner(symbol: "exclamationmark.triangle.fill", color: .yellow, text: error.rawValue) {
             switch error {
             case .screenPermission, .capture:
                 if !model.screenPermission {
@@ -387,8 +549,6 @@ private struct HostView: View {
             .help("閉じる")
             .accessibilityLabel("エラーを閉じる")
         }
-        .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private static func openPrivacySettings(_ anchor: String) {
@@ -396,22 +556,26 @@ private struct HostView: View {
         NSWorkspace.shared.open(url)
     }
 
-    private func permissionRow(_ title: String, symbol: String, description: String, allowed: Bool, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                Text(description).font(.caption).foregroundStyle(.secondary)
+    private func permissionRow(_ title: String, symbol: String, description: String, allowed: Bool,
+                               request: @escaping () -> Void, openSettings: @escaping () -> Void) -> some View {
+        LabeledContent {
+            if allowed {
+                Label("許可済み", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Button("システム設定を開く", action: openSettings)
+                        .accessibilityLabel("\(title)の設定を開く")
+                    Button("許可を求める…", action: request)
+                        .accessibilityLabel("\(title)の許可を求める")
+                }
             }
-            Spacer()
-            Text(allowed ? "許可済み" : "未許可").foregroundStyle(.secondary)
-            if !allowed {
-                Button("許可を求める…", action: action)
-                    .accessibilityLabel("\(title)の許可を求める")
+        } label: {
+            Label {
+                Text(title)
+                Text(description)
+            } icon: {
+                Image(systemName: symbol)
             }
         }
     }
@@ -427,95 +591,16 @@ private struct HostView: View {
         }
     }
 
-    private var devices: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("登録済み端末").font(.title2.bold())
-            if model.listenerState.needsUserAction {
-                Text(model.connectionDetail)
-                pairingAccessButton
-            } else if model.hasInvalidDevices {
-                Text("一部の端末の登録情報が壊れています。").foregroundStyle(.red)
-                Button("読み込めない登録を削除…") { confirmInvalidRemoval = true }.disabled(model.busy)
-            } else if model.devices.isEmpty {
-                Text("登録された端末はありません。").foregroundStyle(.secondary)
-            }
-            if !model.devices.isEmpty {
-                List(model.devices, id: \.id, selection: $selectedDevice) { device in
-                    deviceRow(device)
-                }
-                .listStyle(.bordered(alternatesRowBackgrounds: true))
-                .frame(height: CGFloat(min(model.devices.count, 6)) * 44 + 4)
-                .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let id = ids.first, let device = model.devices.first(where: { $0.id == id }) {
-                        Button("登録を解除…") { requestRemoval(of: device) }.disabled(model.busy)
-                    }
-                }
-                .onDeleteCommand {
-                    if let device = model.devices.first(where: { $0.id == selectedDevice }) { requestRemoval(of: device) }
-                }
-                HStack {
-                    Text("端末を選んで、Deleteキーや右クリックのメニューからも登録を解除できます。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("登録を解除…") {
-                        if let device = model.devices.first(where: { $0.id == selectedDevice }) { requestRemoval(of: device) }
-                    }
-                    .disabled(model.busy || !model.devices.contains(where: { $0.id == selectedDevice }))
-                }
-            }
-        }
-    }
-
-    private func deviceRow(_ device: PairedDevice) -> some View {
-        let name = model.displayName(for: device)
-        let connected = model.connectedDevice?.id == device.id
-        return HStack(spacing: 10) {
-            Image(systemName: "smartphone")
-                .font(.title3)
-                .foregroundStyle(connected ? Color.green : Color.secondary)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                Group {
-                    if connected {
-                        Text("接続中")
-                    } else if let date = model.lastConnections[device.id] {
-                        Text("最終接続：\(date.formatted(date: .abbreviated, time: .shortened))")
-                    } else {
-                        Text("未接続")
-                    }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-    }
-
     private func requestRemoval(of device: PairedDevice) {
         guard !model.busy else { return }
         deviceToRemove = device
         confirmRemoval = true
     }
 
-    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
-        }
-    }
-
-    private var addDeviceButton: some View {
-        Button("端末を追加") {
-            deviceIDsBeforePairing = Set(model.devices.map(\.id))
-            showingPairing = true
-            Task { await model.issueInvitation() }
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(!model.canIssueInvitation)
-        .help(model.addDeviceHelp)
+    private func addDevice() {
+        deviceIDsBeforePairing = Set(model.devices.map(\.id))
+        showingPairing = true
+        Task { await model.issueInvitation() }
     }
 
     private var pairingSheet: some View {
@@ -576,7 +661,6 @@ private struct HostView: View {
         .padding(24)
         .frame(minWidth: 340)
     }
-
 }
 
 private struct PairingQRCodeImage: View {
