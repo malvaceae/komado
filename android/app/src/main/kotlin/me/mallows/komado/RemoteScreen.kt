@@ -450,6 +450,10 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Text(stringResource(R.string.trackpad_scroll_speed, scroll.value.toInt()))
                         Slider(state = scroll, onValueChange = { scroll.value = it })
                     }
+                    val standard = TrackpadSettings.Values.STANDARD
+                    TextButton(onClick = { cursor.value = standard.cursor.toFloat(); scroll.value = standard.scroll.toFloat() },
+                        enabled = cursor.value.toInt() != standard.cursor || scroll.value.toInt() != standard.scroll,
+                        modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.restore_standard)) }
                 }
             },
             confirmButton = { TextButton(onClick = { actions.saveTrackpadSettings(TrackpadSettings.Values(cursor.value.toInt(), scroll.value.toInt())) }) { Text(stringResource(R.string.save)) } },
