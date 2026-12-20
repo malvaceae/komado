@@ -185,6 +185,10 @@ final class HostModel: ObservableObject {
     private var lastHandledControlSequence: UInt64 = 0
     private var textBatch = KeyboardTextBatch.idle
     private var controlTask: Task<Void, Never>?
+    // 移動のたびにウインドウ一覧とアクセシビリティを問い合わせないよう、直前に確かめた操作先を短い間だけ使う。
+    private var recentControlSurface: (id: UUID, revision: UInt64, checkedAt: ContinuousClock.Instant,
+                                       value: (ControlSurface, CaptureGeometry))?
+    private static let controlSurfaceReuse: Duration = .milliseconds(100)
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
@@ -738,15 +742,16 @@ final class HostModel: ObservableObject {
             return
         }
         do {
-            let onControl: (@Sendable (ControlInput) -> Void)?
+            let onControl: (@Sendable (ControlInput) -> Bool)?
             if target.isControl {
-                let (inputs, writer) = AsyncStream<ControlInput>.makeStream()
-                onControl = { input in writer.yield(input) }
+                let inputs = ControlInputQueue()
+                onControl = { input in inputs.push(input) }
                 controlTask = Task { [weak self] in
-                    for await input in inputs {
+                    while let input = await inputs.next() {
                         guard let self, self.mediaID == id, !Task.isCancelled else { break }
                         await self.receiveControl(input, id: id)
                     }
+                    inputs.finish()
                 }
             } else {
                 onControl = nil
@@ -1347,8 +1352,20 @@ final class HostModel: ObservableObject {
 
         if let pointer = input.pointer, pointer.captureRevision != capture.pointerRevision { return }
         let mapping = input.pointer.flatMap { _ in capture.frameMapping }
-        let targetSurface = await controlSurface(id: id, route: route, capture: capture, mapping: mapping,
+        let targetSurface: (ControlSurface, CaptureGeometry)?
+        if let action = input.pointer?.action, action.reusesRecentSurface, mapping != nil, let recent = recentControlSurface,
+           recent.id == id, recent.revision == capture.pointerRevision,
+           ContinuousClock.now - recent.checkedAt < Self.controlSurfaceReuse {
+            targetSurface = recent.value
+        } else {
+            targetSurface = await controlSurface(id: id, route: route, capture: capture, mapping: mapping,
                                                  action: mapping == nil ? nil : input.pointer?.action)
+            if mapping != nil, let targetSurface {
+                recentControlSurface = (id, capture.pointerRevision, .now, targetSurface)
+            } else if mapping != nil {
+                recentControlSurface = nil
+            }
+        }
         guard mediaID == id, route.isAllowed else { return }
         guard let (surface, geometry) = targetSurface else {
             if confirmedText == nil { pointerDispatcher?.cancel() }
@@ -1566,4 +1583,14 @@ final class HostModel: ObservableObject {
         data.map { String(format: "%02X", $0) }.joined(separator: separator)
     }
 
+}
+
+private extension PointerInput.Action {
+    // クリックやドラッグの開始は重なりを毎回確かめる。移動とドラッグ中の位置は開始時の座標系で送る。
+    var reusesRecentSurface: Bool {
+        switch self {
+        case .move, .drag(.move), .drag(.end): true
+        case .click, .scroll, .drag(.begin): false
+        }
+    }
 }

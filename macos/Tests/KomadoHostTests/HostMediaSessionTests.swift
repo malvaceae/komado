@@ -17,7 +17,7 @@ final class HostMediaSessionTests: XCTestCase {
             let route = MediaSessionGate()
             if allowed { route.connected() }
             let inputs = InputCount(), failures = InputCount()
-            let delegate = HostPeerDelegate(route: route, onControl: { _ in inputs.increment() }) { reason in
+            let delegate = HostPeerDelegate(route: route, onControl: { _ in inputs.increment(); return true }) { reason in
                 XCTAssertEqual(reason, .media)
                 failures.increment()
             }

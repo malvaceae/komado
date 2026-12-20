@@ -29,7 +29,7 @@ final class HostMediaSession {
     let requestedLimits: CaptureLimits
     var captureLimits: CaptureLimits { requestedLimits.negotiated(codec: videoSender.parameters.codecs.first?.name) }
 
-    init(route: MediaSessionGate, limits: CaptureLimits = CaptureLimits(), onControl: (@Sendable (ControlInput) -> Void)? = nil,
+    init(route: MediaSessionGate, limits: CaptureLimits = CaptureLimits(), onControl: (@Sendable (ControlInput) -> Bool)? = nil,
          onFailure: @escaping @Sendable (Failure) -> Void) throws {
         requestedLimits = limits
         let factory = MediaFactory.create()
@@ -241,7 +241,7 @@ final class HostMediaSession {
 final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChannelDelegate, @unchecked Sendable {
     private let route: MediaSessionGate
     private let onFailure: @Sendable (HostMediaSession.Failure) -> Void
-    private let onControl: (@Sendable (ControlInput) -> Void)?
+    private let onControl: (@Sendable (ControlInput) -> Bool)?
     private let gathering: AsyncStream<Void>
     private let continuation: AsyncStream<Void>.Continuation
     private let lock = NSLock()
@@ -253,7 +253,7 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     // 回線の切り替えや電波の弱まりで一時的に途切れても、この時間内に戻れば共有を続ける。
     static let reconnectGrace: DispatchTimeInterval = .seconds(5)
 
-    init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Void)?,
+    init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Bool)?,
          onFailure: @escaping @Sendable (HostMediaSession.Failure) -> Void) {
         self.route = route
         self.onControl = onControl
@@ -315,8 +315,7 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
             guard route.isAllowed else { fail(.media); return }
             guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(.media); return }
             let callback = lock.withLock { closed ? nil : onControl }
-            guard let callback else { fail(.media); return }
-            callback(input)
+            guard let callback, callback(input) else { fail(.media); return }
         }
     }
 
