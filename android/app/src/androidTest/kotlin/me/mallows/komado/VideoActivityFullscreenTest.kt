@@ -183,7 +183,18 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    @Test fun aTapEndsTheCurrentCompositionBeforeSelectingAnotherField() {
+    @Test fun aTapEndsTheCurrentCompositionBeforeSelectingAnotherField() = checkFieldChange {
+        video.performTouchInput { click(center) }
+    }
+
+    @Test fun aMouseClickKeepsTheKeyboardConnectedWhileChangingFields() = checkFieldChange {
+        video.performMouseInput {
+            click(center)
+            exit()
+        }
+    }
+
+    private fun checkFieldChange(selectField: () -> Unit) {
         val messages = LinkedBlockingQueue<ByteArray>()
         val control = CompletableFuture<DataChannel>()
         withVideoSession(onChannel = { channel ->
@@ -219,7 +230,8 @@ class VideoActivityFullscreenTest {
             scenario.onActivity { assertEquals("まえ", keyboard.previewText) }
             assertNull(messages.poll())
             assertEquals(preview.sequence, changeLayout(3, 240, "前").composition)
-            video.performTouchInput { click(center) }
+            selectField()
+            scenario.onActivity { assertEquals(keyboard, it.currentFocus) }
             val first = next() as KeyboardText
             assertEquals("前", first.text)
             assertEquals(preview.sequence, first.composition)

@@ -208,7 +208,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             val bars = if (state.fullscreen) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars()
             HideSystemBars(bars, keyboardOpen)
         }
-        if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.size(1.dp))
+        // 映像や操作ボタンのクリックでComposeが入力欄の外と判定してフォーカスを外すのを防ぐ。
+        if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.matchParentSize())
         Scaffold(modifier = Modifier.imePadding(),
             contentWindowInsets = if (state.fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             containerColor = if (state.fullscreen) Color.Black else MaterialTheme.colorScheme.background,
