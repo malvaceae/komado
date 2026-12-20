@@ -431,7 +431,8 @@ class AuthenticatedHostConnection private constructor(
                 }
             }
         } catch (error: Exception) {
-            if (error !is HostCatalogUnavailableException) runCatching { close() }
+            // 取消しの送信中に閉じると、送信エラーでMacから届いた終了理由が失われる。
+            if (error !is HostCatalogUnavailableException) synchronized(mediaLock) { runCatching { close() } }
             throw error
         } finally {
             synchronized(mediaLock) { readingOffer = false }
@@ -733,8 +734,9 @@ class AuthenticatedHostConnection private constructor(
 
         private fun send(socket: SSLSocket, message: SignalMessage) {
             val frame = SignalFrame.encode(SignalMessageCodec.encode(message))
-            socket.outputStream.write(frame)
-            socket.outputStream.flush()
+            val output = socket.outputStream
+            output.write(frame)
+            output.flush()
         }
 
         private fun receive(socket: SSLSocket, first: Int = socket.inputStream.read()): SignalMessage {
