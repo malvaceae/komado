@@ -43,7 +43,7 @@ Androidのデバッグ用APKは `android/app/build/outputs/apk/debug/app-debug.a
 
 ### リリースビルド
 
-- `./macos/build-app.sh --dmg` でApple SiliconとIntelに対応した `macos/.build/Komado-release.app` と `macos/.build/Komado.dmg` を作成します。標準はローカル用のアドホック署名です。`--sign` に署名用の証明書名を指定できます。公証は別途必要です。
+- `./macos/build-app.sh --dmg` でApple SiliconとIntelに対応した `macos/.build/Komado-release.app` と `macos/.build/Komado.dmg` を作成します。標準はローカル用のアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
 - `./android/gradlew -p android :app:bundleRelease` でGoogle Play向けの `android/app/build/outputs/bundle/release/app-release.aab` を、`:app:assembleRelease` でARM64・ARM32・x86_64を含むAPKを作成します。リリース版はR8で縮小します。
 - Androidのリリース版に署名するには、`KOMADO_RELEASE_STORE_FILE`、`KOMADO_RELEASE_STORE_PASSWORD`、`KOMADO_RELEASE_KEY_ALIAS`、`KOMADO_RELEASE_KEY_PASSWORD` を環境変数か `~/.gradle/gradle.properties` に設定します。設定しないと `app-release-unsigned.apk` になります。署名鍵はリポジトリに置きません。
 - Androidの依存は `android/gradle/verification-metadata.xml` のSHA-256で検証します。依存を更新したら、`./android/gradlew -p android --write-verification-metadata sha256 --rerun-tasks :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug :app:assembleDebugAndroidTest :app:bundleRelease :app:assembleRelease` で更新し、差分を確認します。

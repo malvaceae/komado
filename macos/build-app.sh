@@ -7,9 +7,11 @@ configuration=debug
 universal=false
 dmg=false
 identity=
+notary_profile=
+build_number=
 
 usage() {
-    printf 'Usage: %s [--release] [--universal] [--dmg] [--sign identity]\n' "$0" >&2
+    printf 'Usage: %s [--release] [--universal] [--dmg] [--sign identity] [--notarize keychain-profile] [--build-number number]\n' "$0" >&2
     exit 2
 }
 
@@ -19,10 +21,21 @@ while [[ $# -gt 0 ]]; do
         --universal) universal=true ;;
         --dmg) dmg=true; configuration=release; universal=true ;;
         --sign) shift; [[ -n "${1:-}" ]] || usage; identity="$1" ;;
+        --notarize) shift; [[ -n "${1:-}" ]] || usage; notary_profile="$1" ;;
+        --build-number) shift; [[ "${1:-}" =~ ^[1-9][0-9]{0,8}$ ]] || usage; build_number="$1" ;;
         *) usage ;;
     esac
     shift
 done
+
+if [[ -n "$notary_profile" && ( "$dmg" != true || -z "$identity" || "$identity" == - ) ]]; then
+    printf 'Notarization requires --dmg and a Developer ID identity given with --sign.\n' >&2
+    exit 2
+fi
+# 更新を判別できるよう、ビルド番号は既定でコミット数にして単調に増やす。
+if [[ -z "$build_number" ]]; then
+    build_number="$(git -C "$project_dir" rev-list --count HEAD 2>/dev/null || printf 1)"
+fi
 
 if [[ -z "$identity" ]]; then
     identity=-
@@ -50,6 +63,7 @@ app="$stage/disk/Komado.app"
 framework="$app/Contents/Frameworks/LiveKitWebRTC.framework"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 cp "$project_dir/app/Info.plist" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$app/Contents/Info.plist"
 cp "$project_dir/app/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$binary_dir/KomadoHost" "$app/Contents/MacOS/KomadoHost"
 ditto "$binary_dir/LiveKitWebRTC.framework" "$framework"
@@ -73,6 +87,15 @@ if [[ "$dmg" == true ]]; then
         codesign --verify --strict "$stage/Komado.dmg"
     fi
     hdiutil verify -quiet "$stage/Komado.dmg"
+    if [[ -n "$notary_profile" ]]; then
+        xcrun notarytool submit "$stage/Komado.dmg" --keychain-profile "$notary_profile" --wait
+        # ディスクイメージに付けた公証の記録は中のアプリにも有効なので、取り出したアプリにも付ける。
+        xcrun stapler staple "$stage/Komado.dmg"
+        xcrun stapler staple "$app"
+        xcrun stapler validate "$stage/Komado.dmg"
+        spctl --assess --type open --context context:primary-signature --verbose "$stage/Komado.dmg"
+        spctl --assess --type execute --verbose "$app"
+    fi
     mv -f "$stage/Komado.dmg" "$build_dir/Komado.dmg"
     printf 'Built %s\n' "$build_dir/Komado.dmg"
 fi
