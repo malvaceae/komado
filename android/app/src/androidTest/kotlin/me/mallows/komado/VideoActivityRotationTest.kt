@@ -47,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.webrtc.JavaI420Buffer
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class VideoActivityRotationTest {
@@ -204,43 +205,43 @@ class VideoActivityRotationTest {
         val portraitBounds = video.fetchSemanticsNode().boundsInWindow
         val portrait = centeredSourcePoint(portraitMark, portraitBounds)
         compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
-        var landscape: PointF? = null
         var center: PointF? = null
-        var previousBounds: Rect? = null
-        var stableSince = 0L
-        try {
-            compose.waitUntil(10_000) {
-                val bounds = video.fetchSemanticsNode().boundsInWindow
-                val mark = if (bounds != portraitBounds) findMark(scenario, bounds)?.center else null
-                val previousMark = landscape
-                val boundsChanged = bounds != previousBounds
-                previousBounds = bounds
-                landscape = mark
-                if (mark == null) return@waitUntil false
-                val now = SystemClock.uptimeMillis()
-                if (boundsChanged || previousMark == null || kotlin.math.abs(previousMark.x - mark.x) > 0.5f ||
-                    kotlin.math.abs(previousMark.y - mark.y) > 0.5f) {
-                    stableSince = now
-                }
-                val current = centeredSourcePoint(mark, bounds)
+        val landscape = try {
+            findVisibleMark(scenario, video) { mark, bounds ->
+                val current = centeredSourcePoint(mark.center, bounds)
                 center = current
-                // 回転アニメーション中の画像では、目印と入力先の位置が一致しない。
-                now - stableSince >= 150 && kotlin.math.abs(current.x - portrait.x) <= 3f &&
-                    kotlin.math.abs(current.y - portrait.y) <= 3f
+                bounds != portraitBounds && abs(current.x - portrait.x) <= 3f && abs(current.y - portrait.y) <= 3f
             }
         } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
             throw AssertionError("Expected the same source center $portrait after rotation, found $center", failure)
         }
-        tap(requireNotNull(landscape))
+        tap(landscape.center)
     }
 
     private data class VideoMark(val center: PointF, val width: Float)
 
-    private fun findVisibleMark(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction): VideoMark {
+    private fun findVisibleMark(
+        scenario: ActivityScenario<VideoActivity>,
+        video: SemanticsNodeInteraction,
+        matches: (VideoMark, Rect) -> Boolean = { _, _ -> true },
+    ): VideoMark {
         var mark: VideoMark? = null
+        var previousBounds: Rect? = null
+        var stableSince = 0L
         compose.waitUntil(10_000) {
-            mark = findMark(scenario, video.fetchSemanticsNode().boundsInWindow)
-            mark != null
+            val bounds = video.fetchSemanticsNode().boundsInWindow
+            val current = findMark(scenario, bounds)
+            val previous = mark
+            mark = current
+            val now = SystemClock.uptimeMillis()
+            // 回転中はレイアウトが確定した後も映像の倍率と位置が変わる。
+            if (bounds != previousBounds || previous == null || current == null ||
+                abs(previous.center.x - current.center.x) > 0.5f || abs(previous.center.y - current.center.y) > 0.5f ||
+                abs(previous.width - current.width) > 1f) {
+                stableSince = now
+            }
+            previousBounds = bounds
+            current != null && matches(current, bounds) && now - stableSince >= 150
         }
         return requireNotNull(mark)
     }
@@ -334,8 +335,11 @@ class VideoActivityRotationTest {
                 sumY += y
             }
             if (count == 0) return null
+            val side = maxX - minX + 1
+            // 画面の切り替え中は同じ色の点が混じるため、正方形の目印が描画されるまで待つ。
+            if (abs(count - side * side) > side * side / 10) return null
             val center = PointF((left + sumX.toFloat() / count) / scaleX, (top + sumY.toFloat() / count) / scaleY)
-            return VideoMark(center, (maxX - minX + 1) / scaleX)
+            return VideoMark(center, side / scaleX)
         } finally { image.recycle() }
     }
 
