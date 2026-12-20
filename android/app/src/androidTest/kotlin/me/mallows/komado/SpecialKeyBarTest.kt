@@ -7,6 +7,10 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -113,8 +117,14 @@ class SpecialKeyBarTest {
             }
         }
         waitForKeyboard(false)
-        compose.onNode(hasText("↑") and hasContentDescription(context.getString(R.string.key_up))).assertExists()
-        compose.onNode(hasText("→") and hasContentDescription(context.getString(R.string.key_right))).assertExists()
+        fun assertKeyName(name: Int) {
+            compose.onNodeWithContentDescription(context.getString(name)).assertHasClickAction()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
+        }
+        assertKeyName(R.string.modifier_control)
+        assertKeyName(R.string.modifier_shift)
+        assertKeyName(R.string.key_up)
+        assertKeyName(R.string.key_right)
         val videoBeforeShortcut = if (landscape) video.getUnclippedBoundsInRoot() else null
         compose.onNode(keyboard).performClick()
         waitForKeyboard(true)
@@ -155,8 +165,8 @@ class SpecialKeyBarTest {
         pressCommand()
         compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
         command().assertIsSelected()
-        compose.onNode(hasText(";") and hasContentDescription(context.getString(R.string.key_semicolon))).assertExists()
-        compose.onNode(hasText("/") and hasContentDescription(context.getString(R.string.key_slash))).assertExists()
+        assertKeyName(R.string.key_semicolon)
+        assertKeyName(R.string.key_slash)
         if (videoBeforeShortcut != null) {
             val originalHeight = videoBeforeShortcut.bottom - videoBeforeShortcut.top
             // Android 8ではIMEが閉じた後にステータスバーの余白が戻る。

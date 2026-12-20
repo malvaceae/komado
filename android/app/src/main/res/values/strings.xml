@@ -49,10 +49,10 @@
     <string name="modifier_option">Option</string>
     <string name="modifier_control">Control</string>
     <string name="modifier_shift">Shift</string>
-    <string name="key_up">上矢印</string>
-    <string name="key_left">左矢印</string>
-    <string name="key_down">下矢印</string>
-    <string name="key_right">右矢印</string>
+    <string name="key_up">上向き矢印</string>
+    <string name="key_left">左向き矢印</string>
+    <string name="key_down">下向き矢印</string>
+    <string name="key_right">右向き矢印</string>
     <string name="key_semicolon">セミコロン</string>
     <string name="key_comma">カンマ</string>
     <string name="key_period">ピリオド</string>

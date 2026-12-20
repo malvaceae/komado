@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -553,19 +554,21 @@ private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (In
             modifierKeys.forEach { (label, description, mask) ->
                 val accessibleName = stringResource(description)
                 val active = modifiers and mask != 0
-                RemoteKey(label, available, keySize.semantics { contentDescription = accessibleName; selected = active }, active) {
+                RemoteKey(label, available, keySize.semantics { selected = active }, active,
+                    labelModifier = Modifier.clearAndSetSemantics { contentDescription = accessibleName }) {
                     toggleModifier(mask)
                 }
             }
             keys.forEach { (label, key) ->
-                RemoteKey(label, available, keySize.symbolKeyDescription(key)) { onKey(key) }
+                RemoteKey(label, available, keySize, labelModifier = Modifier.symbolKeyDescription(key)) { onKey(key) }
             }
         }
     }
 }
 
 @Composable
-private fun RemoteKey(label: String, enabled: Boolean, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
+private fun RemoteKey(label: String, enabled: Boolean, modifier: Modifier, active: Boolean = false,
+                      labelModifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     OutlinedButton(
         onClick = onClick, enabled = enabled, modifier = modifier,
@@ -576,7 +579,7 @@ private fun RemoteKey(label: String, enabled: Boolean, modifier: Modifier, activ
             contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
         ),
     ) {
-        Text(label, style = if (label.length == 1) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge)
+        Text(label, modifier = labelModifier, style = if (label.length == 1) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -601,7 +604,7 @@ private fun Modifier.symbolKeyDescription(key: SpecialKey): Modifier {
         else -> return this
     }
     val description = stringResource(name)
-    return semantics { contentDescription = description }
+    return clearAndSetSemantics { contentDescription = description }
 }
 
 private val shortcutRows = listOf(
@@ -629,9 +632,8 @@ private fun ShortcutKeyboard(landscape: Boolean, onKey: (SpecialKey) -> Unit, mo
                     for ((label, key) in keys) {
                         FilledTonalButton(onClick = { onKey(key) }, shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 4f else 1f).height(keyHeight)
-                                .symbolKeyDescription(key)) {
-                            Text(label, maxLines = 1)
+                            modifier = Modifier.weight(if (key == SpecialKey.SPACE) 4f else 1f).height(keyHeight)) {
+                            Text(label, modifier = Modifier.symbolKeyDescription(key), maxLines = 1)
                         }
                     }
                 }
