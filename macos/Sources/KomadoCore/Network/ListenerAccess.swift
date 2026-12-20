@@ -38,6 +38,11 @@ public enum ListenerAccess {
         guard let tlsIdentity = sec_identity_create(identity) else { throw AccessError.invalidIdentity }
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+        // Android 9以前はTLS 1.2で接続するため、TLS 1.2でもAEADの暗号スイートだけを受け付ける。
+        let suites: [tls_ciphersuite_t] = [.AES_128_GCM_SHA256, .AES_256_GCM_SHA384, .CHACHA20_POLY1305_SHA256,
+                                           .ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, .ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+                                           .ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256]
+        for suite in suites { sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions, suite) }
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, tlsIdentity)
         let tcp = NWProtocolTCP.Options()
         tcp.enableKeepalive = true
@@ -45,6 +50,7 @@ public enum ListenerAccess {
         tcp.keepaliveInterval = 10
         tcp.keepaliveCount = 3
         let parameters = NWParameters(tls: tls, tcp: tcp)
+        // IPv4とIPv6で同じポートを待ち受け、片方を閉じて作り直すために必要。指定しても、待ち受け中のアドレスとポートを別のソケットが重ねて使うことはできない。
         parameters.allowLocalEndpointReuse = true
         guard let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options else { throw AccessError.invalidAddress }
         switch address {

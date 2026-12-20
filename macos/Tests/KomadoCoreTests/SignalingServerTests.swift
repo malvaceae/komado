@@ -585,6 +585,32 @@ final class SignalingServerTests: XCTestCase {
         }
     }
 
+    func testTLS12PeersMustUseAEADCipherSuites() async throws {
+        let openssl = URL(fileURLWithPath: "/usr/bin/openssl")
+        guard FileManager.default.isExecutableFile(atPath: openssl.path) else { throw XCTSkip("openssl is unavailable") }
+        try await withLocalServer { address, port, _, _ in
+            // Network.frameworkのクライアントは提示する暗号スイートを絞れないため、opensslで1つだけ提示する。
+            func handshake(_ cipher: String) throws -> Bool {
+                let process = Process()
+                process.executableURL = openssl
+                process.arguments = ["s_client", "-connect", "\(address):\(port.rawValue)", "-tls1_2", "-cipher", cipher]
+                process.standardInput = FileHandle.nullDevice
+                let output = Pipe()
+                process.standardOutput = output
+                process.standardError = output
+                try process.run()
+                let deadline = Date().addingTimeInterval(10)
+                while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+                if process.isRunning { process.terminate() }
+                let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                return text.contains("Cipher is \(cipher)") || text.contains("Cipher    : \(cipher)")
+            }
+            XCTAssertFalse(try handshake("ECDHE-ECDSA-AES128-SHA256"))
+            XCTAssertFalse(try handshake("ECDHE-ECDSA-AES256-SHA"))
+            XCTAssertTrue(try handshake("ECDHE-ECDSA-AES128-GCM-SHA256"))
+        }
+    }
+
     func testRepeatedFailedAttemptsFromOneSourceAreRefused() async throws {
         try await withLocalServer { address, port, identity, _ in
             let key = P256.Signing.PrivateKey()
