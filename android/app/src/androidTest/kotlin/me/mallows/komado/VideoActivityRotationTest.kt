@@ -2,7 +2,9 @@ package me.mallows.komado
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -395,6 +397,57 @@ class VideoActivityRotationTest {
                     assertEquals(0, stops.get())
                 }
             } finally {
+                scenario.onActivity { activity ->
+                    activity.application.unregisterActivityLifecycleCallbacks(callbacks)
+                }
+            }
+        }
+    }
+
+    @Test fun keyboardAndNightModeChangesKeepActivity() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val info = context.packageManager.getActivityInfo(ComponentName(context, VideoActivity::class.java), 0)
+        for (change in listOf(ActivityInfo.CONFIG_KEYBOARD, ActivityInfo.CONFIG_KEYBOARD_HIDDEN, ActivityInfo.CONFIG_NAVIGATION,
+            ActivityInfo.CONFIG_TOUCHSCREEN, ActivityInfo.CONFIG_UI_MODE)) {
+            assertTrue("configChanges lacks $change", info.configChanges and change == change)
+        }
+        // Android 9以前の夜間モードは車載・卓上モードでしか反映されない。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        var original: Activity? = null
+        val stops = AtomicInteger()
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStopped(activity: Activity) { if (activity === original) stops.incrementAndGet() }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+        val initial = shell("cmd uimode night").substringAfter(":").trim()
+        ActivityScenario.launch(VideoActivity::class.java).use { scenario ->
+            fun night(): Boolean {
+                var value = false
+                scenario.onActivity {
+                    value = it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                }
+                return value
+            }
+            val wasNight = night()
+            try {
+                scenario.onActivity { activity ->
+                    original = activity
+                    activity.application.registerActivityLifecycleCallbacks(callbacks)
+                }
+                shell("cmd uimode night ${if (wasNight) "no" else "yes"}")
+                compose.waitUntil(10_000) { night() != wasNight }
+                scenario.onActivity { assertSame(original, it) }
+                assertEquals(0, stops.get())
+            } finally {
+                shell("cmd uimode night ${initial.ifEmpty { if (wasNight) "yes" else "no" }}")
                 scenario.onActivity { activity ->
                     activity.application.unregisterActivityLifecycleCallbacks(callbacks)
                 }
