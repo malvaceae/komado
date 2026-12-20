@@ -127,7 +127,8 @@ final class DisplayCapture {
             element.flatMap { FocusedWindow.inputCandidates(for: $0, target: snapshot) }
         } : nil
         let visible = window.isOnScreen ? display : nil
-        let selection = await windowFilter(window, fullscreen: visible, panel: panel, element: element, target: target)
+        let selection = await windowFilter(window, fullscreen: visible, checkCandidates: panel != nil,
+                                           element: element, target: target)
         let frame = display?.frame ?? selection.panel?.captureBounds ?? window.frame
         let scale = displayScale(for: frame) ?? 1
         let size = try windowDimensions(frame: frame, scale: scale, maximumMacroblocks: limits.maximumMacroblocks)
@@ -140,16 +141,16 @@ final class DisplayCapture {
         return result
     }
 
-    private static func windowFilter(_ window: SCWindow, fullscreen: SCDisplay?, panel: FocusedWindow.InputPanel?,
+    private static func windowFilter(_ window: SCWindow, fullscreen: SCDisplay?, checkCandidates: Bool,
                                      element: AXUIElement?, target: ControlWindowSnapshot?) async
         -> (filter: SCContentFilter, crop: CGRect, panel: FocusedWindow.InputPanel?) {
-        if let panel, let element, let target,
+        if checkCandidates, let element, let target,
            let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true),
+           let panel = FocusedWindow.inputCandidates(for: element, target: target),
            let extra = content.windows.first(where: {
                $0.windowID == panel.window.id && $0.owningApplication?.processID == panel.window.processID && $0.frame == panel.window.bounds
            }),
-           let display = fullscreen ?? content.displays.first(where: { $0.frame.contains(panel.captureBounds) }),
-           FocusedWindow.inputCandidates(for: element, target: target) == panel {
+           let display = fullscreen ?? content.displays.first(where: { $0.frame.contains(panel.captureBounds) }) {
             // 変換候補は子ウインドウに含まれない。親と候補だけを選び、他のウインドウは収録しない。
             let crop = fullscreen == nil ? panel.captureBounds.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY) : .zero
             return (SCContentFilter(display: display, including: [window, extra]), crop, panel)
@@ -213,7 +214,9 @@ final class DisplayCapture {
         }
         let panel = state.isOnScreen ? element.flatMap { FocusedWindow.inputCandidates(for: $0, target: state.window) } : nil
         guard !Task.isCancelled, visible != usingFullscreenDisplay || panel != inputPanel else { return }
-        let selection = await Self.windowFilter(window, fullscreen: visible ? display : nil, panel: panel,
+        // 移動中はAXとウインドウ一覧の位置が一時的にずれる。消えたように見える候補も収録対象の取得後に照合する。
+        let checkCandidates = state.isOnScreen && (panel != nil || inputPanel != nil)
+        let selection = await Self.windowFilter(window, fullscreen: visible ? display : nil, checkCandidates: checkCandidates,
                                                 element: element, target: state.window)
         guard !Task.isCancelled, visible != usingFullscreenDisplay || selection.panel != inputPanel else { return }
         // 範囲とフィルタは一度に更新できないため、途中の寸法を新しいタップ座標として扱わない。

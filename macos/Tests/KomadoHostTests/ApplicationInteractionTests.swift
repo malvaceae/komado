@@ -170,10 +170,12 @@ final class ApplicationInteractionTests: DesktopTestCase {
         XCTAssertEqual(WindowOverlay.identify(unrelated), .popup)
         XCTAssertNil(FocusedWindow.popupOwner(of: unrelated, processID: pid))
         XCTAssertNil(capture.pointerLayout)
-        func checkCandidate(at origin: NSPoint, revision: UInt64) async throws {
+        func checkCandidate(at origin: NSPoint) async throws {
+            let revision = capture.pointerRevision + 1
             try NSStringFromPoint(origin).write(to: move, atomically: true, encoding: .utf8)
             for _ in 0..<50 {
-                if capture.pointerRevision == revision, capture.inputPanel?.window.bounds.minX == origin.x { break }
+                if capture.pointerRevision >= revision, capture.inputPanel?.window.bounds.minX == origin.x,
+                   capture.frameMapping != nil { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
             try input.check()
@@ -205,11 +207,13 @@ final class ApplicationInteractionTests: DesktopTestCase {
             XCTAssertEqual(ControlSurface.window(safety, current, visible).access(at: mapped, for: .click(.left), mapping: expanded,
                                                                                 inputCandidateID: capture.inputCandidateID), .allowed)
         }
-        try await checkCandidate(at: NSPoint(x: 207, y: 140), revision: 2)
-        try await checkCandidate(at: NSPoint(x: 100, y: 370), revision: 3)
-        let leftSize = try XCTUnwrap(capture.frameMapping).frameSize
-        try await checkCandidate(at: NSPoint(x: 750, y: 370), revision: 4)
-        XCTAssertEqual(capture.frameMapping?.frameSize, leftSize)
+        try await checkCandidate(at: NSPoint(x: 207, y: 140))
+        for _ in 0..<2 {
+            try await checkCandidate(at: NSPoint(x: 100, y: 370))
+            let leftSize = try XCTUnwrap(capture.frameMapping).frameSize
+            try await checkCandidate(at: NSPoint(x: 750, y: 370))
+            XCTAssertEqual(capture.frameMapping?.frameSize, leftSize)
+        }
         try Data().write(to: close)
         for _ in 0..<50 {
             if capture.inputCandidateID == nil, capture.frameMapping != nil, let pixel = output.pixel(at: normalized), pixel[2] > 180 { break }
@@ -218,7 +222,7 @@ final class ApplicationInteractionTests: DesktopTestCase {
         XCTAssertNil(capture.inputCandidateID)
         XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[2], 180)
         XCTAssertTrue(try XCTUnwrap(capture.frameMapping).hasSameCoordinates(as: mapping))
-        XCTAssertEqual(capture.pointerRevision, 5)
+        XCTAssertEqual(capture.pointerRevision, 7)
         XCTAssertFalse(capture.needsNewWindowMapping)
         XCTAssertFalse(current.extendsToInputIndicator(transient))
         XCTAssertTrue(current.extendsToInputIndicator(transient, previous: transient))
