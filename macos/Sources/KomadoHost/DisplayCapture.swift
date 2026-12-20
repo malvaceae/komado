@@ -262,7 +262,9 @@ final class DisplayCapture {
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.permissionRequired }
         let configuration = SCStreamConfiguration()
         configureFrame(configuration, size: size, crop: crop)
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        // エンコーダーが扱うYUVで受け取り、色変換とメモリ転送を減らす。AndroidのWebRTCはBT.601の限定範囲で描画する。
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_601_4
         configuration.minimumFrameInterval = frameRate.minimumInterval
         let mappedWindow: ControlWindowSnapshot?
         if #available(macOS 14, *), windowResolution != nil {
