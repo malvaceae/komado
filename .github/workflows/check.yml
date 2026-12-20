@@ -1,0 +1,41 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 収録や入力のAPIを新しいSDKで確かめるため、入っている中で最新のXcodeを使う。
+      - name: Select Xcode
+        run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          swift --version
+      - name: Test
+        run: swift test --package-path macos --only-use-versions-from-resolved-file
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Test and lint
+        run: ./android/gradlew -p android :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug :app:assembleDebugAndroidTest

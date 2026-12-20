@@ -41,6 +41,8 @@ Macの開発版は標準でアドホック署名を使うため、更新後に�
 
 Androidのデバッグ用APKは `android/app/build/outputs/apk/debug/app-debug.apk` に生成されます。
 
+mainへのpushとプルリクエストでは、GitHub Actions (`.github/workflows/check.yml`) がMacのテストとAndroidの単体テスト、lint、計測テストのビルドを実行します。
+
 ### リリースビルド
 
 - `./macos/build-app.sh --dmg` でApple SiliconとIntelに対応した `macos/.build/Komado-release.app` と `macos/.build/Komado.dmg` を作成します。標準はローカル用のアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
