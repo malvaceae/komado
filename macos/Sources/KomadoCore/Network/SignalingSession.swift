@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 import Network
 
 actor SignalingSession {
@@ -105,30 +106,31 @@ actor SignalingSession {
         windowMonitor = nil
         await monitor?.stop()
         windowIconDelivery?.cancel()
-        if let notice, device != nil, let data = try? SignalFrame.encode(notice.encode()) {
-            await withCheckedContinuation { continuation in
-                connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-                    continuation.resume()
-                })
-            }
-        }
+        if let notice, device != nil { await sendFinal(notice) }
         connection.cancel()
         await handshake.disconnect()
         await onClosed()
     }
 
     private func rejectUnsupportedProtocol() async {
-        guard !closed, let data = try? SignalFrame.encode(SignalMessage.protocolUnsupported(SignalMessage.protocolVersion).encode()) else {
-            await close()
-            return
-        }
-        await withCheckedContinuation { continuation in
-            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-                continuation.resume()
-            })
-        }
+        if !closed { await sendFinal(.protocolUnsupported(SignalMessage.protocolVersion)) }
         await close()
     }
+
+    // 受信を止めた端末には送信が完了しないため、期限を過ぎたら通知を諦めて切断する。
+    private func sendFinal(_ message: SignalMessage) async {
+        guard let data = try? SignalFrame.encode(message.encode()) else { return }
+        let finished = OSAllocatedUnfairLock(initialState: false)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resume: @Sendable () -> Void = {
+                if finished.withLock({ done in defer { done = true }; return !done }) { continuation.resume() }
+            }
+            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in resume() })
+            queue.asyncAfter(deadline: .now() + Self.finalMessageTimeout, execute: resume)
+        }
+    }
+
+    static let finalMessageTimeout: DispatchTimeInterval = .seconds(2)
 
     private func checkSession() async -> Bool {
         guard !closed else { return false }

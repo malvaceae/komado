@@ -157,7 +157,9 @@ public actor SignalingServer {
         let current = sessions.values.map(\.session)
         sessions.removeAll()
         authenticatedID = nil
-        for session in current { await session.close(notifying: notice) }
+        await withTaskGroup(of: Void.self) { group in
+            for session in current { group.addTask { await session.close(notifying: notice) } }
+        }
         onEvent(.stopped)
     }
 
