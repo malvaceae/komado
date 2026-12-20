@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +99,7 @@ internal fun ApplicationSelectionScreen(
     onDesktop: () -> Unit,
     onApplication: (ApplicationInfo) -> Unit,
     onIcon: (ApplicationInfo) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
     val shortLandscape = LocalWindowInfo.current.containerDpSize.isShortLandscape
     val condensed = if (shortLandscape) maxHeight < 240.dp else maxHeight < 320.dp
@@ -128,7 +131,7 @@ internal fun ApplicationSelectionScreen(
                     if (condensed) SelectionNavigation(onBack, menu)
                 }
             }
-            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (largeText) 240.dp else 104.dp),
+            LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (largeText) 240.dp else 104.dp), state = gridState,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (condensed) 2.dp else 12.dp),

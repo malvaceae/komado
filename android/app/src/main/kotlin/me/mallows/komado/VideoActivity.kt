@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -99,6 +100,8 @@ class VideoActivity : ComponentActivity() {
     }
     private var windowPicker: WindowPickerState? = null
     private var windowQuery by mutableStateOf("")
+    // 共有画面から戻ったときに同じ位置を表示するよう、画面を作り直しても同じ状態を使う。
+    private val windowGrid = LazyGridState()
     private var showingApplicationPicker = false
     private var windowWatch: AuthenticatedHostConnection.WindowWatch? = null
     private var statisticsUpdates: Job? = null
@@ -490,6 +493,7 @@ class VideoActivity : ComponentActivity() {
                 hostName = sessionHost?.name.orEmpty(), applications = picker.applications,
                 icons = picker.icons, loading = picker.loading, launchable = false, canLaunch = controlMode,
                 query = picker.target.query, onQueryChange = { picker.target.query = it },
+                gridState = picker.target.grid,
                 onBack = ::dismissStreamingApplications, onRefresh = { reloadStreamingApplications(picker) },
                 onLaunch = { beginTargetSwitch(Picker.Applications(returnTo = picker.target)) },
                 onDesktop = {
@@ -581,7 +585,7 @@ class VideoActivity : ComponentActivity() {
                 }
                 WindowSelectionScreen(hostName = sessionHost?.name.orEmpty(), windows = picker.windows, icons = picker.icons,
                     loading = picker.loading, canControl = controlMode, notice = notice, onViewWindow = viewing, onRetry = retry,
-                    query = windowQuery, onQueryChange = { windowQuery = it }, onBack = { finish() },
+                    query = windowQuery, onQueryChange = { windowQuery = it }, gridState = windowGrid, onBack = { finish() },
                     onLaunch = {
                         if (windowPicker === picker) {
                             picker.loading = true
@@ -678,7 +682,7 @@ class VideoActivity : ComponentActivity() {
                 ApplicationSelectionScreen(
                     hostName = sessionHost?.name.orEmpty(), applications = picker.applications,
                     icons = picker.icons, loading = picker.loading, launchable = launchable, canLaunch = controlMode,
-                    query = target.query, onQueryChange = { target.query = it },
+                    query = target.query, onQueryChange = { target.query = it }, gridState = target.grid,
                     onBack = { back() }, onRefresh = { reload(target) }, onLaunch = { reload(Picker.Applications(returnTo = target)) },
                     onDesktop = {
                         if (applicationPicker === picker) openSelection(established, Selection.Main)

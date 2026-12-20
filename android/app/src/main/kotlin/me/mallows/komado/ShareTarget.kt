@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,8 @@ internal sealed interface Picker : ShareTarget {
     data class Windows(val notice: Int? = null, val failedWindow: WindowInfo? = null) : Picker
     class Applications(val returnTo: ShareTarget, val returnSize: WindowSize? = null) : Picker {
         var query by mutableStateOf("")
+        // 共有画面へ移ると一覧の画面を作り直すため、スクロール位置を選択先と一緒に持つ。
+        val grid = LazyGridState()
     }
 }
 

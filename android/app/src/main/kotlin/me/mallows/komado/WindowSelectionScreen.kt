@@ -8,7 +8,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +52,7 @@ internal fun WindowSelectionScreen(
     onDesktop: () -> Unit,
     onWindow: (WindowInfo) -> Unit,
     onWindowAction: (WindowInfo, WindowAction) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
 ) = BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
     val shortLandscape = LocalWindowInfo.current.containerDpSize.isShortLandscape
     val compact = shortLandscape || maxHeight < 480.dp
@@ -104,7 +107,7 @@ internal fun WindowSelectionScreen(
                 }
             }
             // タイトルで見分けられるよう、1行に複数並べず幅の広い画面だけ列を増やす。
-            LazyVerticalGrid(columns = GridCells.Adaptive(320.dp),
+            LazyVerticalGrid(columns = GridCells.Adaptive(320.dp), state = gridState,
                 modifier = Modifier.weight(1f).fillMaxHeight().wrapContentWidth().widthIn(max = 720.dp),
                 contentPadding = PaddingValues(horizontal = if (shortLandscape) 12.dp else 24.dp, vertical = if (compact) 4.dp else 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
