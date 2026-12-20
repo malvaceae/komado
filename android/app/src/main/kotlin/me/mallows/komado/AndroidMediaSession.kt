@@ -12,6 +12,7 @@ import me.mallows.komado.protocol.PointerInput
 import me.mallows.komado.protocol.PointerLayout
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerMove
+import me.mallows.komado.protocol.SessionDescriptionLimit
 import me.mallows.komado.protocol.KeyboardField
 import me.mallows.komado.protocol.KeyboardFocus
 import me.mallows.komado.protocol.KeyboardPreview
@@ -121,6 +122,10 @@ internal class AndroidMediaSession(
         }
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            // 中継サーバーを使わずUDPで直接つなぐためTCPの候補は省き、Wi-Fiがあればモバイル回線の候補も省く。
+            // VPNでしか届かないMacもあるため、VPNの候補は残す。
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
+            candidateNetworkPolicy = PeerConnection.CandidateNetworkPolicy.LOW_COST
         }
         peer = try { factory.createPeerConnection(config, this) ?: throw IllegalStateException("Could not create media session") }
         catch (error: Throwable) {
@@ -158,7 +163,7 @@ internal class AndroidMediaSession(
 
     private fun answerIfReady() {
         if (state != State.NEGOTIATING || !localSet || peer.iceGatheringState() != PeerConnection.IceGatheringState.COMPLETE) return
-        val answer = peer.localDescription?.description ?: return fail()
+        val answer = peer.localDescription?.description?.let(SessionDescriptionLimit::fit) ?: return fail()
         state = State.ANSWER_READY
         handler.removeCallbacks(timeout)
         // ICE候補の収集後もDTLSや画面取得が完了しない場合があるため、別の制限時間を設ける。

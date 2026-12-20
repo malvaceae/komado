@@ -40,6 +40,8 @@ final class HostMediaSession {
         let configuration = LKRTCConfiguration()
         configuration.iceServers = []
         configuration.sdpSemantics = .unifiedPlan
+        // 中継サーバーを使わずUDPで直接つなぐため、TCPの候補は使わない。
+        configuration.tcpCandidatePolicy = .disabled
         let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let peer = factory.peerConnection(with: configuration, constraints: constraints, delegate: delegate) else {
             throw SessionError.creationFailed
@@ -178,7 +180,8 @@ final class HostMediaSession {
                 }
             }
             try await delegate.waitForGathering()
-            guard state == .makingOffer, let sdp = peer.localDescription?.sdp else { throw SessionError.unexpectedState }
+            guard state == .makingOffer, let description = peer.localDescription?.sdp else { throw SessionError.unexpectedState }
+            guard let sdp = SessionDescriptionLimit.fit(description) else { throw SessionError.creationFailed }
             state = .awaitingAnswer
             return sdp
         } catch {

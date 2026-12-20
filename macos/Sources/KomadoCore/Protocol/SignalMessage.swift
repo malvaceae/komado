@@ -423,7 +423,7 @@ public enum SignalMessage: Equatable, Sendable {
     }
 
     private static func validSDP(_ sdp: String) -> Bool {
-        sdp.utf8.count <= 12_288 && sdp.hasPrefix("v=0\r\n") &&
+        sdp.utf8.count <= SessionDescriptionLimit.maximumBytes && sdp.hasPrefix("v=0\r\n") &&
             !sdp.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value) }
     }
 

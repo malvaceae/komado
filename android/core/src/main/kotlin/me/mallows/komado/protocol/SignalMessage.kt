@@ -405,9 +405,9 @@ object SignalMessageCodec {
     }
 
     private fun validSDP(sdp: String): Boolean {
-        if (sdp.length > 12_288 || !sdp.startsWith("v=0\r\n")) return false
+        if (sdp.length > SessionDescriptionLimit.MAX_BYTES || !sdp.startsWith("v=0\r\n")) return false
         val bytes = sdp.toByteArray(Charsets.UTF_8)
-        return bytes.size <= 12_288 && String(bytes, Charsets.UTF_8) == sdp &&
+        return bytes.size <= SessionDescriptionLimit.MAX_BYTES && String(bytes, Charsets.UTF_8) == sdp &&
             sdp.none { it.isISOControl() && it != '\t' && it != '\n' && it != '\r' }
     }
 
