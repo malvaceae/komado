@@ -101,6 +101,7 @@ final class HostModel: ObservableObject {
     @Published private(set) var sharingDisplayName: String?
     @Published private(set) var networkReady = false
     @Published private(set) var invitation: String?
+    @Published private(set) var invitationExpiresAt: Date?
     @Published private(set) var pairingSession: UUID?
     @Published private(set) var error: HostError? {
         didSet {
@@ -230,6 +231,7 @@ final class HostModel: ObservableObject {
     private static let keepAwakeKey = "keepAwakeWhileListening"
     private static let resumeDeviceKey = "resumeDeviceID"
     private static let lastConnectionsKey = "lastConnections"
+    private static let invitationLifetime: TimeInterval = 120
     private static let restoreListeningKey = "restoreListening"
     private static let captureResolutionKey = "captureResolution"
     private static let captureFrameRateKey = "captureFrameRate"
@@ -315,6 +317,10 @@ final class HostModel: ObservableObject {
             listenerState = .stopped
             _ = loadPairing(createIfMissing: false, requestAccess: requestAccess)
         }
+    }
+
+    func dismissError() {
+        error = nil
     }
 
     func refreshPermissions() {
@@ -477,6 +483,7 @@ final class HostModel: ObservableObject {
                 guard let self, self.invitationGeneration == invitationID else { return }
                 self.invitationExpiry?.cancel()
                 self.invitation = nil
+                self.invitationExpiresAt = nil
                 self.pairingSession = session
             }
             guard generation == current, invitationGeneration == invitationID, running else {
@@ -484,8 +491,9 @@ final class HostModel: ObservableObject {
                 return
             }
             invitation = Self.format(token, separator: "")
+            invitationExpiresAt = Date().addingTimeInterval(Self.invitationLifetime)
             invitationExpiry = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(120)) } catch { return }
+                do { try await Task.sleep(for: .seconds(Self.invitationLifetime)) } catch { return }
                 guard let self, self.generation == current, self.invitationGeneration == invitationID else { return }
                 self.invalidateInvitation()
             }
@@ -502,6 +510,7 @@ final class HostModel: ObservableObject {
     private func invalidateInvitation() {
         pairingSession = nil
         invitation = nil
+        invitationExpiresAt = nil
         invitationGeneration = UUID()
         invitationExpiry?.cancel()
         invitationExpiry = nil

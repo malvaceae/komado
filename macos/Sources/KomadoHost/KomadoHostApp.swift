@@ -190,7 +190,7 @@ private struct HostView: View {
                 }
             }
             if let error = model.error {
-                Text(error.rawValue).foregroundStyle(.red)
+                errorBanner(error)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -336,6 +336,35 @@ private struct HostView: View {
         }
     }
 
+    private func errorBanner(_ error: HostError) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            Text(error.rawValue)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            switch error {
+            case .screenPermission, .capture:
+                if !model.screenPermission {
+                    Button("画面収録の設定を開く") { Self.openPrivacySettings("Privacy_ScreenCapture") }
+                }
+            case .accessibilityPermission:
+                Button("アクセシビリティの設定を開く") { Self.openPrivacySettings("Privacy_Accessibility") }
+            default:
+                EmptyView()
+            }
+            Button { model.dismissError() } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("閉じる")
+            .accessibilityLabel("エラーを閉じる")
+        }
+        .padding(10)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private static func openPrivacySettings(_ anchor: String) {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else { return }
         NSWorkspace.shared.open(url)
@@ -474,22 +503,36 @@ private struct HostView: View {
             } else if let invitation = model.invitation, let fingerprint = model.fingerprint,
                       let endpoint = model.pairingEndpoints.first(where: { $0.id == selectedEndpoint }) ?? model.pairingEndpoints.first {
                 Text("接続する端末のKomadoでQRコードを読み取ってください。")
-                Picker("接続先", selection: Binding(
-                    get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
-                    set: { selectedEndpoint = $0 }
-                )) {
-                    ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
+                if model.pairingEndpoints.count > 1 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("接続先", selection: Binding(
+                            get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
+                            set: { selectedEndpoint = $0 }
+                        )) {
+                            ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
+                        }
+                        Text("このMacには接続先が複数あります。端末が接続しているネットワークのアドレスを選んでください。端末から接続できない場合は、ほかのアドレスを試してください。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 PairingQRCodeImage(invitation: invitation, endpoint: endpoint, fingerprint: fingerprint)
                     .frame(width: 256, height: 256)
-                Text("QRコードの有効期限は2分です。信頼できる端末で読み取ってください。")
+                if let expiresAt = model.invitationExpiresAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let remaining = max(0, Int(expiresAt.timeIntervalSince(context.date).rounded(.up)))
+                        Text("有効期限まで残り\(remaining / 60)分\(String(format: "%02d", remaining % 60))秒")
+                            .monospacedDigit()
+                    }
+                }
+                Text("信頼できる端末で読み取ってください。期限が切れたら「QRコードを再発行」を押してください。")
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.busy {
                 ProgressView("QRコードを作成しています…")
             } else if model.error == .invitation || model.invitation != nil {
                 Text("QRコードを作成できませんでした。")
             } else {
-                Text("QRコードを再発行してください。")
+                Text("QRコードは使用済みか、有効期限が切れています。「QRコードを再発行」を押してください。")
             }
             HStack {
                 Spacer()

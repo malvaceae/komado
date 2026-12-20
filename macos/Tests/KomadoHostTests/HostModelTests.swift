@@ -338,10 +338,14 @@ final class HostModelTests: XCTestCase {
         }
         let key = P256.Signing.PrivateKey()
         let publicKey = key.publicKey.derRepresentation
+        let issuedAt = Date()
         await model.issueInvitation()
         let unused = try currentToken()
+        let expiresAt = try XCTUnwrap(model.invitationExpiresAt)
+        XCTAssertEqual(expiresAt.timeIntervalSince(issuedAt), 120, accuracy: 5)
         await model.cancelInvitation()
         XCTAssertNil(model.invitation)
+        XCTAssertNil(model.invitationExpiresAt)
         let rejected = try await pairing.begin(sessionID: UUID(), invitation: unused, name: "Phone", publicKeyDER: publicKey, source: "192.0.2.1")
         XCTAssertNil(rejected)
         await model.issueInvitation()
@@ -349,6 +353,7 @@ final class HostModelTests: XCTestCase {
         let attempt = try await pairing.begin(sessionID: session, invitation: currentToken(), name: "Phone", publicKeyDER: publicKey, source: "192.0.2.1")
         XCTAssertEqual(model.pairingSession, session)
         XCTAssertNil(model.invitation)
+        XCTAssertNil(model.invitationExpiresAt)
         XCTAssertFalse(model.canIssueInvitation)
         let proof = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + XCTUnwrap(attempt).challenge)
         await model.cancelInvitation()
