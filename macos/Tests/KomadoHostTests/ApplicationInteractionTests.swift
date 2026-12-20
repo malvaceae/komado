@@ -30,6 +30,160 @@ private final class MenuFrameProbe: NSObject, LKRTCVideoRenderer, @unchecked Sen
     }
 }
 final class ApplicationInteractionTests: DesktopTestCase {
+    @MainActor
+    func testInputCandidatesFollowTheSharedWindowAndKeepItsCoordinates() async throws {
+        guard #available(macOS 14.2, *), CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
+            throw XCTSkip("Requires screen capture and accessibility")
+        }
+        let input = try DesktopInput()
+        let prior = NSWorkspace.shared.frontmostApplication
+        let close = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: close) }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.arguments = ["-e", """
+            import AppKit
+            let app = NSApplication.shared
+            app.setActivationPolicy(.regular)
+            let parent = NSWindow(contentRect: NSRect(x: 200, y: 270, width: 620, height: 320),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            parent.title = "Komado Parent"
+            parent.isReleasedWhenClosed = false
+            let field = NSTextField(frame: NSRect(x: 10, y: 226, width: 220, height: 36))
+            parent.contentView!.addSubview(field)
+            let popup = NSPanel(contentRect: NSRect(x: 550, y: 300, width: 166, height: 82), styleMask: .borderless,
+                                backing: .buffered, defer: false)
+            popup.title = "Komado Popup"
+            popup.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXUnknown"))
+            let candidates = NSPanel(contentRect: NSRect(x: 207, y: 370, width: 170, height: 124),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+            candidates.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXDialog"))
+            candidates.level = .floating
+            let list = NSView(frame: candidates.contentView!.bounds)
+            list.setAccessibilityElement(true)
+            list.setAccessibilityRole(.list)
+            list.wantsLayer = true
+            list.layer?.backgroundColor = NSColor.green.cgColor
+            candidates.contentView = list
+            let indicator = NSPanel(contentRect: NSRect(x: 184, y: 308, width: 60, height: 42), styleMask: .borderless,
+                                    backing: .buffered, defer: false)
+            indicator.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXDialog"))
+            indicator.level = .floating
+            indicator.contentView!.addSubview(NSButton(frame: indicator.contentView!.bounds))
+            let dialog = NSPanel(contentRect: NSRect(x: 440, y: 425, width: 164, height: 94), styleMask: [.titled, .closable],
+                                 backing: .buffered, defer: false)
+            dialog.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXDialog"))
+            dialog.level = .floating
+            parent.animationBehavior = .none
+            parent.backgroundColor = .red
+            parent.makeKeyAndOrderFront(nil)
+            parent.makeFirstResponder(field)
+            app.activate(ignoringOtherApps:true)
+            for panel in [popup, indicator, dialog, candidates] {
+                panel.hidesOnDeactivate = false
+                panel.animationBehavior = .none
+                panel.orderFront(nil)
+            }
+            let close = CommandLine.arguments.last!
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+                if FileManager.default.fileExists(atPath: close) {
+                    timer.invalidate()
+                    Task { @MainActor in
+                        candidates.orderOut(nil)
+                        indicator.orderOut(nil)
+                    }
+                }
+            }
+            app.run()
+            """, close.path]
+        try helper.run()
+        let pid = helper.processIdentifier
+        defer {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { _ = prior?.activate() }
+            if helper.isRunning { helper.terminate(); helper.waitUntilExit() }
+        }
+        var snapshot: SCShareableContent?
+        for _ in 0..<120 {
+            try input.check()
+            let content = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true)
+            if content.windows.contains(where: { $0.owningApplication?.processID == pid && $0.frame.width == 170 }) {
+                snapshot = content
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let content = try XCTUnwrap(snapshot)
+        let owned = content.windows.filter { $0.owningApplication?.processID == pid }
+        let parent = try XCTUnwrap(owned.first { $0.title == "Komado Parent" })
+        let candidate = try XCTUnwrap(owned.first { $0.frame.width == 170 })
+        let dialog = try XCTUnwrap(owned.first { $0.frame.width == 164 })
+        let popup = try XCTUnwrap(owned.first { $0.title == "Komado Popup" })
+        let element = try XCTUnwrap(WindowActions.element(for: parent, among: owned))
+        let factory = MediaFactory.create()
+        let source = factory.videoSource(forScreenCast: true)
+        let track = factory.videoTrack(with: source, trackId: "candidates")
+        let output = MenuFrameProbe()
+        track.add(output)
+        defer { track.remove(output) }
+        let route = MediaSessionGate()
+        route.connected()
+        let capture = try await DisplayCapture.start(window: parent, displays: content.displays, element: element,
+                                                     source: source, route: route) { _ in }
+        defer { Task { try? await capture.stop() } }
+        let point = CGPoint(x: candidate.frame.midX, y: candidate.frame.midY)
+        let normalized = CGPoint(x: (point.x - parent.frame.minX) / parent.frame.width,
+                                 y: (point.y - parent.frame.minY) / parent.frame.height)
+        for _ in 0..<50 {
+            if capture.inputCandidateID == candidate.windowID, let pixel = output.pixel(at: normalized), pixel[1] > 180 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try input.check()
+        let listed = try await WindowCatalog.all().filter { $0.processID == pid }
+        XCTAssertEqual(Set(listed.map(\.info.id)), [parent.windowID, dialog.windowID])
+        XCTAssertEqual(capture.inputCandidateID, candidate.windowID)
+        XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[1], 180)
+        let mapping = try XCTUnwrap(capture.frameMapping)
+        XCTAssertTrue(mapping.sourceSizeMatches(parent.frame.size), "\(mapping) for \(parent.frame)")
+        let current = try XCTUnwrap(ControlWindowSnapshot.window(withID: parent.windowID))
+        let indicator = try XCTUnwrap(owned.first { $0.frame.width == 60 })
+        let extended = parent.frame.union(indicator.frame).size
+        let transient = try XCTUnwrap(CaptureFrameMapping(frameSize: extended, contentRect: CGRect(origin: .zero, size: extended),
+                                                          pixelsPerSourcePoint: 1))
+        XCTAssertTrue(current.extendsToInputIndicator(transient))
+        XCTAssertFalse(current.extendsToInputIndicator(mapping))
+        let safety = WindowControlSafety(target: current, accessibilityElement: element)
+        let surface = ControlSurface.window(safety, current, try XCTUnwrap(ControlWindowSnapshot.onScreen()))
+        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: mapping), .covered)
+        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: mapping, inputCandidateID: capture.inputCandidateID), .allowed)
+        let other = CGPoint(x: dialog.frame.midX, y: dialog.frame.midY)
+        XCTAssertEqual(ControlWindowSnapshot.at(other)?.id, dialog.windowID)
+        XCTAssertEqual(surface.access(at: other, for: .click(.left), mapping: mapping, inputCandidateID: capture.inputCandidateID), .covered)
+        let unrelated = try XCTUnwrap(WindowActions.element(for: popup, among: owned))
+        XCTAssertEqual(WindowOverlay.identify(unrelated), .popup)
+        XCTAssertNil(FocusedWindow.popupOwner(of: unrelated, processID: pid))
+        try Data().write(to: close)
+        for _ in 0..<50 {
+            if capture.inputCandidateID == nil, capture.frameMapping != nil, let pixel = output.pixel(at: normalized), pixel[2] > 180 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNil(capture.inputCandidateID)
+        XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[2], 180)
+        XCTAssertTrue(try XCTUnwrap(capture.frameMapping).hasSameCoordinates(as: mapping))
+        XCTAssertFalse(current.extendsToInputIndicator(transient))
+        XCTAssertTrue(current.extendsToInputIndicator(transient, previous: transient))
+        try input.check()
+        var size = extended
+        let value = try XCTUnwrap(AXValueCreate(.cgSize, &size))
+        XCTAssertEqual(AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value), .success)
+        for _ in 0..<50 {
+            if capture.needsNewWindowMapping, ControlWindowSnapshot.window(withID: parent.windowID)?.bounds.size == size { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(ControlWindowSnapshot.window(withID: parent.windowID)?.bounds.size, size)
+        XCTAssertTrue(capture.needsNewWindowMapping)
+        XCTAssertFalse(current.extendsToInputIndicator(transient, previous: transient))
+    }
+
     @MainActor func testMenuAndDialogAreCapturedAndCanBeClicked() async throws {
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else { throw XCTSkip("Permissions unavailable") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("komado-menu-" + UUID().uuidString)

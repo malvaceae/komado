@@ -10,11 +10,14 @@ enum ControlSurface {
 
     enum PointerAccess { case allowed, covered, denied }
 
-    func access(at point: CGPoint, for action: PointerInput.Action, mapping: CaptureFrameMapping) -> PointerAccess {
+    func access(at point: CGPoint, for action: PointerInput.Action, mapping: CaptureFrameMapping,
+                inputCandidateID: CGWindowID? = nil) -> PointerAccess {
         switch self {
         case let .window(window, current, windows):
             let hit = ControlWindowSnapshot.at(point)
             if window.permits(point: point, hit: hit, windows: windows) { return .allowed }
+            if let hit, hit.id == inputCandidateID, let element = window.accessibilityElement,
+               FocusedWindow.inputCandidates(for: element, target: current)?.window == hit { return .allowed }
             if mapping.sourceSize != nil, hit?.processID == current.processID,
                let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID),
                window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
@@ -49,8 +52,12 @@ enum ControlSurface {
         var sheetOwner: AXUIElement?
         switch self {
         case let .window(window, _, windows):
-            guard window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
-                                              focusedElement: focus.element, windows: windows) else { return nil }
+            if !window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
+                                            focusedElement: focus.element, windows: windows) {
+                guard input.isKey, let owner = FocusedWindow.popupOwner(of: focus.element, processID: focus.processID),
+                      window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: owner.bounds,
+                                                  focusedElement: owner.element, windows: windows) else { return nil }
+            }
             if focus.resolvedSheet { sheetOwner = focus.element }
         case let .application(safety):
             guard safety.permitsKeyboard(focusedProcessID: focus.processID, focusedBounds: focus.bounds,

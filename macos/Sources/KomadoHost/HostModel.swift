@@ -875,7 +875,7 @@ final class HostModel: ObservableObject {
                     let element = self.controlWindow?.accessibilityElement ??
                         (self.accessibilityPermission ? WindowActions.element(for: window, among: content.windows) : nil)
                     captured = try await DisplayCapture.start(window: window, displays: content.displays,
-                                                              fullscreen: element.map(WindowActions.isFullscreen) ?? false,
+                                                              element: element,
                                                               source: session.videoSource, route: route,
                                                               limits: limits, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
@@ -1184,8 +1184,9 @@ final class HostModel: ObservableObject {
                 scheduleWindowRefresh(current, id: id)
             }
             let bounds: CGRect?
-            if let mapping { bounds = window.captureBounds(for: current, mapping: mapping, windows: windows) }
-            else { bounds = current.bounds }
+            if let mapping {
+                bounds = window.captureBounds(for: current, mapping: mapping, windows: windows, inputPanel: capture.inputPanel)
+            } else { bounds = current.bounds }
             guard let bounds, let geometry = CaptureGeometry(revision: 1, bounds: bounds) else { return nil }
             return (.window(window, current, windows), geometry)
         }
@@ -1331,7 +1332,7 @@ final class HostModel: ObservableObject {
             }
             return
         }
-        let access = surface.access(at: event.point, for: pointer.action, mapping: mapping)
+        let access = surface.access(at: event.point, for: pointer.action, mapping: mapping, inputCandidateID: capture.inputCandidateID)
         guard access == .allowed, capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()
             if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }

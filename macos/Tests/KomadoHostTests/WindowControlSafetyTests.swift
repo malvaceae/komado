@@ -39,6 +39,22 @@ final class WindowControlSafetyTests: XCTestCase {
         XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved]))
     }
 
+    @MainActor func testCandidateBelowTheWindowExpandsOnlyItsOwnersCapture() throws {
+        let parent = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 100, y: 100, width: 620, height: 360))
+        let list = ControlWindowSnapshot(id: 2, processID: 10, bounds: CGRect(x: 80, y: 466, width: 180, height: 140))
+        let area = parent.bounds.union(list.bounds)
+        let panel = FocusedWindow.InputPanel(window: list, captureBounds: area)
+        let safety = WindowControlSafety(target: parent)
+        for scale in [CGFloat(1), nil] {
+            let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: area.size, contentRect: CGRect(origin: .zero, size: area.size),
+                                                           pixelsPerSourcePoint: scale))
+            XCTAssertEqual(safety.captureBounds(for: parent, mapping: mapping, windows: [parent, list], inputPanel: panel), area)
+            XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent], inputPanel: panel))
+            let moved = ControlWindowSnapshot(id: parent.id, processID: parent.processID, bounds: parent.bounds.offsetBy(dx: 20, dy: 0))
+            XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved, list], inputPanel: panel))
+        }
+    }
+
     func testApplicationFollowsTheChosenWindowAndMovesWhenTheDisplayEmpties() {
         let left = CaptureDisplay(id: 1, bounds: CGRect(x: -1200, y: 0, width: 1200, height: 800),
                                   pixels: CGSize(width: 2400, height: 1600), rotation: 0, mirrored: false)

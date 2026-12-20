@@ -38,10 +38,51 @@ public func accessibleWindows(of application: AXUIElement) -> [AXUIElement]? {
     return reported == nil && windows.isEmpty ? nil : windows
 }
 
+public enum WindowOverlay: Sendable {
+    case popup, inputCandidates, inputIndicator
+
+    public static func identify(_ window: AXUIElement) -> Self? {
+        guard let values = attributes([kAXSubroleAttribute, kAXMainAttribute, kAXModalAttribute, kAXCloseButtonAttribute],
+                                      of: window),
+              let subrole = values[0] as? String,
+              subrole == kAXUnknownSubrole as String || subrole == kAXDialogSubrole as String,
+              values[1] as? Bool == false, values[2] as? Bool == false,
+              CFGetTypeID(values[3]) != AXUIElementGetTypeID() else { return nil }
+        // 非アクティブな通常ウインドウもAXMainはfalseなので、メインになれるかも調べる。
+        var settable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(window, kAXMainAttribute as CFString, &settable) == .success,
+              !settable.boolValue else { return nil }
+        if subrole == kAXUnknownSubrole as String { return .popup }
+        guard let contents = attributes([kAXTitleAttribute, kAXChildrenAttribute], of: window),
+              (contents[0] as? String)?.isEmpty == true,
+              let children = contents[1] as? [AXUIElement] else { return nil }
+        let roles = children.map { attributes([kAXRoleAttribute], of: $0)?.first as? String }
+        if roles.contains(kAXListRole as String) { return .inputCandidates }
+        return roles == [kAXButtonRole as String] ? .inputIndicator : nil
+    }
+}
+
 struct AccessibleWindowGeometry {
     let bounds: CGRect
     let subrole: String?
+    let overlay: WindowOverlay?
     let reference: WindowAccessibilityReference
+
+    // 収録中のタイトルバーに付く共有メニューにもウインドウIDとタイトルがある。
+    @MainActor
+    func containsDecoration(_ frame: CGRect, processID: pid_t) -> Bool {
+        guard bounds.contains(frame) else { return false }
+        if overlay == .popup { return true }
+        // 共有開始直後はメニューボタンがまだなく、タイトルバー自体がヒットする。
+        var hit: AXUIElement?
+        if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(processID), Float(frame.midX), Float(frame.midY), &hit) == .success,
+           hit == reference.element { return true }
+        guard let children = attributes([kAXChildrenAttribute], of: reference.element)?.first as? [AXUIElement] else { return false }
+        return children.contains { child in
+            attributes([kAXRoleAttribute], of: child)?.first as? String == kAXMenuButtonRole as String &&
+                accessibleWindowBounds(of: child)?.contains(frame) == true
+        }
+    }
 
     @MainActor
     static func read(processes: Set<pid_t>) async -> [pid_t: [Self]] {
@@ -58,25 +99,27 @@ struct AccessibleWindowGeometry {
 
     @MainActor
     private static func read(pid: pid_t, until deadline: ContinuousClock.Instant) async -> [Self] {
-        let windows: [(CGRect, String?, AXUIElement)] = await withCheckedContinuation { reply in
+        let windows: [(CGRect, String?, WindowOverlay?, AXUIElement)] = await withCheckedContinuation { reply in
             DispatchQueue.global(qos: .userInitiated).async {
                 let app = AXUIElementCreateApplication(pid)
                 guard limitWait(on: app, until: deadline), let elements = accessibleWindows(of: app) else {
                     reply.resume(returning: [])
                     return
                 }
-                var results: [(CGRect, String?, AXUIElement)] = []
+                var results: [(CGRect, String?, WindowOverlay?, AXUIElement)] = []
                 for window in elements {
                     guard limitWait(on: window, until: deadline) else { results.removeAll(); break }
+                    defer { AXUIElementSetMessagingTimeout(window, 0) }
                     let values = attributes([kAXPositionAttribute, kAXSizeAttribute, kAXSubroleAttribute], of: window)
-                    AXUIElementSetMessagingTimeout(window, 0)
                     guard let values, let rect = decodedBounds(values) else { continue }
-                    results.append((rect, values[2] as? String, window))
+                    let subrole = values[2] as? String
+                    let inspect = subrole == kAXUnknownSubrole as String || subrole == kAXDialogSubrole as String
+                    results.append((rect, subrole, inspect ? WindowOverlay.identify(window) : nil, window))
                 }
                 reply.resume(returning: results)
             }
         }
-        return windows.map { Self(bounds: $0.0, subrole: $0.1, reference: WindowAccessibilityReference($0.2)) }
+        return windows.map { Self(bounds: $0.0, subrole: $0.1, overlay: $0.2, reference: WindowAccessibilityReference($0.3)) }
     }
 
     private static func limitWait(on element: AXUIElement, until deadline: ContinuousClock.Instant) -> Bool {

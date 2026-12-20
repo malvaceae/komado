@@ -42,7 +42,7 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         var layout = CaptureLayout()
         let initial = try mapping(width: 1440)
         XCTAssertTrue(layout.update(initial))
-        layout.fullscreenSize = CGSize(width: 1440, height: 900)
+        layout.expectedSourceSize = CGSize(width: 1440, height: 900)
         for width: CGFloat in [1482, 1470] {
             XCTAssertFalse(layout.update(try mapping(width: width)))
             XCTAssertEqual(layout.current, initial)
@@ -50,8 +50,29 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertTrue(layout.update(initial))
         XCTAssertFalse(layout.changed)
 
-        layout.fullscreenSize = nil
+        layout.expectedSourceSize = nil
         XCTAssertTrue(layout.update(try mapping(width: 1200)))
+        XCTAssertTrue(layout.changed)
+    }
+
+    func testCropChangeRejectsIntermediateFramesButAllowsSubsequentResizing() throws {
+        func mapping(_ width: CGFloat) throws -> CaptureFrameMapping {
+            let size = CGSize(width: width, height: 480)
+            return try XCTUnwrap(CaptureFrameMapping(frameSize: size, contentRect: CGRect(origin: .zero, size: size),
+                                                     pixelsPerSourcePoint: 1))
+        }
+        var layout = CaptureLayout()
+        let window = try mapping(720)
+        let display = try mapping(1440)
+        layout.update(window)
+        layout.expectedSourceSize = window.sourceSize
+        XCTAssertFalse(layout.update(display))
+        XCTAssertTrue(layout.update(window))
+        layout.finishCropUpdate()
+        XCTAssertFalse(layout.update(display))
+        XCTAssertTrue(layout.update(window))
+        XCTAssertFalse(layout.changed)
+        XCTAssertTrue(layout.update(try mapping(760)))
         XCTAssertTrue(layout.changed)
     }
 

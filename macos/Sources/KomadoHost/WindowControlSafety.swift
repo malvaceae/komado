@@ -11,13 +11,28 @@ struct ControlWindowSnapshot: Equatable {
 }
 
 extension ControlWindowSnapshot {
-    static func onScreen(onlyPopupMenus: Bool = false) -> [ControlWindowSnapshot]? {
+    static func onScreen(whereLayer include: (CGWindowLevel) -> Bool = { _ in true }) -> [ControlWindowSnapshot]? {
         guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return nil }
-        if !onlyPopupMenus { return raw.compactMap(Self.init(info:)) }
-        let popupLevel = CGWindowLevelForKey(.popUpMenuWindow)
-        return raw.filter { ($0[kCGWindowLayer as String] as? NSNumber)?.int32Value == popupLevel }
-            .compactMap(Self.init(info:))
+        return raw.compactMap { info in
+            guard let level = info[kCGWindowLayer as String] as? NSNumber, include(level.int32Value) else { return nil }
+            return Self(info: info)
+        }
+    }
+
+    // 入力ソースの表示がはみ出すと、AXの作成通知より先に拡大された映像が届くことがある。
+    func extendsToInputIndicator(_ mapping: CaptureFrameMapping, previous: CaptureFrameMapping? = nil) -> Bool {
+        guard let size = mapping.sourceSize, size.width > bounds.width || size.height > bounds.height,
+              let current = Self.window(withID: id), current.processID == processID, current.bounds.size == bounds.size else { return false }
+        // 表示が消えた後にも同じ寸法のフレームが届く。親自体のリサイズとは区別する。
+        if previous == mapping { return true }
+        guard let panels = Self.onScreen(whereLayer: { $0 == CGWindowLevelForKey(.floatingWindow) }) else { return false }
+        for panel in panels where panel.processID == processID && current.bounds.intersects(panel.bounds) &&
+            mapping.sourceSizeMatches(current.bounds.union(panel.bounds).size) {
+            let windows = accessibleWindows(of: AXUIElementCreateApplication(processID)) ?? []
+            return windows.contains { accessibleWindowBounds(of: $0) == panel.bounds && WindowOverlay.identify($0) == .inputIndicator }
+        }
+        return false
     }
 
     @MainActor
@@ -97,7 +112,13 @@ struct WindowControlSafety {
 
     @MainActor
     func captureBounds(for current: ControlWindowSnapshot, mapping: CaptureFrameMapping,
-                       windows: [ControlWindowSnapshot]) -> CGRect? {
+                       windows: [ControlWindowSnapshot], inputPanel: FocusedWindow.InputPanel? = nil) -> CGRect? {
+        if let inputPanel, inputPanel.captureBounds != current.bounds,
+           mapping.sourceSize == nil || mapping.sourceSizeMatches(inputPanel.captureBounds.size) {
+            guard inputPanel.window.processID == current.processID, windows.contains(inputPanel.window),
+                  current.bounds.union(inputPanel.window.bounds) == inputPanel.captureBounds else { return nil }
+            return CGRect(origin: inputPanel.captureBounds.origin, size: mapping.sourceSize ?? inputPanel.captureBounds.size)
+        }
         guard let size = mapping.sourceSize else { return current.bounds }
         var bounds = current.bounds
         if !mapping.sourceSizeMatches(bounds.size) {
@@ -124,7 +145,7 @@ struct WindowControlSafety {
                 if mapping.sourceSizeMatches(bounds.size) { return CGRect(origin: bounds.origin, size: size) }
             }
             // メニューの影まで収録されるため、親ウインドウの左上が映像の原点とは限らない。
-            guard let menus = ControlWindowSnapshot.onScreen(onlyPopupMenus: true) else { return nil }
+            guard let menus = ControlWindowSnapshot.onScreen(whereLayer: { $0 == CGWindowLevelForKey(.popUpMenuWindow) }) else { return nil }
             for menu in menus where menu.processID == current.processID {
                 let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
                 guard ControlWindowSnapshot.at(center) == menu,

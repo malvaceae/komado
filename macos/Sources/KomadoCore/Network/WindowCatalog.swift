@@ -80,7 +80,10 @@ public enum WindowCatalog {
             let inspect = title.isEmpty || !hasNormalLayer || needsVisibilityCheck
             let reference = keepingAccessibilityReferences && canInspectWindows && (title.isEmpty || (titleCounts[processID]?[title] ?? 0) > 1)
             if inspect && !canInspectWindows { continue }
-            if inspect || reference { processes.insert(processID) }
+            // タイトル付きのポップアップも通常ウインドウと同じレイヤーに現れる。
+            if inspect || reference || (canInspectWindows && window.isOnScreen && (normalWindows[processID]?.count ?? 0) > 1) {
+                processes.insert(processID)
+            }
             candidates.append((window, selection, inspect, needsStandardWindow, reference))
         }
 
@@ -94,19 +97,22 @@ public enum WindowCatalog {
             let processID = selection.processID
             let hasNormalLayer = window.windowLayer == normalLayer
             let entries = geometry[processID] ?? []
-            if inspect {
-                guard !entries.isEmpty else { continue }
-                var bounds = window.frame
-                // 収録一覧に移動前の座標が残ることがあるため、表示中の通常ウインドウは現在位置で照合する。
-                if hasNormalLayer, window.isOnScreen {
-                    if onScreen == nil {
-                        onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                            as? [[String: Any]] ?? []
-                    }
-                    bounds = windowBounds(id: window.windowID, processID: processID, in: onScreen ?? []) ?? bounds
+            var bounds = window.frame
+            // 収録一覧に移動前の座標が残ることがあるため、表示中の通常ウインドウは現在位置で照合する。
+            if !entries.isEmpty, hasNormalLayer, window.isOnScreen {
+                if onScreen == nil {
+                    onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                        as? [[String: Any]] ?? []
                 }
-                var matches = entries.lazy.compactMap { entry -> String? in
-                    guard entry.bounds == bounds, let subrole = entry.subrole,
+                bounds = windowBounds(id: window.windowID, processID: processID, in: onScreen ?? []) ?? bounds
+            }
+            let aligned = entries.filter { $0.bounds == bounds }
+            if !aligned.isEmpty && aligned.allSatisfy({ $0.overlay != nil }) { continue }
+            if !inspect, aligned.isEmpty, window.isOnScreen,
+               entries.contains(where: { $0.containsDecoration(bounds, processID: processID) }) { continue }
+            if inspect {
+                var matches = aligned.lazy.compactMap { entry -> String? in
+                    guard entry.overlay == nil, let subrole = entry.subrole,
                           subrole == standardSubrole || (!needsStandardWindow &&
                             (subrole == kAXDialogSubrole as String || subrole == kAXFloatingWindowSubrole as String)) else { return nil }
                     return subrole
@@ -116,11 +122,9 @@ public enum WindowCatalog {
                 if !hasNormalLayer, subrole == standardSubrole, matches.next() == nil,
                    normalWindows[processID]?.contains(where: { $0.frame == bounds }) == true { continue }
             }
-            if reference {
-                let matches = entries.filter { $0.bounds == window.frame }
-                if matches.count == 1, windowsByProcess[processID]?.filter({ $0.frame == window.frame }).count == 1 {
-                    actionCandidates[window.windowID] = matches[0]
-                }
+            if reference, aligned.count == 1, window.frame == bounds,
+               windowsByProcess[processID]?.filter({ $0.frame == bounds }).count == 1 {
+                actionCandidates[window.windowID] = aligned[0]
             }
             guard ids.insert(selection.info.id).inserted else { throw CatalogError.unavailable }
             result.append(selection)

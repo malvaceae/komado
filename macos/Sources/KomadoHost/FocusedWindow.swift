@@ -56,7 +56,8 @@ enum FocusedWindow {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
         guard let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)) else {
             guard resolveMenu,
-                  let menu = ControlWindowSnapshot.onScreen(onlyPopupMenus: true)?.first(where: { $0.processID == pid }) else { return nil }
+                  let menu = ControlWindowSnapshot.onScreen(whereLayer: { $0 == CGWindowLevelForKey(.popUpMenuWindow) })?
+                    .first(where: { $0.processID == pid }) else { return nil }
             let center = CGPoint(x: menu.bounds.midX, y: menu.bounds.midY)
             guard ControlWindowSnapshot.at(center) == menu,
                   let owner = overlayOwner(at: center, processID: pid, includesMenuBackground: true) else { return nil }
@@ -175,13 +176,71 @@ enum FocusedWindow {
         guard let owner, let window = windowOwningSheet(owner),
               role(of: window) == kAXWindowRole as String, processID(of: window) == pid,
               let bounds = bounds(of: window) else { return nil }
+        if let parent = popupOwner(of: window, processID: pid) { return parent }
         let current = element(kAXFocusedWindowAttribute, of: application)
         // Finderはメニューの表示中にフォーカス中のウインドウの参照を外す。
         if menuOwner == nil || current != nil {
-            guard let current, let focused = windowOwningSheet(current), CFEqual(window, focused) else { return nil }
+            guard let current, let focused = windowOwningSheet(current),
+                  window == focused || popupOwner(of: focused, processID: pid)?.element == window else { return nil }
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (bounds, window)
+    }
+
+    static func popupOwner(of popup: AXUIElement, processID pid: Int32) -> (bounds: CGRect, element: AXUIElement)? {
+        guard WindowOverlay.identify(popup) == .popup, processID(of: popup) == pid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        guard let main = element(kAXMainWindowAttribute, of: application), main != popup, processID(of: main) == pid,
+              let frame = bounds(of: main), let popupFrame = bounds(of: popup), frame.intersects(popupFrame),
+              let focused = element(kAXFocusedWindowAttribute, of: application) else { return nil }
+        // 翻訳などはポップアップにフォーカスが移るが、入力候補では元の欄に残る。
+        if focused != popup {
+            guard focused == main, let field = focusedTextInput(in: main),
+                  let inputBounds = bounds(of: field), popupFrame.intersects(inputBounds) else { return nil }
+        }
+        return (frame, main)
+    }
+
+    private static func focusedTextInput(in window: AXUIElement) -> AXUIElement? {
+        guard let field = focusedField(in: window), let inputRole = role(of: field),
+              [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(inputRole),
+              windowAncestor(of: field) == window else { return nil }
+        return field
+    }
+
+    struct InputPanel: Equatable {
+        let window: ControlWindowSnapshot
+        let captureBounds: CGRect
+    }
+
+    static func inputCandidates(for window: AXUIElement, target: ControlWindowSnapshot) -> InputPanel? {
+        let pid = target.processID
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let panels = ControlWindowSnapshot.onScreen(whereLayer: { $0 > CGWindowLevelForKey(.normalWindow) })?
+                .filter({ $0.processID == pid && $0.id != target.id }),
+              !panels.isEmpty else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        guard element(kAXFocusedWindowAttribute, of: application) == window,
+              bounds(of: window) == target.bounds, let field = focusedTextInput(in: window),
+              let input = bounds(of: field), let windows = accessibleWindows(of: application) else { return nil }
+        var indicator: InputPanel?
+        for candidate in windows where candidate != window {
+            guard let frame = bounds(of: candidate), let panel = panels.first(where: { $0.bounds == frame }),
+                  panels.last(where: { $0.bounds == frame }) == panel else { continue }
+            switch WindowOverlay.identify(candidate) {
+            case .inputCandidates:
+                // 下端の入力欄では、変換候補がウインドウの外に出ることがある。
+                guard frame.intersects(target.bounds) || (frame.minX < input.maxX && frame.maxX > input.minX) else { continue }
+                return InputPanel(window: panel, captureBounds: target.bounds.union(frame))
+            case .inputIndicator:
+                if !target.bounds.contains(frame), input.intersects(frame) {
+                    indicator = InputPanel(window: panel, captureBounds: target.bounds)
+                }
+            default: continue
+            }
+        }
+        return indicator
     }
 
     private static func expandedPopUpWindow(for menu: AXUIElement,
