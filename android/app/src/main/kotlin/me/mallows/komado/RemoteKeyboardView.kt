@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import me.mallows.komado.protocol.KeyboardField
 import me.mallows.komado.protocol.SpecialKey
 
 internal class RemoteKeyboardView(
@@ -30,6 +31,8 @@ internal class RemoteKeyboardView(
     private var preview by mutableStateOf<CompositionPreview?>(null)
     private var orientation = resources.configuration.orientation
     private var composing: CommittedTextConnection? = null
+    private var keyboardField = KeyboardField.TEXT
+    private var awaitingIme = false
     val previewText get() = preview?.text
 
     private val connections = mutableListOf<CommittedTextConnection>()
@@ -69,7 +72,11 @@ internal class RemoteKeyboardView(
         if (closed) return null
         rawText.reset()
         connections.removeAll { it.isClosed }
-        outAttrs.inputType = if (modifiers == 0) InputType.TYPE_CLASS_TEXT else InputType.TYPE_NULL
+        outAttrs.inputType = when {
+            modifiers != 0 -> InputType.TYPE_NULL
+            keyboardField == KeyboardField.PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            else -> InputType.TYPE_CLASS_TEXT
+        }
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         if (modifiers != 0) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_FORCE_ASCII
@@ -78,6 +85,7 @@ internal class RemoteKeyboardView(
         // IMEが接続を作り直した直後は、前の接続からも確定が届く。
         val draft = CompositionPreview(requestPreview)
         return CommittedTextConnection(this, sendKey, onTextTooLarge, { connection ->
+            awaitingIme = false
             if (connection.hasComposition()) {
                 if (preview !== draft) preview?.hideUntilFinished()
                 composing = connection
@@ -91,6 +99,7 @@ internal class RemoteKeyboardView(
                 }
             }
         }, modifiers = { modifiers }) { text ->
+            awaitingIme = false
             if (draft.text != null && draft.composition == null) {
                 // 入力先を確認できなかった変換は、復帰後の別の欄へ持ち越さない。
                 onTextRejected()
@@ -104,11 +113,22 @@ internal class RemoteKeyboardView(
         val modeChanged = (modifiers == 0) != (selected == 0)
         if (modeChanged && !finishComposition()) return
         modifiers = selected
-        if (modeChanged) {
-            rawText.reset()
-            closeConnections()
-            if (hasFocus()) context.getSystemService(InputMethodManager::class.java).restartInput(this)
-        }
+        if (modeChanged) restartInput()
+    }
+
+    fun setField(field: KeyboardField) {
+        if (closed || keyboardField == field) return
+        keyboardField = field
+        // すでにMacの入力先が変わったので、前の欄の未確定文字を新しい欄に送らない。
+        if (modifiers != 0) return
+        if (awaitingIme || composing?.hasComposition() == true) onTextRejected()
+        restartInput()
+    }
+
+    private fun restartInput() {
+        rawText.reset()
+        closeConnections()
+        if (hasFocus()) context.getSystemService(InputMethodManager::class.java).restartInput(this)
     }
 
     fun press(key: SpecialKey) {
@@ -116,7 +136,7 @@ internal class RemoteKeyboardView(
     }
 
     fun confirmPreview(sequence: Long) {
-        preview?.confirm(sequence) { composing?.composingText() }
+        if (keyboardField == KeyboardField.TEXT) preview?.confirm(sequence) { composing?.composingText() }
     }
 
     fun finishComposition(): Boolean = composing?.finishComposingText() ?: true
@@ -140,6 +160,10 @@ internal class RemoteKeyboardView(
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        // IMEが外付けキーを受け取ってから変換を始めるまでの間にも入力欄が変わり得る。
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            awaitingIme = modifiers == 0 && event.isPrintingKey && !event.isCtrlPressed && !event.isMetaPressed
+        }
         // GboardがテンキーのEnterを改行に変える前に、変換中でなければキーのまま送る。
         if (keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             when (event.action) {
@@ -151,6 +175,7 @@ internal class RemoteKeyboardView(
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        awaitingIme = false
         if (closed || connections.any { !it.isClosed && it.hasComposition() }) { rawText.reset(); return super.onKeyDown(keyCode, event) }
         val chord = HardwareKeyMapper.map(event, modifiers)
         if (chord == null) return (modifiers == 0 && rawText.down(event)) || super.onKeyDown(keyCode, event)
@@ -192,6 +217,7 @@ internal class RemoteKeyboardView(
     }
 
     private fun closeConnections() {
+        awaitingIme = false
         connections.forEach { it.closeConnection() }
         connections.clear()
     }

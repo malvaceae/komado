@@ -41,7 +41,7 @@ final class ControlInputGateTests: XCTestCase {
         let preview = try message("keyboard.preview", 9, ["9"])
         let input = try XCTUnwrap(gate.accept(preview, binary: false))
         XCTAssertEqual(input, .preview(KeyboardPreview(sequence: 9, captureRevision: 4, composition: 9)))
-        XCTAssertTrue(input.needsTextField)
+        XCTAssertFalse(input.isKey)
         XCTAssertNil(gate.accept(preview, binary: false))
         gate.close()
         XCTAssertNil(gate.accept(try message("pointer.click", 10, ["1", "2", "left"]), binary: false))

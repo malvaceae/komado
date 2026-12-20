@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureReadyTest {
+    @Test fun keyboardFields() {
+        val fixture = readFixture("keyboard-field.json")
+        val fields = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }
+        assertEquals(listOf(KeyboardField.TEXT, KeyboardField.PASSWORD), fields)
+        for (sample in fixture.getAsJsonArray("invalid")) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
+    }
+
     @Test fun dragAcknowledgements() {
         val fixture = readFixture("pointer-drag-ack.json")
         val replies = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }

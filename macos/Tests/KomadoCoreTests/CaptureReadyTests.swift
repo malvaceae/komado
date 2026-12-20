@@ -10,6 +10,11 @@ final class CaptureReadyTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String]])
     }
 
+    func testKeyboardFields() throws {
+        let messages = KeyboardField.allCases.map { String(decoding: $0.message, as: UTF8.self) }
+        XCTAssertEqual(messages, try fixture("keyboard-field")["valid"])
+    }
+
     func testOnlyDragMovesAreAcknowledged() throws {
         func reply(_ sequence: UInt64, _ action: PointerInput.Action) -> String? {
             let input = PointerInput(sequence: sequence, captureRevision: 1, x: 0, y: 0, action: action)

@@ -10,6 +10,8 @@ data class KeyboardTextResult(val sequence: Long, val posted: Boolean) : Control
 
 enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
 
+enum class KeyboardField : ControlResponse { TEXT, PASSWORD }
+
 sealed interface ControlResponse {
     companion object {
         fun decode(data: ByteArray): ControlResponse? {
@@ -23,6 +25,13 @@ sealed interface ControlResponse {
                 }
             }
             if (fields.size < 3) return null
+            if (command == "keyboard.field" && fields.size == 3 && data.size <= 128) {
+                return when (fields[2]) {
+                    "text" -> KeyboardField.TEXT
+                    "password" -> KeyboardField.PASSWORD
+                    else -> null
+                }
+            }
             val sequence = MessageFields.sequence(fields[2]) ?: return null
             if (command == "clipboard.result") return ClipboardCodec.response(sequence, fields)
             if (data.size > 256) return null

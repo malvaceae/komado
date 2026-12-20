@@ -16,13 +16,14 @@ final class WindowControlSafetyTests: XCTestCase {
         XCTAssertFalse(window.allowsKeyWithoutWindow(displayCount: 1))
     }
 
-    @MainActor func testKeyboardPreviewRequiresAnOrdinaryTextField() {
-        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextAreaRole as String, subrole: nil))
-        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: nil))
-        XCTAssertTrue(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: kAXSearchFieldSubrole as String))
-        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXTextFieldRole as String, subrole: kAXSecureTextFieldSubrole as String))
-        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXTextAreaRole as String, subrole: "AXUnknown"))
-        XCTAssertFalse(FocusedWindow.isPlainTextField(role: kAXGroupRole as String, subrole: nil))
+    @MainActor func testKeyboardFieldDistinguishesPasswordsFromOrdinaryAndUnknownFields() {
+        let text = kAXTextFieldRole as String
+        XCTAssertEqual(FocusedWindow.keyboardField(role: kAXTextAreaRole as String, subrole: nil), .text)
+        XCTAssertEqual(FocusedWindow.keyboardField(role: text, subrole: nil), .text)
+        XCTAssertEqual(FocusedWindow.keyboardField(role: text, subrole: kAXSearchFieldSubrole as String), .text)
+        XCTAssertEqual(FocusedWindow.keyboardField(role: text, subrole: kAXSecureTextFieldSubrole as String), .password)
+        XCTAssertNil(FocusedWindow.keyboardField(role: kAXTextAreaRole as String, subrole: "AXUnknown"))
+        XCTAssertNil(FocusedWindow.keyboardField(role: kAXGroupRole as String, subrole: nil))
     }
 
     @MainActor func testFullscreenCaptureCanIncludeTheToolbarAboveTheWindow() throws {

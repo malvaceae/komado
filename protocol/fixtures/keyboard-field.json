@@ -1,0 +1,13 @@
+{
+  "valid": [
+    "[\"1\",\"keyboard.field\",\"text\"]",
+    "[\"1\",\"keyboard.field\",\"password\"]"
+  ],
+  "invalid": [
+    "[\"2\",\"keyboard.field\",\"text\"]",
+    "[\"1\",\"keyboard.field\"]",
+    "[\"1\",\"keyboard.field\",\"unknown\"]",
+    "[\"1\",\"keyboard.field\",false]",
+    "[\"1\",\"keyboard.field\",\"text\",\"extra\"]"
+  ]
+}

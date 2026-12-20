@@ -11,13 +11,6 @@ extension ControlInput {
         if case .key = self { return true }
         return false
     }
-
-    var needsTextField: Bool {
-        switch self {
-        case .text, .preview: true
-        default: false
-        }
-    }
 }
 
 final class ControlInputGate: @unchecked Sendable {

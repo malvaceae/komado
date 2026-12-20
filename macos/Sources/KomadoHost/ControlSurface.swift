@@ -45,16 +45,16 @@ enum ControlSurface {
         let sheetOwner: AXUIElement?
     }
 
-    func keyboardTarget(for input: ControlInput, bounds: CGRect) -> KeyboardTarget? {
+    func keyboardTarget(isKey: Bool, bounds: CGRect) -> KeyboardTarget? {
         let resolveSheet: Bool
-        if case .window = self { resolveSheet = true } else { resolveSheet = input.needsTextField }
-        guard let focus = FocusedWindow.snapshot(resolveAttachedSheet: resolveSheet, resolveMenu: input.isKey) else { return nil }
+        if case .window = self { resolveSheet = true } else { resolveSheet = !isKey }
+        guard let focus = FocusedWindow.snapshot(resolveAttachedSheet: resolveSheet, resolveMenu: isKey) else { return nil }
         var sheetOwner: AXUIElement?
         switch self {
         case let .window(window, _, windows):
             if !window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
                                             focusedElement: focus.element, windows: windows) {
-                guard input.isKey, let owner = FocusedWindow.popupOwner(of: focus.element, processID: focus.processID),
+                guard isKey, let owner = FocusedWindow.popupOwner(of: focus.element, processID: focus.processID),
                       window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: owner.bounds,
                                                   focusedElement: owner.element, windows: windows) else { return nil }
             }
@@ -62,7 +62,7 @@ enum ControlSurface {
         case let .application(safety):
             guard safety.permitsKeyboard(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
                                          displayBounds: bounds) else { return nil }
-            if input.isKey, let owner = FocusedWindow.windowOwningSheet(focus.element), !CFEqual(owner, focus.element) {
+            if isKey, let owner = FocusedWindow.windowOwningSheet(focus.element), !CFEqual(owner, focus.element) {
                 sheetOwner = owner
             }
         case .desktop:

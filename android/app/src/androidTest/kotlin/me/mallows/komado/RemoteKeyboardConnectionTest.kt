@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.KeyboardField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,6 +19,69 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RemoteKeyboardConnectionTest {
+    @Test fun passwordFieldsStartANewInputSessionWithoutCommittingThePreviousDraft() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var sequence = 0L
+            var rejected = 0
+            val sent = mutableListOf<String>()
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { text, _ -> sent.add(text) }, onTextRejected = { rejected++ }, requestPreview = { ++sequence })
+            val editor = EditorInfo()
+            val previous = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertTrue(previous.setComposingText("まえ", 1))
+            keyboard.setField(KeyboardField.PASSWORD)
+            assertFalse(previous.commitText("前", 1))
+            assertEquals(1, rejected)
+            assertNull(keyboard.previewText)
+            val secure = requireNotNull(keyboard.onCreateInputConnection(editor))
+            val passwordType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            assertEquals(passwordType, editor.inputType)
+            assertTrue(secure.setComposingText("あ", 1))
+            keyboard.confirmPreview(sequence)
+            assertEquals("••••", keyboard.previewText)
+            keyboard.setField(KeyboardField.PASSWORD)
+            assertTrue(secure.commitText("あ", 1))
+            keyboard.selectModifiers(1)
+            requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_NULL, editor.inputType)
+            keyboard.selectModifiers(0)
+            requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(passwordType, editor.inputType)
+            keyboard.setField(KeyboardField.TEXT)
+            val regular = requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_CLASS_TEXT, editor.inputType)
+            assertTrue(regular.setComposingText("あと", 1))
+            keyboard.confirmPreview(sequence)
+            assertEquals("あと", keyboard.previewText)
+            assertEquals(listOf("あ"), sent)
+            assertEquals(1, rejected)
+            keyboard.close()
+        }
+    }
+
+    @Test fun changingFieldWhileTheImeProcessesAKeyReportsOnlyInterruptedInput() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var rejected = 0
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true },
+                { _, _ -> true }, onTextRejected = { rejected++ }, requestPreview = { null })
+            val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+            val editor = EditorInfo()
+            val previous = requireNotNull(keyboard.onCreateInputConnection(editor))
+            keyboard.onKeyPreIme(event.keyCode, event)
+            keyboard.setField(KeyboardField.PASSWORD)
+            assertEquals(1, rejected)
+            assertFalse(previous.commitText("a", 1))
+            val secure = requireNotNull(keyboard.onCreateInputConnection(editor))
+            keyboard.onKeyPreIme(event.keyCode, event)
+            assertTrue(secure.commitText("a", 1))
+            keyboard.setField(KeyboardField.TEXT)
+            assertEquals(1, rejected)
+            keyboard.close()
+        }
+    }
+
     @Test fun modifierModeSendsSingleKeysAndDoesNotReinterpretPendingComposition() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

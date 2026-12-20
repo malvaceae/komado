@@ -61,7 +61,7 @@ final class SystemInputTests: DesktopTestCase {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier,
                let focus = FocusedWindow.snapshot(), focus.processID == helper.processIdentifier,
                let field = FocusedWindow.focusedField(in: focus.element),
-               FocusedWindow.allowsKeyboardPreview(field: field, in: focus.element) {
+               FocusedWindow.keyboardField(field, in: focus.element) == .text {
                 let keyboard = KeyboardDispatcher(post: { $0.postToPid(helper.processIdentifier) })
                 func key(_ sequence: UInt64, _ key: KeyboardKey.Key) -> Bool {
                     keyboard.send(KeyboardKey(sequence: sequence, captureRevision: 1, key: key, modifiers: 0), captureRevision: 1)

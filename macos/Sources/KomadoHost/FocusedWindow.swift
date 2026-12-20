@@ -81,10 +81,9 @@ enum FocusedWindow {
         return true
     }
 
-    static func prepareForInput(processID: pid_t? = nil) {
-        guard let pid = processID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+    static func prepareForInput(processID: pid_t) {
         // アプリのAXRoleを問い合わせて初めてページ内の入力欄を公開するブラウザがある。
-        _ = role(of: AXUIElementCreateApplication(pid))
+        _ = role(of: AXUIElementCreateApplication(processID))
     }
 
     static func focusedField(in window: AXUIElement) -> AXUIElement? {
@@ -94,26 +93,29 @@ enum FocusedWindow {
         return field
     }
 
-    static func allowsKeyboardPreview(field: AXUIElement, in window: AXUIElement) -> Bool {
-        guard !IsSecureEventInputEnabled(), let pid = processID(of: window),
+    static func keyboardField(_ field: AXUIElement, in window: AXUIElement) -> KeyboardField? {
+        let secure = IsSecureEventInputEnabled()
+        guard let pid = processID(of: window),
               let role = role(of: field),
-              let owner = windowAncestor(of: field), CFEqual(owner, window) else { return false }
+              let owner = windowAncestor(of: field), CFEqual(owner, window) else { return nil }
         var value: CFTypeRef?
         let subrole: String?
         switch AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &value) {
         case .success:
-            guard let string = value as? String else { return false }
+            guard let string = value as? String else { return nil }
             subrole = string
         case .noValue, .attributeUnsupported: subrole = nil
-        default: return false
+        default: return nil
         }
-        return isPlainTextField(role: role, subrole: subrole) && field == focusedField(in: window)
-            && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !IsSecureEventInputEnabled()
+        guard field == focusedField(in: window), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        if secure || IsSecureEventInputEnabled() { return .password }
+        return keyboardField(role: role, subrole: subrole)
     }
 
-    static func isPlainTextField(role: String, subrole: String?) -> Bool {
-        guard role == kAXTextFieldRole as String || role == kAXTextAreaRole as String else { return false }
-        return subrole == nil || subrole == kAXSearchFieldSubrole as String
+    static func keyboardField(role: String, subrole: String?) -> KeyboardField? {
+        if subrole == kAXSecureTextFieldSubrole as String { return .password }
+        guard role == kAXTextFieldRole as String || role == kAXTextAreaRole as String else { return nil }
+        return subrole == nil || subrole == kAXSearchFieldSubrole as String ? .text : nil
     }
 
     static func sendText(_ text: String, in window: AXUIElement, field: AXUIElement?, sheet: Bool,

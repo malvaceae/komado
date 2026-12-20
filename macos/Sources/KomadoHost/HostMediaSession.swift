@@ -21,6 +21,7 @@ final class HostMediaSession {
     private var state: State = .idle
     private var pendingRevision: UInt64?
     private var announced = false
+    private var keyboardField = KeyboardField.text
     private(set) var pointerLayout: PointerLayout?
     private var announceTimeout: Task<Void, Never>?
     private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
@@ -101,6 +102,13 @@ final class HostMediaSession {
         announceTimeout?.cancel()
         announceTimeout = nil
         if let pointerLayout { try sendPointerLayout(pointerLayout) }
+        if keyboardField == .password, !sendControl(keyboardField.message) { throw SessionError.creationFailed }
+    }
+
+    func updateKeyboardField(_ field: KeyboardField) throws {
+        guard field != keyboardField else { return }
+        if announced, !sendControl(field.message) { throw SessionError.creationFailed }
+        keyboardField = field
     }
 
     func updatePointerLayout(_ layout: PointerLayout) throws {

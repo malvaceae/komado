@@ -46,6 +46,7 @@ import me.mallows.komado.protocol.WindowInfo
 import me.mallows.komado.protocol.WindowSize
 import me.mallows.komado.protocol.WindowAction
 import me.mallows.komado.protocol.KeyboardKey
+import me.mallows.komado.protocol.KeyboardField
 import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerClick
@@ -1026,6 +1027,7 @@ class VideoActivity : ComponentActivity() {
                             if (switching || returningToApps || pendingCaptureTarget != null || media !== owner || !isCurrent(established)) return
                             viewport?.cancelGesture()
                             captureRevision = revision
+                            keyboard?.setField(KeyboardField.TEXT)
                             firstFrameDeadline.start()
                             updateControlAvailability()
                         }
@@ -1058,6 +1060,11 @@ class VideoActivity : ComponentActivity() {
                             mainHandler.postDelayed({
                                 if (media === owner && !switching) connectionLost(established)
                             }, 500)
+                        }
+                        override fun onKeyboardFieldChanged(field: KeyboardField) {
+                            if (isCurrent(established) && media === owner && !switching && !returningToApps) {
+                                keyboard?.setField(field)
+                            }
                         }
                         override fun onPreviewConfirmed(sequence: Long) {
                             if (isCurrent(established) && media === owner && remote.available && hasWindowFocus()) {

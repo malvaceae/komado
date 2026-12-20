@@ -23,6 +23,7 @@ public final class WindowChangeMonitor {
     }
 
     private let processID: pid_t?
+    private let focusOnly: Bool
     private let onChange: @Sendable () -> Void
     private let lifetime = Lifetime()
     private var applicationObservation: NSKeyValueObservation?
@@ -33,15 +34,17 @@ public final class WindowChangeMonitor {
     private var stopped = false
     private var creationCheck: Task<Void, Never>?
 
-    public init(processID: pid_t? = nil, onChange: @escaping @Sendable () -> Void) {
+    public init(processID: pid_t? = nil, focusOnly: Bool = false, onChange: @escaping @Sendable () -> Void) {
         self.processID = processID
+        self.focusOnly = focusOnly
         self.onChange = onChange
     }
 
-    public static func watch(processID: pid_t, until finished: @escaping @MainActor () async -> Bool) -> Task<Void, Never> {
+    public static func watch(processID: pid_t, focusOnly: Bool = false,
+                             until finished: @escaping @MainActor () async -> Bool) -> Task<Void, Never> {
         Task {
             let (updates, changes) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let monitor = WindowChangeMonitor(processID: processID) { changes.yield() }
+            let monitor = WindowChangeMonitor(processID: processID, focusOnly: focusOnly) { changes.yield() }
             monitor.start()
             changes.yield()
             // アクセシビリティ権限がない場合や、アプリが通知を送らない場合もウインドウを確認する。
@@ -109,16 +112,16 @@ public final class WindowChangeMonitor {
         for pid in current where registrations[pid] == nil && !pending.contains(pid) {
             pending.insert(pid)
             let context = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
-            Self.registrationQueue.addOperation { [weak self, lifetime] in
+            Self.registrationQueue.addOperation { [weak self, lifetime, focusOnly] in
                 guard lifetime.isRunning else { return }
-                let registration = Self.register(pid: pid, context: context)
+                let registration = Self.register(pid: pid, context: context, focusOnly: focusOnly)
                 guard lifetime.isRunning else { return }
                 Task { @MainActor [weak self] in self?.registered(pid: pid, registration: registration) }
             }
         }
     }
 
-    private nonisolated static func register(pid: pid_t, context: UInt) -> Registration? {
+    private nonisolated static func register(pid: pid_t, context: UInt, focusOnly: Bool) -> Registration? {
         var observer: AXObserver?
         guard AXObserverCreate(pid, { _, _, notification, pointer in
             guard let pointer else { return }
@@ -132,10 +135,12 @@ public final class WindowChangeMonitor {
             }
         }, &observer) == .success, let observer else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        let names = [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification,
-                     kAXTitleChangedNotification, kAXWindowResizedNotification, kAXWindowMovedNotification,
-                     kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
-                     kAXApplicationHiddenNotification, kAXApplicationShownNotification]
+        let names = focusOnly
+            ? [kAXFocusedUIElementChangedNotification, kAXFocusedWindowChangedNotification]
+            : [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification,
+               kAXTitleChangedNotification, kAXWindowResizedNotification, kAXWindowMovedNotification,
+               kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
+               kAXApplicationHiddenNotification, kAXApplicationShownNotification]
         var registered = false
         for name in names {
             if AXObserverAddNotification(observer, app, name as CFString, UnsafeMutableRawPointer(bitPattern: context)) == .success {

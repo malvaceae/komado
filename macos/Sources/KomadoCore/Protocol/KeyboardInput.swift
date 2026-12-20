@@ -1,5 +1,11 @@
 import Foundation
 
+public enum KeyboardField: String, CaseIterable, Sendable {
+    case text, password
+
+    public var message: Data { Data(#"["1","keyboard.field","\#(rawValue)"]"#.utf8) }
+}
+
 public struct KeyboardKey: Equatable, Sendable {
     public enum Key: String, CaseIterable, Sendable {
         case backspace, delete, enter, keypadenter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash

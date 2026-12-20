@@ -165,6 +165,7 @@ final class HostModel: ObservableObject {
     private var selectedAppWindow: ControlWindowSnapshot?
     private var captureInvalidated = false
     private var applicationWindowWatch: Task<Void, Never>?
+    private var keyboardFieldWatch: Task<Void, Never>?
     private var controlWindow: WindowControlSafety?
     private var refreshingWindow: ControlWindowSnapshot?
     private var windowRefreshNotice: Task<Void, Never>?
@@ -901,7 +902,7 @@ final class HostModel: ObservableObject {
                 self.capture = captured
                 if target.isControl {
                     let keyboardProcessID = self.controlWindow?.target.processID ?? self.controlApplication?.id
-                    FocusedWindow.prepareForInput(processID: keyboardProcessID)
+                    self.watchKeyboardField(processID: keyboardProcessID, id: id)
                     // プロセスを指定しても、送信後に同じアプリ内でキーウインドウが変わると入力先も変わり得る。
                     let postKey: (CGEvent) -> Void = { event in
                         if let keyboardProcessID { event.postToPid(keyboardProcessID) }
@@ -951,6 +952,25 @@ final class HostModel: ObservableObject {
         return ApplicationControlSafety(processID: pid).display(
             for: visible, among: displays.compactMap { CaptureDisplay.current($0.displayID) },
             preferring: selectedAppWindow, keeping: captureDisplay)
+    }
+
+    private func watchKeyboardField(processID: pid_t?, id: UUID) {
+        keyboardFieldWatch?.cancel()
+        guard let pid = processID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        FocusedWindow.prepareForInput(processID: pid)
+        keyboardFieldWatch = WindowChangeMonitor.watch(processID: pid, focusOnly: true) { [weak self] in
+            guard let self, self.mediaID == id, !self.captureInvalidated,
+                  let capture = self.capture, let route = self.mediaGate, route.isAllowed else { return true }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, self.sessionActive,
+                  let (surface, geometry) = await self.controlSurface(id: id, route: route, capture: capture, mapping: nil, action: nil),
+                  !Task.isCancelled, self.mediaID == id, route.isAllowed,
+                  let target = surface.keyboardTarget(isKey: false, bounds: geometry.bounds),
+                  let field = FocusedWindow.focusedField(in: target.element),
+                  let kind = FocusedWindow.keyboardField(field, in: target.element) else { return false }
+            do { try self.mediaSession?.updateKeyboardField(kind) }
+            catch { self.mediaFailed(id: id) }
+            return false
+        }
     }
 
     private func watchSharedApplication(processID: Int32, id: UUID) {
@@ -1131,7 +1151,7 @@ final class HostModel: ObservableObject {
                 case .applicationActivated:
                     if self.mediaID == id, route?.isAllowed == true, self.controllingScreen,
                        self.controlWindow == nil, self.controlApplication == nil {
-                        FocusedWindow.prepareForInput()
+                        self.watchKeyboardField(processID: nil, id: id)
                     }
                 }
             }
@@ -1298,7 +1318,7 @@ final class HostModel: ObservableObject {
             dispatchKey(key, sheet: nil, geometry: geometry, route: route)
             return
         }
-        guard focusReady, let target = surface.keyboardTarget(for: input, bounds: geometry.bounds) else {
+        guard focusReady, let target = surface.keyboardTarget(isKey: input.isKey, bounds: geometry.bounds) else {
             if input.isKey { pointerDispatcher?.cancel() }
             rejectUnfocusedKeyboard(input, route: route, id: id)
             return
@@ -1309,7 +1329,7 @@ final class HostModel: ObservableObject {
         case let .preview(preview):
             if let field = FocusedWindow.focusedField(in: target.element),
                textBatch.track(preview, window: target.element, field: field),
-               FocusedWindow.allowsKeyboardPreview(field: field, in: target.element), route.isAllowed {
+               FocusedWindow.keyboardField(field, in: target.element) == .text, route.isAllowed {
                 mediaSession?.confirmKeyboardPreview(preview)
             }
         case let .text(text):
@@ -1416,6 +1436,8 @@ final class HostModel: ObservableObject {
         lastHandledControlSequence = 0
         controlTask?.cancel()
         controlTask = nil
+        keyboardFieldWatch?.cancel()
+        keyboardFieldWatch = nil
         pendingClick = nil
         textBatch = .idle
         clipboardTransfer.reset()
