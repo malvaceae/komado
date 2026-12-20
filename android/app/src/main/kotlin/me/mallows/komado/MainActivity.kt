@@ -238,6 +238,13 @@ class MainActivity : ComponentActivity() {
                             Text(stringResource(if (readable) R.string.empty_hosts else R.string.storage_error),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyLarge)
+                            if (readable) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(R.string.empty_hosts_step_open, R.string.empty_hosts_step_add, R.string.empty_hosts_step_scan)
+                                    .forEachIndexed { index, step ->
+                                        Text(stringResource(R.string.numbered_step, index + 1, stringResource(step)),
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    }
+                            }
                         }
                     }
                     items(hosts, key = { it.id }) { host ->

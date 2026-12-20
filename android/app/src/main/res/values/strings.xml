@@ -2,6 +2,10 @@
     <string name="app_name">Komado</string>
     <string name="hosts">Macを選択</string>
     <string name="empty_hosts">Macが登録されていません。</string>
+    <string name="empty_hosts_step_open">MacでKomadoを起動し、メニューバーのKomadoから「Komadoを開く」を選びます。</string>
+    <string name="empty_hosts_step_add">「端末を追加」を選ぶと、QRコードが表示されます。</string>
+    <string name="empty_hosts_step_scan">この端末で「Macを追加」を選び、QRコードを読み取ります。</string>
+    <string name="numbered_step">%1$d. %2$s</string>
     <string name="registered_hosts">登録済み</string>
     <string name="host_count">%1$d台</string>
     <string name="home_actions">その他の操作</string>

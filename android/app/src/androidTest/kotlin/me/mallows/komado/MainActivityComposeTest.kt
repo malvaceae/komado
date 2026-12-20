@@ -127,6 +127,8 @@ class MainActivityComposeTest {
         compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
         val empty = hasText(activity.getString(R.string.empty_hosts))
         compose.waitUntil(5_000) { compose.onAllNodes(empty).fetchSemanticsNodes().isNotEmpty() }
+        val scanStep = activity.getString(R.string.numbered_step, 3, activity.getString(R.string.empty_hosts_step_scan))
+        compose.onNodeWithText(scanStep).assertIsDisplayed()
         compose.onNodeWithText(activity.getString(R.string.close_dialog)).assertDoesNotExist()
         homeActions.assertDoesNotExist()
         compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsDisplayed().assertIsEnabled()
