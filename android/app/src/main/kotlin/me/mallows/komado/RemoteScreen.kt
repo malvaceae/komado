@@ -572,7 +572,7 @@ private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (In
     val modifierKeys = listOf(Triple("⌘", R.string.modifier_command, 1), Triple("⌥", R.string.modifier_option, 2),
         Triple("Ctrl", R.string.modifier_control, 4), Triple("Shift", R.string.modifier_shift, 8))
     val keys = listOf("↑" to SpecialKey.UP, "←" to SpecialKey.LEFT, "↓" to SpecialKey.DOWN, "→" to SpecialKey.RIGHT,
-        "Enter" to SpecialKey.ENTER, "Backspace" to SpecialKey.BACKSPACE, "Delete" to SpecialKey.DELETE) +
+        "Return" to SpecialKey.ENTER, "⌫" to SpecialKey.BACKSPACE, "⌦" to SpecialKey.DELETE) +
         (1..12).map { "F$it" to SpecialKey.valueOf("F$it") } +
         listOf("Home" to SpecialKey.HOME, "End" to SpecialKey.END, "PgUp" to SpecialKey.PAGEUP, "PgDn" to SpecialKey.PAGEDOWN)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
@@ -627,6 +627,8 @@ private fun Modifier.symbolKeyDescription(key: SpecialKey): Modifier {
         SpecialKey.LEFT -> R.string.key_left
         SpecialKey.DOWN -> R.string.key_down
         SpecialKey.RIGHT -> R.string.key_right
+        SpecialKey.BACKSPACE -> R.string.key_backspace
+        SpecialKey.DELETE -> R.string.key_forward_delete
         else -> return this
     }
     val description = stringResource(name)

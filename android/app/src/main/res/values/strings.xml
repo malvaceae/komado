@@ -44,7 +44,7 @@
     <string name="reset_hosts_message">この端末のMacの登録情報をすべて削除します。接続するにはMacをもう一度登録してください。</string>
     <string name="remove_invalid_hosts_message">正常なMacの登録は残ります。削除したMacはもう一度登録してください。</string>
     <string name="save_error">接続先を保存できませんでした。</string>
-    <string name="paired">ペアリング済み</string>
+    <string name="paired">登録済み</string>
     <string name="keyboard">キーボード</string>
     <string name="trackpad">トラックパッド</string>
     <string name="more">その他</string>
@@ -58,6 +58,8 @@
     <string name="key_left">左向き矢印</string>
     <string name="key_down">下向き矢印</string>
     <string name="key_right">右向き矢印</string>
+    <string name="key_backspace">前の文字を削除</string>
+    <string name="key_forward_delete">後ろの文字を削除</string>
     <string name="video_control_initial_description">Macの画面</string>
     <string name="control_tap">タップでクリック</string>
     <string name="pointer_click_blocked">Macで共有中の画面に別のウインドウが重なっています。</string>
@@ -66,8 +68,8 @@
     <string name="control_two_finger_tap">2本指のタップで右クリック</string>
     <string name="control_help">操作方法</string>
     <string name="trackpad_sensitivity">感度</string>
-    <string name="trackpad_cursor_speed">カーソル速度: %1$d%%</string>
-    <string name="trackpad_scroll_speed">スクロール感度: %1$d%%</string>
+    <string name="trackpad_cursor_speed">カーソル速度：%1$d%%</string>
+    <string name="trackpad_scroll_speed">スクロール感度：%1$d%%</string>
     <string name="clipboard_automatic">クリップボードを自動同期 (両端で許可が必要。機密情報が転送される場合があります)</string>
     <string name="statistics_title">接続情報</string>
     <string name="statistics_loading">接続情報を取得しています…</string>
@@ -87,7 +89,7 @@
     <string name="statistics_percent_value">%1$.1f%%</string>
     <string name="statistics_count_value">%1$.0f</string>
     <string name="statistics_bitrate_value">%1$.2f Mbps</string>
-    <string name="statistics_message">受信映像サイズ: %1$s\nデコード後のフレームレート: %2$s\n通信の往復時間: %3$s\nパケット到着間隔のばらつき: %10$s\n映像の接続状態: %9$s\n映像コーデック: %4$s\n映像デコーダー: %5$s\n1フレームの平均デコード時間: %11$s\n直近のパケット損失率: %6$s\n表示されなかったフレーム数 (累計): %7$s\n映像受信ビットレート: %8$s\n\n往復時間は操作が画面に反映されるまでの時間とは異なります。</string>
+    <string name="statistics_message">受信映像サイズ：%1$s\nデコード後のフレームレート：%2$s\n通信の往復時間：%3$s\nパケット到着間隔のばらつき：%10$s\n映像の接続状態：%9$s\n映像コーデック：%4$s\n映像デコーダー：%5$s\n1フレームの平均デコード時間：%11$s\n直近のパケット損失率：%6$s\n表示されなかったフレーム数 (累計)：%7$s\n映像受信ビットレート：%8$s\n\n往復時間は操作が画面に反映されるまでの時間とは異なります。</string>
     <string name="clipboard_automatic_unavailable">自動同期を停止しました。Macの共有設定と接続を確認してください。</string>
     <string name="clipboard_local_failure">この端末のクリップボードを読み書きできなかったため、自動同期を停止しました。</string>
     <string name="clipboard_send">Macへコピー</string>
@@ -131,7 +133,7 @@
     <string name="launch_failed">アプリを起動できませんでした。Macの状態を確認してください。</string>
     <string name="application_selection_failed">アプリ一覧を取得できませんでした。</string>
     <string name="refresh">更新</string>
-    <string name="window_detail">%1$d番・%2$d×%3$d</string>
+    <string name="window_detail">%1$d番・%2$d × %3$d</string>
     <string name="window_with_detail">%1$s (%2$s)</string>
     <string name="window_action_title">%1$sの「%2$s」を操作</string>
     <string name="window_minimize">最小化</string>
@@ -162,7 +164,7 @@
     <string name="mac_capture_failed">Macで画面共有に失敗しました。MacのKomadoを確認してください。</string>
     <string name="device_authentication_rejected">Macがこの端末の登録を確認できませんでした。このMacのKomadoで発行したQRコードで登録し直してください。</string>
     <string name="device_signing_key_unavailable">端末の登録に使う鍵を利用できません。このMacのKomadoで発行したQRコードで登録し直してください。</string>
-    <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macでペアリングをリセットした場合は、このMacのKomadoで発行した新しいQRコードを読み取ってください。</string>
+    <string name="host_certificate_untrusted">登録したMacの証明書を確認できませんでした。Macで登録をリセットした場合は、このMacのKomadoで発行した新しいQRコードを読み取ってください。</string>
     <string name="reregister_mac">登録し直す</string>
     <string name="mac_connection_failed">Macに接続できませんでした。ネットワーク接続と、MacのKomadoで「接続を受け付ける」がオンになっていることを確認してください。</string>
     <string name="local_network_connection_failed">Macに接続できませんでした。同じネットワーク上のMacに接続するには、設定を開き、「権限」から「付近のデバイス」を許可してください。</string>
@@ -222,7 +224,7 @@
     <string name="discard_registration_title">未確認の登録を取り消しますか？</string>
     <string name="discard_registration_message">この端末に保存した未確認の登録を削除します。%1$sの端末一覧にこの端末 (ID %2$s) が残っている場合は、Macでも登録を解除してください。</string>
     <string name="pairing_in_progress">Macを登録しています…</string>
-    <string name="pair_success">ペアリングしました。</string>
+    <string name="pair_success">登録しました。</string>
     <string name="pair_already_registered">このMacは登録済みです。</string>
     <string name="pair_failed">MacでQRコードを再発行してから読み取ってください。</string>
     <string name="pairing_failed_title">Macを登録できません</string>

@@ -42,7 +42,7 @@ final class PairingStoreTests: XCTestCase {
         XCTAssertEqual(SecItemCopyMatching(search as CFDictionary, &result), errSecSuccess)
         let items = try XCTUnwrap(result as? [[String: Any]])
         XCTAssertEqual(items.count, 1)
-        XCTAssertEqual(items.first?[kSecAttrLabel as String] as? String, "Komadoのペアリング情報")
+        XCTAssertEqual(items.first?[kSecAttrLabel as String] as? String, "Komadoの登録情報")
 
         let restored = PairingStore(service: service)
         XCTAssertEqual(try restored.open(createIfMissing: false)?.certificateDER, original.certificateDER)

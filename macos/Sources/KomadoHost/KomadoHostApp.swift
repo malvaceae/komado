@@ -75,7 +75,7 @@ private struct HostMenu: View {
 
     var body: some View {
         Text(model.connectionStatus)
-        if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
+        if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中：\(model.sharingDisplayName ?? "画面")") }
         if model.controllingScreen { Text("端末から操作中") }
         if let device = model.connectedDevice { Text(model.displayName(for: device)) }
         Divider()
@@ -154,9 +154,9 @@ private extension HostModel {
         case .starting: return "接続の準備をしています。"
         case .waitingForNetwork: return "ネットワークにつながると接続を受け付けます。"
         case .failed: return "ネットワークとポートを確認してから、もう一度お試しください。"
-        case .accessRequired: return "接続にはペアリング情報へのアクセスが必要です。"
+        case .accessRequired: return "接続には登録情報へのアクセスが必要です。"
         case .keychainUnavailable: return "ログインキーチェーンのロックを解除してから、もう一度お試しください。"
-        case .identityInvalid: return "確認情報が失われた場合は、設定からペアリングをリセットできます。"
+        case .identityInvalid: return "確認情報が失われた場合は、設定から登録をリセットできます。"
         case .ready: return "登録済みの端末からの接続を待っています。"
         }
     }
@@ -253,7 +253,7 @@ private struct HostView: View {
                         Text(model.connectionDetail).foregroundStyle(.secondary)
                         if model.sharingScreen {
                             Label {
-                                Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")")
+                                Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中：\(model.sharingDisplayName ?? "画面")")
                             } icon: {
                                 Image(nsImage: KomadoIcon.sharing)
                             }
@@ -554,12 +554,12 @@ private struct HostSettingsView: View {
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("ペアリング")
+                        Text("端末の登録")
                         Text("すべての端末の登録とこのMacの証明書をリセットします。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("ペアリングをリセット…") { confirmPairingReset = true }
+                    Button("登録をリセット…") { confirmPairingReset = true }
                         .disabled(model.busy)
                 }
             }
@@ -576,7 +576,7 @@ private struct HostSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
         }
-        .alert("ペアリングをリセットしますか？", isPresented: $confirmPairingReset) {
+        .alert("登録をリセットしますか？", isPresented: $confirmPairingReset) {
             Button("キャンセル", role: .cancel) { }
             Button("リセット", role: .destructive) { Task { await model.resetPairing() } }
         } message: {

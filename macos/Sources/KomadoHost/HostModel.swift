@@ -20,8 +20,8 @@ struct PairingEndpoint: Hashable, Identifiable {
 enum HostError: String {
     case screenPermission = "画面収録の許可が必要です。システム設定で許可してから接続し直してください。"
     case accessibilityPermission = "Macを操作するには、システム設定でアクセシビリティを許可してください。"
-    case pairingReset = "ペアリングをリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
-    case invitation = "ペアリング情報を作成できませんでした。"
+    case pairingReset = "登録をリセットできませんでした。キーチェーンが使用できることを確認して、もう一度お試しください。"
+    case invitation = "登録用のQRコードを作成できませんでした。"
     case deviceRemoval = "端末を削除できませんでした。"
     case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"

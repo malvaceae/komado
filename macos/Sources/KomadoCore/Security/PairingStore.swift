@@ -88,7 +88,7 @@ public final class PairingStore: Sendable {
         let value = Record(host: try HostCredentials())
         let data = try PropertyListEncoder().encode(value)
         var item = query
-        item[kSecAttrLabel as String] = "Komadoのペアリング情報"
+        item[kSecAttrLabel as String] = "Komadoの登録情報"
         item[kSecValueData as String] = data
         let status = try keychain {
             if replacing {
