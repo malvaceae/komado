@@ -525,7 +525,7 @@ class AndroidMediaSessionTest {
                             for (i in 0 until 50) {
                                 scenario.onActivity { activity ->
                                     val message = (stateField.get(activity) as RemoteScreenState).statisticsMessage.orEmpty()
-                                    rendered = message.lineSequence().any { it.startsWith("映像受信ビットレート:") && it.contains("Mbps") }
+                                    rendered = message.lineSequence().any { it.startsWith("映像受信ビットレート：") && it.contains("Mbps") }
                                 }
                                 if (rendered) break
                                 SystemClock.sleep(100)

@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
@@ -227,7 +229,12 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.matchParentSize())
         Scaffold(modifier = Modifier.background(MaterialTheme.colorScheme.surface).imePadding(),
             snackbarHost = { ScreenMessageHost() },
-            contentWindowInsets = if (state.fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+            // エッジツーエッジではAPI 29以前の状態バーの領域が非表示でも残るため、隠している間は除く。
+            contentWindowInsets = when {
+                state.fullscreen -> WindowInsets(0, 0, 0, 0)
+                hideStatus -> ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.statusBars)
+                else -> ScaffoldDefaults.contentWindowInsets
+            },
             containerColor = if (state.fullscreen) Color.Black else MaterialTheme.colorScheme.background,
             topBar = {
             if (!state.fullscreen && !landscape && !keyboardOpen) TopAppBar(title = {

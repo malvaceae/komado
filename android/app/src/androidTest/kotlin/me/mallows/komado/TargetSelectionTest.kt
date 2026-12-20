@@ -1662,7 +1662,7 @@ class TargetSelectionTest {
                     if (keyboardOpen) {
                         val instrumentation = InstrumentationRegistry.getInstrumentation()
                         compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                        val menu = hasText(context.getString(R.string.return_to_macs))
+                        val menu = hasText(context.getString(R.string.zoom))
                         compose.onNode(menu).assertIsDisplayed()
                         compose.waitUntil(5_000) {
                             var opened = false

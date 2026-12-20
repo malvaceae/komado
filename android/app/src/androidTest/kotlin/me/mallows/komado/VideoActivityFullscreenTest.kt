@@ -4,8 +4,10 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.ui.geometry.Offset
@@ -698,9 +700,17 @@ class VideoActivityFullscreenTest {
     private fun systemBarsMatch(scenario: ActivityScenario<VideoActivity>, visible: Boolean): Boolean {
         var matches = false
         scenario.onActivity { activity ->
-            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-            matches = insets != null && insets.isVisible(WindowInsetsCompat.Type.statusBars()) == visible &&
-                insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == visible
+            matches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                insets != null && insets.isVisible(WindowInsetsCompat.Type.statusBars()) == visible &&
+                    insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == visible
+            } else {
+                // エッジツーエッジではAPI 29以前の表示判定が非表示でもtrueを返すため、要求したフラグで判定する。
+                @Suppress("DEPRECATION")
+                val hidden = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                @Suppress("DEPRECATION")
+                (activity.window.decorView.systemUiVisibility and hidden == 0) == visible
+            }
         }
         return matches
     }

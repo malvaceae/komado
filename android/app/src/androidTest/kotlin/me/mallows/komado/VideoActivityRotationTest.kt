@@ -147,15 +147,15 @@ class VideoActivityRotationTest {
             video.fetchSemanticsNode().boundsInWindow.run { width > height && height >= minimumHeight }
         }
         compose.onNodeWithText(context.getString(R.string.more)).assertIsDisplayed().performClick()
-        val changeTarget = context.getString(R.string.return_to_macs)
-        compose.onNodeWithText(changeTarget).assertIsDisplayed()
+        val menuItem = context.getString(R.string.zoom)
+        compose.onNodeWithText(menuItem).assertIsDisplayed()
         compose.waitUntil(10_000) {
             var opened = false
             scenario.onActivity { opened = !it.hasWindowFocus() }
             opened
         }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText(changeTarget)).fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(menuItem)).fetchSemanticsNodes().isEmpty() }
         val before = findVisibleMark(scenario, video)
         val original = video.fetchSemanticsNode().boundsInWindow
         openKeyboard(scenario, video)

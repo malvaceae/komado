@@ -287,7 +287,7 @@ class ApplicationWindowSelectionTest {
                 }
                 val thirdBounds = compose.onNodeWithText("Third").getUnclippedBoundsInRoot()
                 val secondAfterUpdate = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
-                assertTrue(thirdBounds.left > secondAfterUpdate.left && thirdBounds.top == secondAfterUpdate.top)
+                assertTrue(thirdBounds.top >= secondAfterUpdate.bottom && thirdBounds.left == secondAfterUpdate.left)
                 searchField.performTextInput("Second")
                 searchField.performImeAction()
                 compose.waitUntil(5_000) { !keyboardVisible() }
