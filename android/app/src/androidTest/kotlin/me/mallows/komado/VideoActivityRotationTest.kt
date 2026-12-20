@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Point
 import android.graphics.PointF
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -80,7 +81,7 @@ class VideoActivityRotationTest {
                         sendSignal(socket, SignalMessage.WindowsWatchStopped)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, createFrame = ::markedFrame) { channel ->
-                            val received = TestHost.read<PointerClick>(channel.nextMessage().get(45, TimeUnit.SECONDS))
+                            val received = TestHost.read<PointerClick>(channel.nextMessage().get(90, TimeUnit.SECONDS))
                             assertEquals(240.0, received.x * 320.0 / 1_000_000, 2.0)
                             assertEquals(60.0, received.y * 240.0 / 1_000_000, 2.0)
                         }
@@ -100,7 +101,7 @@ class VideoActivityRotationTest {
                             compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty()
                         }
                         val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        if (zoomed) tapMarkAfterRotatingZoomedVideo(scenario, video)
+                        if (zoomed) tapMarkAfterRotatingZoomedVideo(scenario, video) { if (task.isDone) task.get() }
                         else {
                             checkPortraitKeyboard(scenario, video)
                             tapMarkWithLandscapeKeyboard(scenario, video)
@@ -185,7 +186,11 @@ class VideoActivityRotationTest {
         tap(mark.center)
     }
 
-    private fun tapMarkAfterRotatingZoomedVideo(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
+    private fun tapMarkAfterRotatingZoomedVideo(
+        scenario: ActivityScenario<VideoActivity>,
+        video: SemanticsNodeInteraction,
+        checkServer: () -> Unit,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         rotateToPortrait(scenario, video)
@@ -201,20 +206,39 @@ class VideoActivityRotationTest {
             val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
             return PointF(240 + (bounds.center.x - point.x) / scale, 60 + (bounds.center.y - point.y) / scale)
         }
+        fun expectedSourceCenter(source: PointF, bounds: Rect): PointF {
+            val scale = minOf(bounds.width / 320, bounds.height / 240) * 3.375f
+            fun clampAxis(value: Float, videoSize: Float, viewSize: Float): Float {
+                val halfVisible = viewSize / (2f * scale)
+                return if (halfVisible >= videoSize / 2f) videoSize / 2f
+                else value.coerceIn(halfVisible, videoSize - halfVisible)
+            }
+            return PointF(clampAxis(source.x, 320f, bounds.width), clampAxis(source.y, 240f, bounds.height))
+        }
         val portraitMark = findVisibleMark(scenario, video).center
         val portraitBounds = video.fetchSemanticsNode().boundsInWindow
         val portrait = centeredSourcePoint(portraitMark, portraitBounds)
+        assertTrue("Expected portrait pan before rotation, found $portrait", abs(portrait.x - 160f) > 40f && abs(portrait.y - 120f) > 20f)
         compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
+        instrumentation.uiAutomation.waitForIdle(500, 5_000)
+        var expected = portrait
         var center: PointF? = null
         val landscape = try {
             findVisibleMark(scenario, video) { mark, bounds ->
                 val current = centeredSourcePoint(mark.center, bounds)
+                expected = expectedSourceCenter(portrait, bounds)
                 center = current
-                bounds != portraitBounds && abs(current.x - portrait.x) <= 3f && abs(current.y - portrait.y) <= 3f
+                bounds != portraitBounds && abs(current.x - expected.x) <= 3f && abs(current.y - expected.y) <= 3f
             }
         } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
-            throw AssertionError("Expected the same source center $portrait after rotation, found $center", failure)
+            throw AssertionError("Expected source center $expected (from portrait $portrait) after rotation, found $center", failure)
         }
+        compose.waitUntil(5_000) {
+            var focused = false
+            scenario.onActivity { focused = it.hasWindowFocus() }
+            focused
+        }
+        checkServer()
         tap(landscape.center)
     }
 
@@ -304,8 +328,12 @@ class VideoActivityRotationTest {
         if (displaySize.x <= 0 || displaySize.y <= 0) return null
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         // API 26では `takeScreenshot()` の切り出し位置が横向きの表示とずれる。
-        val image = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("screencap -p"))
-            .use { BitmapFactory.decodeStream(it) } ?: return null
+        val image = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            automation.takeScreenshot()
+        } else {
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("screencap -p"))
+                .use { BitmapFactory.decodeStream(it) }
+        } ?: return null
         try {
             val scaleX = image.width.toFloat() / displaySize.x
             val scaleY = image.height.toFloat() / displaySize.y

@@ -108,4 +108,34 @@ class VideoZoomTest {
         assertTrue(zoom.layout(420, 780, 560, 420, 0))
         assertEquals(portrait, center(420, 780))
     }
+
+    @Test fun rotatingPannedZoomToWideLandscapeClampsEdgeAndKeepsTapMappingAligned() {
+        val zoom = VideoZoom()
+        assertTrue(zoom.layout(1080, 1791, 320, 240, 0))
+        repeat(3) { zoom.zoom(1.5, 540.0, 895.5) }
+        zoom.pan(-864.0, 500.0)
+
+        fun viewport(width: Int, height: Int) = requireNotNull(
+            VideoViewport.create(width.toDouble(), height.toDouble(), 320.0, 240.0, zoom.displayScale, zoom.panX, zoom.panY, 1)
+        )
+        val portraitCenter = requireNotNull(viewport(1080, 1791).normalize(540.0, 895.5))
+
+        assertTrue(zoom.layout(2158, 828, 320, 240, 0))
+        val landscape = viewport(2158, 828)
+        val landscapeCenter = requireNotNull(landscape.normalize(1079.0, 414.0))
+        val halfVisibleX = 2158.0 / (2.0 * (828.0 / 240.0) * zoom.displayScale) / 320.0
+        assertEquals(1.0 - halfVisibleX, landscapeCenter.x, 1e-9)
+        assertEquals(portraitCenter.y, landscapeCenter.y, 1e-9)
+
+        val mark = NormalizedPoint(240.0 / 320.0, 60.0 / 240.0, 1)
+        val projected = requireNotNull(landscape.projectCursor(mark))
+        val roundTrip = requireNotNull(landscape.normalize(projected.first, projected.second))
+        assertEquals(mark.x, roundTrip.x, 1e-6)
+        assertEquals(mark.y, roundTrip.y, 1e-6)
+
+        assertTrue(zoom.layout(1080, 1791, 320, 240, 0))
+        val restored = requireNotNull(viewport(1080, 1791).normalize(540.0, 895.5))
+        assertEquals(portraitCenter.x, restored.x, 1e-9)
+        assertEquals(portraitCenter.y, restored.y, 1e-9)
+    }
 }
