@@ -543,14 +543,19 @@ class TargetSelectionTest {
     @Test fun reconnectAfterTheFirstWindowListResponse() =
         reconnectWhileChoosingAWindow(allowed = true, start = WindowListStart.AFTER_FIRST_RESPONSE)
 
-    @Test fun reconnectKeepsTrackpadModeAndCursorPosition() {
+    @Test fun reconnectKeepsTrackpadModeAndCursorPosition() = trackpadAfterSwitch(reconnect = true)
+
+    @Test fun selectingAnotherAppKeepsTrackpadModeAndCentersCursor() = trackpadAfterSwitch(reconnect = false)
+
+    private fun trackpadAfterSwitch(reconnect: Boolean) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
-        val dropConnection = CountDownLatch(1)
+        val switchTarget = CountDownLatch(1)
         val allowResume = CountDownLatch(1)
+        val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -558,23 +563,42 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertTrue(dropConnection.await(25, TimeUnit.SECONDS))
-                            socket.close()
+                    fun expectClick(socket: SSLSocket) {
+                        streamTestVideo(socket, codec = "VP8") { channel ->
+                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
+                            if (reconnect) assertTrue(click.x > 600_000)
+                            else assertTrue(click.x in 495_000..505_000)
+                            assertTrue(click.y in 495_000..505_000)
                         }
                     }
                     server.acceptAuthenticated(device).use { socket ->
+                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(switchTarget.await(25, TimeUnit.SECONDS))
+                            if (reconnect) socket.close() else {
+                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
+                                sendSignal(socket, SignalMessage.MediaStopped)
+                            }
+                        }
+                        if (!reconnect) {
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                            assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatching)
+                            assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                            assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                            sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
+                            assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
+                            expectClick(socket)
+                        }
+                    }
+                    if (reconnect) server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         assertTrue(allowResume.await(15, TimeUnit.SECONDS))
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
-                            assertTrue(click.x > 600_000)
-                            assertTrue(click.y in 495_000..505_000)
-                        }
+                        expectClick(socket)
                     }
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
@@ -591,16 +615,22 @@ class TargetSelectionTest {
                         moveTo(center + Offset(center.x / 2f, 0f))
                         up()
                     }
-                    dropConnection.countDown()
-                    val reconnecting = hasText(context.getString(R.string.screen_reconnecting))
-                    compose.waitUntil(10_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
-                    allowResume.countDown()
+                    switchTarget.countDown()
+                    if (reconnect) {
+                        val reconnecting = hasText(context.getString(R.string.screen_reconnecting))
+                        compose.waitUntil(10_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
+                        allowResume.countDown()
+                    } else {
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                        compose.waitUntil(10_000) { compose.onAllNodes(hasText(window.title)).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNodeWithText(window.title).performClick()
+                    }
                     waitForControls()
-                    video.performTouchInput { click(center) }
+                    video.performTouchInput { click(center - Offset(center.x / 2f, 0f)) }
                     task.get(20, TimeUnit.SECONDS)
                 }
             } finally {
-                dropConnection.countDown()
+                switchTarget.countDown()
                 allowResume.countDown()
                 executor.shutdownNow()
                 store.remove(host)

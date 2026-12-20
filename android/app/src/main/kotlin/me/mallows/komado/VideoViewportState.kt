@@ -147,6 +147,11 @@ internal class VideoViewportState(context: Context) {
         applyTransform()
     }
 
+    fun resetForTarget() {
+        cursorInVideo = null
+        resetZoom()
+    }
+
     private fun panBy(dx: Double, dy: Double) {
         lastTap = null
         zoom.pan(dx, dy)
