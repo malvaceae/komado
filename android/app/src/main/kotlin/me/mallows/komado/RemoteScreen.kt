@@ -127,13 +127,12 @@ internal class RemoteScreenState {
     var controlHelp by mutableStateOf<List<String>>(emptyList())
 }
 
-internal enum class TargetOption { DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLICATIONS }
+internal enum class TargetOption { WINDOWS, DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLICATIONS }
 
 internal class RemoteScreenActions(
     val back: () -> Unit,
     val close: () -> Unit,
     val recover: (RecoveryAction) -> Unit,
-    val applications: () -> Unit,
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
     val target: () -> Unit,
@@ -248,7 +247,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     if (LocalDensity.current.fontScale >= 1.5f && screenWidth < 480.dp) {
                         Column(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth()) {
-                                RemoteTextButton(R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
+                                RemoteTextButton(R.string.target, state.videoReady, actions.target, Modifier.weight(1f))
                                 if (state.controlMode) RemoteTextButton(R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
                                 else RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                             }
@@ -318,7 +317,6 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     if (more && state.videoReady) ModalBottomSheet(onDismissRequest = { more = false }) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 24.dp)) {
             item { Text(stringResource(R.string.more), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
-            item { MoreAction(R.string.change_target, state.videoReady) { more = false; actions.target() } }
             item { MoreAction(R.string.fullscreen, state.videoReady) { more = false; actions.fullscreen(true) } }
             item { MoreAction(R.string.zoom_in, state.zoomAvailable) { actions.zoom(1) } }
             item { MoreAction(R.string.zoom_out, state.zoomAvailable) { actions.zoom(-1) } }
@@ -334,7 +332,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
             }
             if (state.controlMode) item { MoreAction(R.string.control_help, state.controlHelp.isNotEmpty()) { more = false; help = true } }
             item { MoreAction(R.string.statistics_title, state.videoReady) { more = false; actions.statistics() } }
-            item { MoreAction(R.string.close_screen, true) { more = false; actions.close() } }
+            item { MoreAction(R.string.return_to_macs, true) { more = false; actions.close() } }
         }
     }
     val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
@@ -343,6 +341,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         title = { Text(stringResource(R.string.change_target)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                MoreAction(R.string.select_window, true) { actions.chooseTarget(TargetOption.WINDOWS) }
                 MoreAction(R.string.open_desktop, true) { actions.chooseTarget(TargetOption.DESKTOP) }
                 MoreAction(R.string.select_screen, true) { actions.chooseTarget(TargetOption.DISPLAY) }
                 if (state.windowSelected) {
@@ -504,7 +503,7 @@ private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenAction
 
 @Composable
 private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenActions, modifier: Modifier, iconOnly: Boolean = false) {
-    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, modifier, iconOnly)
+    RemoteToolbarButton(R.drawable.ic_apps, R.string.target, state.videoReady, actions.target, modifier, iconOnly)
     if (state.controlMode) {
         RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly)
         RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly)

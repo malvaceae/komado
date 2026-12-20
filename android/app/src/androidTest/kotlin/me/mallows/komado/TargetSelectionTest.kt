@@ -251,8 +251,7 @@ class TargetSelectionTest {
                         if (task.isDone) task.get()
                     }
                     waitForControls()
-                    click(R.string.more)
-                    click(R.string.change_target)
+                    click(R.string.target)
                     click(R.string.select_whole_application)
                     waitFor(app.name)
                     val search = compose.onNode(hasSetTextAction())
@@ -334,8 +333,7 @@ class TargetSelectionTest {
                     }
                     val unavailable = context.getString(R.string.capture_catalog_unavailable)
                     waitForControls()
-                    click(R.string.more)
-                    click(R.string.change_target)
+                    click(R.string.target)
                     click(R.string.select_whole_application)
                     waitFor(unavailable)
                     click(R.string.retry_capture_catalog)
@@ -406,8 +404,7 @@ class TargetSelectionTest {
                     waitForControls()
                     fun clickLabel(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
                     fun openDisplays() {
-                        clickLabel(R.string.more)
-                        clickLabel(R.string.change_target)
+                        clickLabel(R.string.target)
                         clickLabel(R.string.select_screen)
                     }
                     openDisplays()
@@ -498,8 +495,7 @@ class TargetSelectionTest {
                         compose.waitUntil(15_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
                     }
                     waitForControls()
-                    click(R.string.more)
-                    click(R.string.change_target)
+                    click(R.string.target)
                     click(R.string.select_screen)
                     waitFor(label(oldDisplay))
                     disconnect.countDown()
@@ -621,7 +617,8 @@ class TargetSelectionTest {
                         compose.waitUntil(10_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
                         allowResume.countDown()
                     } else {
-                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                         compose.waitUntil(10_000) { compose.onAllNodes(hasText(window.title)).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(window.title).performClick()
                     }
@@ -691,8 +688,7 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
                     compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
                     val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
                     compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
@@ -884,17 +880,13 @@ class TargetSelectionTest {
         val fullscreen = hasText(context.getString(R.string.fullscreen)) and hasAnyAncestor(isDialog())
         menu.performScrollToNode(fullscreen)
         compose.waitUntil(15_000) { compose.onAllNodes(fullscreen and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        if (entry == PickerEntry.APPLICATIONS) {
-            val changeTarget = hasText(context.getString(R.string.change_target)) and hasAnyAncestor(isDialog())
-            menu.performScrollToNode(changeTarget)
-            compose.onNode(changeTarget and isEnabled()).performClick()
-            compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
-        } else {
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText(context.getString(R.string.keyboard)).assertIsNotEnabled()
         when (entry) {
-            PickerEntry.APPLICATIONS -> compose.onNode(hasText(context.getString(R.string.applications)) and isEnabled()).performClick()
+            PickerEntry.APPLICATIONS -> {
+                compose.onNode(hasText(context.getString(R.string.target)) and isEnabled()).performClick()
+                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+            }
             PickerEntry.TOOLBAR_BACK -> compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
             PickerEntry.SYSTEM_BACK -> instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             PickerEntry.CAPTURE_TIMEOUT -> Unit
@@ -934,7 +926,7 @@ class TargetSelectionTest {
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    val applications = hasText(context.getString(R.string.applications)) and isEnabled()
+                    val applications = hasText(context.getString(R.string.target)) and isEnabled()
                     compose.waitUntil(20_000) { compose.onAllNodes(applications).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.more)).performClick()
                     val statistics = hasText(context.getString(R.string.statistics_title))
@@ -1042,7 +1034,8 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     if (afterSharing) {
                         waitForControls()
-                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                     }
                     val before = hasText(original.title)
                     if (!beforeResponse) {
@@ -1164,8 +1157,7 @@ class TargetSelectionTest {
                         compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
                     }
                     waitForControls()
-                    click(R.string.more)
-                    click(R.string.change_target)
+                    click(R.string.target)
                     click(R.string.select_whole_application)
                     waitForText(context.getString(R.string.application_search))
                     val search = compose.onNode(hasSetTextAction())
@@ -1395,10 +1387,12 @@ class TargetSelectionTest {
                                     compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty()
                                 }
                                 compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
-                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.target)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                                 compose.waitUntil(15_000) { compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty() }
                             } else {
-                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.target)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                                 compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
                             }
                         }
@@ -1617,8 +1611,7 @@ class TargetSelectionTest {
                     waitForControls()
                     if (picker != null) {
                         fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                        click(R.string.more)
-                        click(R.string.change_target)
+                        click(R.string.target)
                         val label = if (picker == TargetOption.DISPLAY) {
                             click(R.string.select_screen)
                             context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
@@ -1667,7 +1660,7 @@ class TargetSelectionTest {
                     if (keyboardOpen) {
                         val instrumentation = InstrumentationRegistry.getInstrumentation()
                         compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                        val menu = hasText(context.getString(R.string.change_target))
+                        val menu = hasText(context.getString(R.string.return_to_macs))
                         compose.onNode(menu).assertIsDisplayed()
                         compose.waitUntil(5_000) {
                             var opened = false
@@ -1879,8 +1872,7 @@ class TargetSelectionTest {
                     compose.waitUntil(10_000) { compose.onAllNodes(hasText(newTitle)).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(window.title).assertDoesNotExist()
                     compose.onNodeWithText(newTitle).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.show_current_application)).performClick()
                     waitForControls()
@@ -2009,8 +2001,7 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
                     compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
                     val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
                     compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
@@ -2149,7 +2140,8 @@ class TargetSelectionTest {
                             if (task.isDone) task.get()
                             error("The clipboard request did not reach the host")
                         }
-                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
                     }
                     val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) {
@@ -2400,8 +2392,7 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.more)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
                     compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
                     val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
                     compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
@@ -2528,8 +2519,7 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
                     fun choices() {
-                        click(R.string.more)
-                        click(R.string.change_target)
+                        click(R.string.target)
                         click(if (displayTarget) R.string.select_screen else R.string.select_whole_application)
                     }
                     waitForControls()
@@ -2685,8 +2675,7 @@ class TargetSelectionTest {
     }
 
     private fun openApplicationList() {
-        compose.onNodeWithText(context.getString(R.string.more)).performClick()
-        val changeTarget = hasText(context.getString(R.string.change_target)) and isEnabled()
+        val changeTarget = hasText(context.getString(R.string.target)) and isEnabled()
         compose.waitUntil(5_000) { compose.onAllNodes(changeTarget).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(changeTarget).performClick()
         compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()

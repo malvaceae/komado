@@ -813,7 +813,6 @@ class VideoActivity : ComponentActivity() {
             back = ::backFromRemote,
             close = { finish() },
             recover = ::recover,
-            applications = { beginTargetSwitch(Picker.Windows()) },
             keyboard = { keyboard?.showKeyboard() },
             trackpad = {
                 trackpadSelected = !trackpadSelected
@@ -824,6 +823,7 @@ class VideoActivity : ComponentActivity() {
             chooseTarget = { option ->
                 remote.choosingTarget = false
                 when (option) {
+                    TargetOption.WINDOWS -> beginTargetSwitch(Picker.Windows())
                     TargetOption.DESKTOP -> beginTargetSwitch(Selection.Main)
                     TargetOption.DISPLAY -> showDisplays()
                     TargetOption.CURRENT_APPLICATION -> (selected as? Selection.Window)?.info?.let { window ->

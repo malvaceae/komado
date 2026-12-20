@@ -130,7 +130,7 @@ class VideoActivityRotationTest {
         val before = findVisibleMark(scenario, video)
         openKeyboard(scenario, video)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
+        val apps = compose.onNodeWithText(context.getString(R.string.target)).fetchSemanticsNode().boundsInWindow
         assertTrue(apps.top >= video.fetchSemanticsNode().boundsInWindow.bottom)
         assertEquals(before.width, findVisibleMark(scenario, video).width, 3f)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -147,7 +147,7 @@ class VideoActivityRotationTest {
             video.fetchSemanticsNode().boundsInWindow.run { width > height && height >= minimumHeight }
         }
         compose.onNodeWithText(context.getString(R.string.more)).assertIsDisplayed().performClick()
-        val changeTarget = context.getString(R.string.change_target)
+        val changeTarget = context.getString(R.string.return_to_macs)
         compose.onNodeWithText(changeTarget).assertIsDisplayed()
         compose.waitUntil(10_000) {
             var opened = false
@@ -163,7 +163,7 @@ class VideoActivityRotationTest {
         instrumentation.uiAutomation.waitForIdle(500, 5_000)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
-        for (label in listOf(R.string.back, R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {
+        for (label in listOf(R.string.back, R.string.target, R.string.keyboard, R.string.trackpad, R.string.more)) {
             val description = context.getString(label)
             val button = compose.onNode((hasText(description) or hasContentDescription(description)) and hasClickAction())
             button.assertIsDisplayed()
