@@ -10,10 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -35,6 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
@@ -70,6 +75,9 @@ class PairingScannerActivity : ComponentActivity() {
     private var cameraPreview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var cameraState: LiveData<CameraState>? = null
+    private var boundCamera: Camera? = null
+    private var torchAvailable by mutableStateOf(false)
+    private var torchOn by mutableStateOf(false)
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showCameraPermissionRequired()
     }
@@ -162,6 +170,11 @@ class PairingScannerActivity : ComponentActivity() {
                 AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
                 if (status == R.string.scan_pairing_instruction) {
                     Box(Modifier.matchParentSize().border(2.dp, Color.White, RoundedCornerShape(16.dp)))
+                    if (torchAvailable) FilledTonalIconToggleButton(checked = torchOn, onCheckedChange = { boundCamera?.cameraControl?.enableTorch(it) },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                        Icon(painterResource(if (torchOn) R.drawable.ic_flashlight_on else R.drawable.ic_flashlight_off),
+                            contentDescription = stringResource(R.string.flashlight))
+                    }
                 }
             }
         }
@@ -234,7 +247,11 @@ class PairingScannerActivity : ComponentActivity() {
                     .addUseCase(camera)
                     .addUseCase(frames)
                     .build()
-                val states = current.bindToLifecycle(this, selector, group).cameraInfo.cameraState
+                val bound = current.bindToLifecycle(this, selector, group)
+                boundCamera = bound
+                torchAvailable = bound.cameraInfo.hasFlashUnit()
+                bound.cameraInfo.torchState.observe(this) { torchOn = it == TorchState.ON }
+                val states = bound.cameraInfo.cameraState
                 cameraState = states
                 var openingStarted = false
                 preview.previewStreamState.observe(this) { stream ->
@@ -274,6 +291,10 @@ class PairingScannerActivity : ComponentActivity() {
         preview.previewStreamState.removeObservers(this)
         cameraState?.removeObservers(this)
         cameraState = null
+        boundCamera?.cameraInfo?.torchState?.removeObservers(this)
+        boundCamera = null
+        torchAvailable = false
+        torchOn = false
         analysis?.clearAnalyzer()
         val useCases = listOfNotNull(cameraPreview, analysis).toTypedArray()
         if (useCases.isNotEmpty()) provider?.unbind(*useCases)
