@@ -903,7 +903,7 @@ final class HostModel: ObservableObject {
                     self.sharingScreen = true
                     if target.isControl {
                         self.controlApplication = (application.processID, bundleIdentifier)
-                        _ = NSRunningApplication(processIdentifier: application.processID)?.activate(options: [])
+                        FocusedWindow.activate(application.processID)
                     }
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
                                                               route: route, limits: limits,

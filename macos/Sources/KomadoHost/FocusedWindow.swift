@@ -16,7 +16,7 @@ enum FocusedWindow {
         if window.isOnScreen, let element, bounds(of: element) == window.frame { return window }
         if element == nil {
             let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-            if !frontmost { _ = NSRunningApplication(processIdentifier: pid)?.activate(options: []) }
+            if !frontmost { activate(pid) }
             if !WindowActions.selectFromWindowMenu(window, among: windows, application: application) {
                 if window.isOnScreen { return window }
                 if frontmost { return nil }
@@ -39,6 +39,12 @@ enum FocusedWindow {
             try await Task.sleep(for: .milliseconds(100))
         } while ContinuousClock.now < deadline
         return nil
+    }
+
+    static func activate(_ pid: pid_t) {
+        _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        // macOS 14以降は前面でないアプリからの前面化の依頼が無視されることがあるため、アクセシビリティでも前面にする。
+        _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     private static func raise(_ window: AXUIElement, in application: AXUIElement) -> Bool {
