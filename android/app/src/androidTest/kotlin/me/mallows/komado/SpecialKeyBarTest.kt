@@ -71,7 +71,11 @@ class SpecialKeyBarTest {
         assertEquals(SpecialKey.T, physicalKey.key)
         assertEquals(4, physicalKey.modifiers)
         val physicalText = channel.nextMessage()
-        pressPhysicalKey(KeyEvent.KEYCODE_A)
+        // 日本語IMEが変換を始める場合もあるため、未処理のキーが届く経路を直接試す。
+        scenario.onActivity { activity ->
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        }
         val text = TestHost.read<KeyboardText>(physicalText.get(5, TimeUnit.SECONDS))
         assertEquals("a", text.text)
         assertEquals(physicalKey.sequence + 1, text.sequence)

@@ -1599,7 +1599,6 @@ class TargetSelectionTest {
                     }
                     if (keyboardOpen) {
                         openKeyboard(scenario)
-                        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
                         scenario.onActivity { assertTrue(it.moveTaskToBack(true)) }
                     } else if (recreate) scenario.recreate()
                     else scenario.moveToState(Lifecycle.State.CREATED)
@@ -2654,7 +2653,9 @@ class TargetSelectionTest {
 
     private fun openApplicationList() {
         compose.onNodeWithText(context.getString(R.string.more)).performClick()
-        compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
+        val changeTarget = hasText(context.getString(R.string.change_target)) and isEnabled()
+        compose.waitUntil(5_000) { compose.onAllNodes(changeTarget).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(changeTarget).performClick()
         compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
     }
 
@@ -2665,6 +2666,7 @@ class TargetSelectionTest {
             scenario.onActivity { visible = (it.currentFocus as? RemoteKeyboardView)?.isKeyboardVisible() == true }
             visible
         }
+        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
     }
 
     private fun waitForControls() {
