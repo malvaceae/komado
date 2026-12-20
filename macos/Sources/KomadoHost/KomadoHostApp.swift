@@ -33,6 +33,11 @@ struct KomadoHostApp: App {
 final class HostAppDelegate: NSObject, NSApplicationDelegate {
     static let terminationDeadline: Duration = .seconds(5)
     let model = HostModel()
+    private lazy var notifier = HostActivityNotifier(model: model)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = notifier
+    }
 
     // メニューの「終了」だけでなく、ログアウトや再起動で終了するときも接続を閉じてウインドウのサイズを戻す。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
