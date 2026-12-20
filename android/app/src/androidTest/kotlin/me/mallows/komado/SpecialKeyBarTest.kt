@@ -128,7 +128,6 @@ class SpecialKeyBarTest {
         assertKeyName(R.string.modifier_shift)
         assertKeyName(R.string.key_up)
         assertKeyName(R.string.key_right)
-        val videoBeforeShortcut = if (landscape) video.getUnclippedBoundsInRoot() else null
         compose.onNode(keyboard).performClick()
         waitForKeyboard(true)
         if (landscape) {
@@ -166,39 +165,27 @@ class SpecialKeyBarTest {
         scenario.onActivity { (it.currentFocus as RemoteKeyboardView).hideKeyboard() }
         waitForKeyboard(false)
         pressCommand()
-        compose.waitUntil(10_000) { compose.onAllNodes(letter).fetchSemanticsNodes().size == 1 }
+        waitForKeyboard(true)
         command().assertIsSelected()
-        assertKeyName(R.string.key_semicolon)
-        assertKeyName(R.string.key_slash)
-        if (videoBeforeShortcut != null) {
-            val originalHeight = videoBeforeShortcut.bottom - videoBeforeShortcut.top
-            // Android 8ではIMEが閉じた後にステータスバーの余白が戻る。
-            compose.waitUntil(5_000) {
-                val frame = video.getUnclippedBoundsInRoot()
-                frame.bottom - frame.top == originalHeight
-            }
-            val videoDuringShortcut = video.getUnclippedBoundsInRoot()
-            val letterBounds = compose.onNode(letter).getUnclippedBoundsInRoot()
-            assertTrue("The shortcut keys should be beside the video", videoDuringShortcut.right <= letterBounds.left)
-            val videoHeight = videoDuringShortcut.bottom - videoDuringShortcut.top
-            if (videoHeight >= 176.dp) {
-                val lastRow = compose.onNodeWithText("Space").getUnclippedBoundsInRoot()
-                assertTrue("The last shortcut row should fit", lastRow.bottom <= videoDuringShortcut.bottom + 1.dp)
-            }
-        }
+        compose.onNode(letter).assertDoesNotExist()
         shift().performScrollTo().performClick().assertIsSelected()
         repeat(2) { index ->
-            checkKey(SpecialKey.T, 9, index + 3L) { compose.onNode(letter).performClick() }
+            checkKey(SpecialKey.T, 9, index + 3L) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_T) }
             command().assertIsSelected()
             shift().assertIsSelected()
-            compose.onNode(letter).assertIsDisplayed()
+            waitForKeyboard(true)
         }
         shift().performScrollTo().performClick().assertIsNotSelected()
-        checkKey(SpecialKey.T, 1, 5L) { compose.onNode(letter).performClick() }
+        checkKey(SpecialKey.T, 1, 5L) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_T) }
         pressCommand()
         command().assertIsNotSelected()
         compose.onNode(letter).assertDoesNotExist()
+        waitForKeyboard(true)
+        pressCommand()
+        command().assertIsSelected()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         waitForKeyboard(false)
+        command().assertIsNotSelected()
         checkKey(SpecialKey.ESCAPE, 0, 6L) {
             compose.onNodeWithText("Esc").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         }
