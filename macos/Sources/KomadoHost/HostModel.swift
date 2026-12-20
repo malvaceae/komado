@@ -880,6 +880,7 @@ final class HostModel: ObservableObject {
                                                               limits: limits, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.mediaID == id, !self.captureInvalidated else { return }
+                            do { try self.updatePointerLayout() } catch { self.mediaFailed(id: id); return }
                             if let window = self.controlWindow,
                                let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
                                current.bounds.size != window.target.bounds.size || self.capture?.needsNewWindowMapping == true {
@@ -908,6 +909,7 @@ final class HostModel: ObservableObject {
                 self.error = nil
                 self.sleepActivity = IdleSleepActivity()
                 try session.announceCapture(revision: 1)
+                try self.updatePointerLayout()
                 if let window = self.controlWindow, captured.needsNewWindowMapping {
                     self.scheduleWindowRefresh(window.target, id: id)
                 } else if self.windowCaptureNeedsRefresh() {
@@ -1014,6 +1016,13 @@ final class HostModel: ObservableObject {
         } else if windowCaptureNeedsRefresh() {
             await invalidateCapture(id: id, notifying: .captureChanged)
         }
+    }
+
+    private func updatePointerLayout() throws {
+        guard controlWindow != nil, let layout = capture?.pointerLayout, let mediaSession,
+              layout != mediaSession.pointerLayout else { return }
+        pointerDispatcher?.cancel()
+        try mediaSession.updatePointerLayout(layout)
     }
 
     private func windowCaptureNeedsRefresh() -> Bool {
@@ -1187,7 +1196,8 @@ final class HostModel: ObservableObject {
             if let mapping {
                 bounds = window.captureBounds(for: current, mapping: mapping, windows: windows, inputPanel: capture.inputPanel)
             } else { bounds = current.bounds }
-            guard let bounds, let geometry = CaptureGeometry(revision: 1, bounds: bounds) else { return nil }
+            let revision = action == nil ? 1 : capture.pointerRevision
+            guard let bounds, let geometry = CaptureGeometry(revision: revision, bounds: bounds) else { return nil }
             return (.window(window, current, windows), geometry)
         }
         guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
@@ -1259,6 +1269,7 @@ final class HostModel: ObservableObject {
             return
         }
 
+        if let pointer = input.pointer, pointer.captureRevision != capture.pointerRevision { return }
         let mapping = input.pointer.flatMap { _ in capture.frameMapping }
         let targetSurface = await controlSurface(id: id, route: route, capture: capture, mapping: mapping,
                                                  action: mapping == nil ? nil : input.pointer?.action)
@@ -1333,7 +1344,8 @@ final class HostModel: ObservableObject {
             return
         }
         let access = surface.access(at: event.point, for: pointer.action, mapping: mapping, inputCandidateID: capture.inputCandidateID)
-        guard access == .allowed, capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
+        guard access == .allowed, pointer.captureRevision == capture.pointerRevision,
+              capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()
             if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }
             return

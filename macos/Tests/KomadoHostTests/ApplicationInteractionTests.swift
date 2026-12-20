@@ -38,7 +38,11 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let input = try DesktopInput()
         let prior = NSWorkspace.shared.frontmostApplication
         let close = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: close) }
+        let move = close.appendingPathExtension("move")
+        defer {
+            try? FileManager.default.removeItem(at: move)
+            try? FileManager.default.removeItem(at: close)
+        }
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
         helper.arguments = ["-e", """
@@ -86,6 +90,10 @@ final class ApplicationInteractionTests: DesktopTestCase {
             }
             let close = CommandLine.arguments.last!
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+                if let position = try? String(contentsOfFile: close + ".move", encoding: .utf8) {
+                    try? FileManager.default.removeItem(atPath: close + ".move")
+                    Task { @MainActor in candidates.setFrameOrigin(NSPointFromString(position)) }
+                }
                 if FileManager.default.fileExists(atPath: close) {
                     timer.invalidate()
                     Task { @MainActor in
@@ -161,6 +169,47 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let unrelated = try XCTUnwrap(WindowActions.element(for: popup, among: owned))
         XCTAssertEqual(WindowOverlay.identify(unrelated), .popup)
         XCTAssertNil(FocusedWindow.popupOwner(of: unrelated, processID: pid))
+        XCTAssertNil(capture.pointerLayout)
+        func checkCandidate(at origin: NSPoint, revision: UInt64) async throws {
+            try NSStringFromPoint(origin).write(to: move, atomically: true, encoding: .utf8)
+            for _ in 0..<50 {
+                if capture.pointerRevision == revision, capture.inputPanel?.window.bounds.minX == origin.x { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try input.check()
+            let panel = try XCTUnwrap(capture.inputPanel)
+            let expanded = try XCTUnwrap(capture.frameMapping)
+            XCTAssertEqual(panel.window.bounds.minX, origin.x)
+            XCTAssertFalse(parent.frame.contains(panel.window.bounds))
+            XCTAssertTrue(expanded.sourceSizeMatches(panel.captureBounds.size))
+            XCTAssertEqual(capture.pointerLayout, PointerLayout(revision: revision, width: Int(expanded.frameSize.width),
+                                                                height: Int(expanded.frameSize.height)))
+            XCTAssertFalse(capture.needsNewWindowMapping)
+            let center = CGPoint(x: panel.window.bounds.midX, y: panel.window.bounds.midY)
+            XCTAssertFalse(parent.frame.contains(center))
+            let location = CGPoint(x: (center.x - panel.captureBounds.minX) / panel.captureBounds.width,
+                                   y: (center.y - panel.captureBounds.minY) / panel.captureBounds.height)
+            for _ in 0..<30 {
+                if let pixel = output.pixel(at: location), pixel[1] > 180 { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: location))[1], 180)
+            let visible = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+            let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: expanded, windows: visible, inputPanel: panel))
+            let geometry = try XCTUnwrap(CaptureGeometry(revision: capture.pointerRevision, bounds: bounds))
+            let click = PointerInput(sequence: revision, captureRevision: revision, x: UInt32((location.x * 1_000_000).rounded()),
+                                     y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
+            let mapped = try XCTUnwrap(click.point(in: geometry, mapping: expanded))
+            XCTAssertEqual(mapped.x, center.x, accuracy: 1)
+            XCTAssertEqual(mapped.y, center.y, accuracy: 1)
+            XCTAssertEqual(ControlSurface.window(safety, current, visible).access(at: mapped, for: .click(.left), mapping: expanded,
+                                                                                inputCandidateID: capture.inputCandidateID), .allowed)
+        }
+        try await checkCandidate(at: NSPoint(x: 207, y: 140), revision: 2)
+        try await checkCandidate(at: NSPoint(x: 100, y: 370), revision: 3)
+        let leftSize = try XCTUnwrap(capture.frameMapping).frameSize
+        try await checkCandidate(at: NSPoint(x: 750, y: 370), revision: 4)
+        XCTAssertEqual(capture.frameMapping?.frameSize, leftSize)
         try Data().write(to: close)
         for _ in 0..<50 {
             if capture.inputCandidateID == nil, capture.frameMapping != nil, let pixel = output.pixel(at: normalized), pixel[2] > 180 { break }
@@ -169,6 +218,8 @@ final class ApplicationInteractionTests: DesktopTestCase {
         XCTAssertNil(capture.inputCandidateID)
         XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[2], 180)
         XCTAssertTrue(try XCTUnwrap(capture.frameMapping).hasSameCoordinates(as: mapping))
+        XCTAssertEqual(capture.pointerRevision, 5)
+        XCTAssertFalse(capture.needsNewWindowMapping)
         XCTAssertFalse(current.extendsToInputIndicator(transient))
         XCTAssertTrue(current.extendsToInputIndicator(transient, previous: transient))
         try input.check()

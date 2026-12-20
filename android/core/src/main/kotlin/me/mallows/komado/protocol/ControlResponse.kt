@@ -2,6 +2,8 @@ package me.mallows.komado.protocol
 
 data class CaptureReady(val revision: Long) : ControlResponse
 
+data class PointerLayout(val revision: Long, val width: Int, val height: Int) : ControlResponse
+
 data class KeyboardTextResult(val sequence: Long, val posted: Boolean) : ControlResponse
 
 enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
@@ -23,6 +25,11 @@ sealed interface ControlResponse {
             if (command == "clipboard.result") return ClipboardCodec.response(sequence, fields)
             if (data.size > 256) return null
             if (command == "capture.ready" && fields.size == 3) return CaptureReady(sequence)
+            if (command == "pointer.layout" && fields.size == 5) {
+                val width = MessageFields.integer(fields[3], 1..65_535L) ?: return null
+                val height = MessageFields.integer(fields[4], 1..65_535L) ?: return null
+                return PointerLayout(sequence, width.toInt(), height.toInt())
+            }
             if (command == "keyboard.preview" && fields.size == 5) {
                 val composition = MessageFields.sequence(fields[4])?.takeIf { it <= sequence } ?: return null
                 return KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null, composition)

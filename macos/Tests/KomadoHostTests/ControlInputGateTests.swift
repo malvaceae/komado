@@ -48,6 +48,32 @@ final class ControlInputGateTests: XCTestCase {
         XCTAssertFalse(gate.enable(revision: 4))
     }
 
+    func testPointerLayoutKeepsKeyboardRevisionAndRejectsStaleCoordinates() throws {
+        let gate = ControlInputGate()
+        XCTAssertFalse(gate.advancePointer(to: 2))
+        XCTAssertTrue(gate.enable(revision: 1))
+        XCTAssertTrue(gate.advancePointer(to: 2))
+        XCTAssertFalse(gate.advancePointer(to: 2))
+        XCTAssertFalse(gate.advancePointer(to: 1))
+        XCTAssertFalse(gate.advancePointer(to: .max))
+        let size = CGSize(width: 620, height: 480)
+        let bounds = CGRect(origin: .zero, size: size)
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: size, contentRect: bounds))
+        let surface = try XCTUnwrap(CaptureGeometry(revision: 2, bounds: bounds))
+        let stale = Data(#"["1","pointer.click","1","1","100000","100000","left"]"#.utf8)
+        let old = try XCTUnwrap(gate.accept(stale, binary: false)?.pointer)
+        XCTAssertNil(old.point(in: surface, mapping: mapping))
+        XCTAssertNil(gate.accept(stale, binary: false))
+        XCTAssertNil(gate.accept(Data(#"["1","keyboard.key","2","2","escape","0"]"#.utf8), binary: false))
+        XCTAssertNotNil(gate.accept(Data(#"["1","keyboard.key","2","1","escape","0"]"#.utf8), binary: false))
+        XCTAssertNil(gate.accept(Data(#"["1","pointer.move","3","3","0","0"]"#.utf8), binary: false))
+        let move = Data(#"["1","pointer.move","3","2","100000","100000"]"#.utf8)
+        let current = try XCTUnwrap(gate.accept(move, binary: false)?.pointer)
+        XCTAssertNotNil(current.point(in: surface, mapping: mapping))
+        gate.close()
+        XCTAssertFalse(gate.advancePointer(to: 3))
+    }
+
     func testInvalidMessagesDoNotConsumeSequence() throws {
         let gate = ControlInputGate()
         XCTAssertTrue(gate.enable(revision: 1))

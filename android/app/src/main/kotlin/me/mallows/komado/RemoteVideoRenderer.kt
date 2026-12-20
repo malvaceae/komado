@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntSize
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
@@ -18,6 +19,7 @@ import org.webrtc.VideoTrack
 
 internal class RemoteVideoRenderer(
     private val events: RendererCommon.RendererEvents? = null,
+    private val onSizePresented: () -> Unit = {},
 ) : AutoCloseable {
     private val egl: EglBase
     private val main = Handler(Looper.getMainLooper())
@@ -26,10 +28,17 @@ internal class RemoteVideoRenderer(
         private set
     var generation by mutableIntStateOf(0)
         private set
+    private var sink: SizedFrames? = null
+    private var presentedSize = IntSize.Zero
+    private var pointerSize = IntSize.Zero
     private var view: VideoTextureViewRenderer? = null
+        set(value) {
+            if (field === value) return
+            sink?.detach()
+            presentedSize = IntSize.Zero
+            field = value
+        }
     private val views = mutableSetOf<VideoTextureViewRenderer>()
-    private var sinkAttached = false
-    private var startup: StartupFrames? = null
     private var closed = false
     private var eglReleased = false
 
@@ -43,28 +52,33 @@ internal class RemoteVideoRenderer(
         check(!closed) { "Renderer is closed" }
         if (track === next) return
         val previous = track
-        if (sinkAttached) view?.let { previous?.removeSink(it) }
-        startup?.let {
+        sink?.let {
             previous?.removeSink(it)
             it.close()
         }
-        sinkAttached = false
-        startup = null
+        sink = null
         view = null
+        pointerSize = IntSize.Zero
         track = next
         if (next != null) {
-            val currentGeneration = generation
-            val reader = StartupFrames { frames, width, height, rotation ->
-                main.post {
-                    if (startup === frames) {
-                        events?.onFrameResolutionChanged(width, height, rotation)
-                        view?.let { startDrawing(it, next, currentGeneration) }
-                    }
-                }
-            }
-            startup = reader
+            val reader = SizedFrames(eventsFor(generation))
+            sink = reader
             next.addSink(reader)
         }
+    }
+
+    fun expectPointerLayout(width: Int, height: Int) {
+        requireMainThread()
+        val size = IntSize(width, height)
+        // 同じ画素数でも収録範囲が変わるため、前の映像を新しい座標で操作しない。
+        if (size == pointerSize) presentedSize = IntSize.Zero
+        pointerSize = size
+    }
+
+    fun isDisplaying(width: Int, height: Int): Boolean {
+        val current = view ?: return false
+        return current.isAvailable && current.width == width && current.height == height &&
+            presentedSize == IntSize(width, height)
     }
 
     fun createView(context: Context, expectedTrack: VideoTrack, expectedGeneration: Int): VideoTextureViewRenderer {
@@ -75,12 +89,20 @@ internal class RemoteVideoRenderer(
                 startDrawing(this, expectedTrack, expectedGeneration)
             }
 
+            override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+                super.onSurfaceTextureUpdated(surfaceTexture)
+                if (view !== this || isDisplaying(width, height)) return
+                presentedSize = IntSize(width, height)
+                if (pointerSize == IntSize.Zero) pointerSize = presentedSize
+                onSizePresented()
+            }
+
             override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
                 super.onLayout(changed, left, top, right, bottom)
                 startDrawing(this, expectedTrack, expectedGeneration)
             }
         }
-        renderer.init(eglContext, eventsFor(expectedGeneration))
+        renderer.init(eglContext, sink ?: eventsFor(expectedGeneration))
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         views.add(renderer)
         renderer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -88,55 +110,39 @@ internal class RemoteVideoRenderer(
             override fun onViewDetachedFromWindow(v: View) {
                 v.removeOnAttachStateChangeListener(this)
                 views.remove(renderer)
-                if (view === renderer) {
-                    if (sinkAttached) track?.removeSink(renderer)
-                    sinkAttached = false
-                    view = null
-                }
+                if (view === renderer) view = null
                 if (closed && views.isEmpty()) releaseEgl()
             }
         })
-        if (!closed && track === expectedTrack && generation == expectedGeneration) {
-            if (sinkAttached) view?.let(expectedTrack::removeSink)
-            sinkAttached = false
-            view = renderer
-        }
+        if (!closed && track === expectedTrack && generation == expectedGeneration) view = renderer
         return renderer
     }
 
     private fun startDrawing(renderer: VideoTextureViewRenderer, expectedTrack: VideoTrack, expectedGeneration: Int) {
-        if (closed || track !== expectedTrack || generation != expectedGeneration || view !== renderer ||
-            sinkAttached || !renderer.isAvailable) return
-        // テクスチャと映像の縦横比が違うと、EGLが最初のフレームの端を切り取る。
-        startup?.let { reader ->
-            val frame = reader.take(renderer.width, renderer.height) ?: return
-            startup = null
-            expectedTrack.removeSink(reader)
-            try { renderer.onFrame(frame) } finally { frame.release() }
-        }
-        sinkAttached = true
-        expectedTrack.addSink(renderer)
+        if (closed || track !== expectedTrack || generation != expectedGeneration || view !== renderer || !renderer.isAvailable) return
+        sink?.attach(renderer)
     }
 
     fun eventsFor(expectedGeneration: Int): RendererCommon.RendererEvents {
         val expectedTrack = track
         return object : RendererCommon.RendererEvents {
             override fun onFirstFrameRendered() {
-                deliver(expectedGeneration, expectedTrack) { it.onFirstFrameRendered() }
+                deliver(expectedGeneration, expectedTrack) { events?.onFirstFrameRendered() }
             }
             override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                 deliver(expectedGeneration, expectedTrack) {
                     val rotated = rotation == 90 || rotation == 270
-                    it.onFrameResolutionChanged(if (rotated) height else width, if (rotated) width else height, rotation)
+                    events?.onFrameResolutionChanged(if (rotated) height else width, if (rotated) width else height, rotation)
+                    if (expectedTrack != null) view?.let { renderer -> startDrawing(renderer, expectedTrack, expectedGeneration) }
                 }
             }
         }
     }
 
-    private fun deliver(expectedGeneration: Int, expectedTrack: VideoTrack?, event: (RendererCommon.RendererEvents) -> Unit) {
+    private fun deliver(expectedGeneration: Int, expectedTrack: VideoTrack?, event: () -> Unit) {
         // 通知を待っている間に共有先が変わるため、画面に反映する直前に確認する。
         main.post {
-            if (!closed && generation == expectedGeneration && track === expectedTrack) events?.let(event)
+            if (!closed && generation == expectedGeneration && track === expectedTrack) event()
         }
     }
 
@@ -167,37 +173,50 @@ internal class RemoteVideoRenderer(
         check(Looper.myLooper() == Looper.getMainLooper()) { "Renderer must be managed on the main thread" }
     }
 
-    private class StartupFrames(private val onFormat: (StartupFrames, Int, Int, Int) -> Unit) : VideoSink {
+    // テクスチャと映像の縦横比が違うとEGLが端を切り取るため、レイアウトが追いつくまで最新の1枚を保持する。
+    private class SizedFrames(private val events: RendererCommon.RendererEvents) : VideoSink, RendererCommon.RendererEvents by events {
         private var pending: VideoFrame? = null
+        private var renderer: VideoTextureViewRenderer? = null
+        private var width = 0
+        private var height = 0
+        private var rotation = 0
         private var closed = false
 
-        override fun onFrame(frame: VideoFrame) {
-            val width = frame.buffer.width
-            val height = frame.buffer.height
-            val rotation = frame.rotation
-            val changed = synchronized(this) {
-                if (closed) return
-                val previous = pending
-                val changed = previous == null ||
-                    previous.buffer.width != width || previous.buffer.height != height || previous.rotation != rotation
-                frame.retain()
-                pending = frame
-                previous?.release()
-                changed
+        // 描画後に届く同じ通知で、後続フレームのレイアウトを巻き戻さない。
+        override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = Unit
+
+        @Synchronized override fun onFrame(frame: VideoFrame) {
+            if (closed) return
+            if (width != frame.buffer.width || height != frame.buffer.height || rotation != frame.rotation) {
+                width = frame.buffer.width
+                height = frame.buffer.height
+                rotation = frame.rotation
+                renderer = null
+                events.onFrameResolutionChanged(frame.rotatedWidth, frame.rotatedHeight, rotation)
             }
-            if (changed) onFormat(this, width, height, rotation)
+            renderer?.let {
+                it.onFrame(frame)
+                return
+            }
+            frame.retain()
+            pending?.release()
+            pending = frame
         }
 
-        @Synchronized fun take(width: Int, height: Int): VideoFrame? {
-            val frame = pending ?: return null
-            if (frame.rotatedWidth != width || frame.rotatedHeight != height) return null
+        @Synchronized fun attach(view: VideoTextureViewRenderer) {
+            val rotated = rotation == 90 || rotation == 270
+            if (view.width != (if (rotated) height else width) || view.height != (if (rotated) width else height)) return
+            renderer = view
+            val frame = pending ?: return
             pending = null
-            closed = true
-            return frame
+            try { view.onFrame(frame) } finally { frame.release() }
         }
+
+        @Synchronized fun detach() { renderer = null }
 
         @Synchronized fun close() {
             closed = true
+            renderer = null
             pending?.release()
             pending = null
         }

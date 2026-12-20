@@ -280,6 +280,7 @@ class AndroidMediaSessionTest {
         val remoteVideo = CompletableFuture<VideoTrack>()
         val frames = CountDownLatch(1)
         val captureReady = CountDownLatch(1)
+        val pointerLayouts = LinkedBlockingQueue<Long>()
         val inputBlocked = LinkedBlockingQueue<InputBlocked>()
         val failed = CountDownLatch(1)
         val transportFailed = CountDownLatch(1)
@@ -302,6 +303,7 @@ class AndroidMediaSessionTest {
                 receiver = AndroidMediaSession(instrumentation.targetContext, object : AndroidMediaSession.Listener {
                     override fun onAnswer(sdp: String) { answer.complete(sdp) }
                     override fun onCaptureReady(revision: Long) { if (revision == 1L) captureReady.countDown() }
+                    override fun onPointerLayoutChanged() { pointerLayouts.add(requireNotNull(receiver?.pointerLayout).revision) }
                     override fun onTextRejected(partial: Boolean) { textRejected.add(partial) }
                     override fun onInputBlocked(input: InputBlocked) { inputBlocked.add(input) }
                     override fun onClipboardResponse(action: ClipboardAction, response: ClipboardResponse) {
@@ -341,11 +343,11 @@ class AndroidMediaSessionTest {
             val click = PointerClick(1, 1, 500_000, 500_000, PointerClick.Button.LEFT)
             val text = KeyboardText(2, 1, "日本語")
             val key = KeyboardKey(3, 1, SpecialKey.ESCAPE, 1)
-            val scroll = PointerScroll(4, 1, 500_000, 500_000, 3, -12)
-            val drags = listOf(PointerDrag(5, 1, 500_000, 500_000, PointerDrag.Phase.BEGIN),
-                PointerDrag(6, 1, 600_000, 500_000, PointerDrag.Phase.MOVE),
-                PointerDrag(7, 1, 600_000, 500_000, PointerDrag.Phase.END))
-            val move = PointerMove(8, 1, 400_000, 300_000)
+            val scroll = PointerScroll(4, 2, 500_000, 500_000, 3, -12)
+            val drags = listOf(PointerDrag(5, 2, 500_000, 500_000, PointerDrag.Phase.BEGIN),
+                PointerDrag(6, 2, 600_000, 500_000, PointerDrag.Phase.MOVE),
+                PointerDrag(7, 2, 600_000, 500_000, PointerDrag.Phase.END))
+            val move = PointerMove(8, 3, 400_000, 300_000)
             instrumentation.runOnMainSync {
                 val current = requireNotNull(receiver)
                 assertTrue(!current.sendPointer(click.copy(captureRevision = 2)))
@@ -355,13 +357,29 @@ class AndroidMediaSessionTest {
                 assertEquals(AndroidMediaSession.TextSubmission.INVALID, current.sendText(listOf(text, text.copy(sequence = 3, text = "不正\u0001"))))
                 assertEquals(AndroidMediaSession.TextSubmission.ACCEPTED, current.sendText(listOf(text)))
                 assertEquals(AndroidMediaSession.TextSubmission.UNAVAILABLE, current.sendText(listOf(text)))
+            }
+            fun changeLayout(revision: Long, height: Int) {
+                val layout = """["1","pointer.layout","$revision","320","$height"]"""
+                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(layout.toByteArray()), false)))
+                assertEquals(revision, pointerLayouts.poll(5, TimeUnit.SECONDS))
+            }
+            changeLayout(2, 300)
+            instrumentation.runOnMainSync {
+                val current = requireNotNull(receiver)
                 assertTrue(!current.sendKey(key.copy(captureRevision = 2)))
                 assertTrue(current.sendKey(key))
                 assertTrue(!current.sendKey(key))
+                assertTrue(!current.sendPointer(scroll.copy(captureRevision = 1)))
                 assertTrue(current.sendPointer(scroll))
                 assertTrue(!current.sendPointer(scroll))
                 drags.forEach { assertTrue(current.sendPointer(it)) }
                 assertTrue(!current.sendPointer(drags.last()))
+            }
+            changeLayout(3, 240)
+            instrumentation.runOnMainSync {
+                val current = requireNotNull(receiver)
+                assertTrue(!current.sendPointer(move.copy(captureRevision = 1)))
+                assertTrue(!current.sendPointer(move.copy(captureRevision = 2)))
                 assertTrue(current.sendPointer(move))
                 assertTrue(!current.sendPointer(move))
             }

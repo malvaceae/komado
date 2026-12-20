@@ -100,8 +100,8 @@ class RemoteVideoRendererTest {
                 compose.waitUntil(10_000) { viewport.width > 0 && viewport.height > 0 }
                 try {
                     source.capturerObserver.onCapturerStarted(true)
-                    fun sendFrame(u: Int, v: Int, rotation: Int = 0) {
-                        val buffer = JavaI420Buffer.allocate(320, 240)
+                    fun sendFrame(u: Int, v: Int, rotation: Int = 0, height: Int = 240) {
+                        val buffer = JavaI420Buffer.allocate(320, height)
                         for (index in 0 until buffer.dataY.capacity()) buffer.dataY.put(index, 70.toByte())
                         for (index in 0 until buffer.dataU.capacity()) buffer.dataU.put(index, u.toByte())
                         for (index in 0 until buffer.dataV.capacity()) buffer.dataV.put(index, v.toByte())
@@ -123,6 +123,35 @@ class RemoteVideoRendererTest {
                     sendFrame(220, 110)
                     compose.waitUntil(5_000) { firstFrame.count == 0L }
                     assertTrue("The first frame was not visible", awaitColor { Color.blue(it) > Color.red(it) + 40 })
+                    scenario.onActivity {
+                        assertTrue(renderer!!.isDisplaying(320, 240))
+                        assertTrue(!renderer!!.isDisplaying(320, 300))
+                        renderer!!.expectPointerLayout(320, 300)
+                    }
+                    sendFrame(90, 220, height = 300)
+                    compose.waitUntil(5_000) { viewport.videoHeight == 300 }
+                    compose.waitForIdle()
+                    assertTrue("Expanded frame was not visible", awaitColor { Color.red(it) > Color.blue(it) + 40 })
+                    scenario.onActivity {
+                        assertTrue(!renderer!!.isDisplaying(320, 240))
+                        assertTrue(renderer!!.isDisplaying(320, 300))
+                    }
+                    sendFrame(220, 110)
+                    compose.waitUntil(5_000) { viewport.videoHeight == 240 }
+                    compose.waitForIdle()
+                    assertTrue("Restored frame was not visible", awaitColor { Color.blue(it) > Color.red(it) + 40 })
+                    scenario.onActivity {
+                        renderer!!.expectPointerLayout(320, 240)
+                        assertTrue(renderer!!.isDisplaying(320, 240))
+                        renderer!!.expectPointerLayout(320, 240)
+                        assertTrue(!renderer!!.isDisplaying(320, 240))
+                    }
+                    sendFrame(90, 220)
+                    assertTrue("New frame at the same size was not visible", awaitColor { Color.red(it) > Color.blue(it) + 40 })
+                    scenario.onActivity {
+                        assertTrue(renderer!!.isDisplaying(320, 240))
+                        assertEquals(1, rendered.get())
+                    }
                     var previousView: Any? = null
                     scenario.onActivity {
                         val field = RemoteVideoRenderer::class.java.getDeclaredField("view").apply { isAccessible = true }
@@ -131,7 +160,7 @@ class RemoteVideoRendererTest {
                         viewport.clearFrame()
                         renderer!!.show(track)
                     }
-                    sendFrame(90, 220)
+                    sendFrame(220, 110)
                     compose.waitUntil(10_000) {
                         var changed = false
                         scenario.onActivity {
@@ -143,7 +172,7 @@ class RemoteVideoRendererTest {
                     }
                     compose.waitUntil(5_000) { nextFrame.count == 0L }
                     assertTrue("New video was not visible after switching",
-                        awaitColor { Color.red(it) > 100 && Color.red(it) > Color.blue(it) + 40 })
+                        awaitColor { Color.blue(it) > 100 && Color.blue(it) > Color.red(it) + 40 })
                     for (i in 0 until 30) {
                         sendFrame(90, 220, 90)
                         if (rotatedFrame.await(100, TimeUnit.MILLISECONDS)) break

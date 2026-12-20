@@ -208,18 +208,32 @@ class VideoActivityFullscreenTest {
             fun next() = TestHost.input(requireNotNull(messages.poll(5, TimeUnit.SECONDS)))
             fun reply(bytes: ByteArray) = assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false)))
             lateinit var input: InputConnection
+            lateinit var keyboard: RemoteKeyboardView
             scenario.onActivity { activity ->
-                val keyboard = activity.window.decorView.allViews.filterIsInstance<RemoteKeyboardView>().single()
+                keyboard = activity.window.decorView.allViews.filterIsInstance<RemoteKeyboardView>().single()
                 input = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
-                assertTrue(input.setComposingText("前", 1))
             }
-            val preview = next() as KeyboardPreview
+            fun changeLayout(revision: Long, height: Int, draft: String): KeyboardPreview {
+                scenario.onActivity { assertTrue(input.setComposingText(draft, 1)) }
+                val preview = next() as KeyboardPreview
+                reply("""["1","pointer.layout","$revision","320","$height"]""".encodeToByteArray())
+                // 同じチャネルの応答を待ち、座標の更新が届いた後にタップする。
+                reply(preview.encode())
+                compose.waitUntil(5_000) { keyboard.previewText == draft }
+                return preview
+            }
+            val preview = changeLayout(2, 300, "まえ")
+            video.performTouchInput { click(center) }
+            scenario.onActivity { assertEquals("まえ", keyboard.previewText) }
+            assertNull(messages.poll())
+            assertEquals(preview.sequence, changeLayout(3, 240, "前").composition)
             video.performTouchInput { click(center) }
             val first = next() as KeyboardText
             assertEquals("前", first.text)
             assertEquals(preview.sequence, first.composition)
             reply(TestHost.reply(KeyboardTextResult(first.sequence, posted = true)))
             val click = next() as PointerClick
+            assertEquals(3L, click.captureRevision)
             assertEquals(first.sequence + 1, click.sequence)
             scenario.onActivity {
                 assertTrue(input.finishComposingText())

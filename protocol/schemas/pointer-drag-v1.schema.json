@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:pointer-drag:v1",
   "title": "Komado pointer drag v1",
-  "description": "Sequence and revision are limited to 9007199254740991 by the implementations.",
+  "description": "Use the revision of the displayed pointer.layout, initially the one from capture.ready. Sequence and revision are limited to 9007199254740991 by the implementations.",
   "type": "array",
   "prefixItems": [
     { "const": "1" }, { "const": "pointer.drag" },

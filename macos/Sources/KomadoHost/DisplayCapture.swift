@@ -83,6 +83,8 @@ final class DisplayCapture {
     private var usingFullscreenDisplay = false
     private(set) var inputPanel: FocusedWindow.InputPanel?
     var inputCandidateID: CGWindowID? { inputPanel?.window.id }
+    var pointerLayout: PointerLayout? { bridge.pointerLayout }
+    var pointerRevision: UInt64 { pointerLayout?.revision ?? 1 }
     var hasFrame: Bool { bridge.activeLayout != nil }
     var frameMapping: CaptureFrameMapping? {
         guard let layout = bridge.activeLayout, windowResolution == nil || !layout.changed else { return nil }
@@ -208,9 +210,13 @@ final class DisplayCapture {
         guard !Task.isCancelled, visible != usingFullscreenDisplay || selection.panel != inputPanel else { return }
         // 範囲とフィルタは一度に更新できないため、途中の寸法を新しいタップ座標として扱わない。
         let changingCrop = selection.crop != configuration.sourceRect
-        if changingCrop {
-            bridge.setExpectedSourceSize(selection.panel?.captureBounds.size ?? bounds.size)
-            configuration.sourceRect = selection.crop
+        if changingCrop, let windowResolution {
+            let frame = selection.panel?.captureBounds ?? bounds
+            let size = try Self.windowDimensions(frame: frame, scale: windowResolution.scale,
+                                                 maximumMacroblocks: windowResolution.maximumMacroblocks)
+            bridge.beginCropUpdate(from: inputPanel?.captureBounds ?? bounds, to: frame,
+                                   frameSize: CGSize(width: size.width, height: size.height))
+            Self.configureFrame(configuration, size: size, crop: selection.crop)
             try await updateConfiguration()
         }
         try await Self.captureCompletion(timeoutError: .filterUpdateTimedOut) {
@@ -243,9 +249,7 @@ final class DisplayCapture {
         try await route.waitUntilConnected()
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.permissionRequired }
         let configuration = SCStreamConfiguration()
-        configuration.sourceRect = crop
-        configuration.width = size.width
-        configuration.height = size.height
+        configureFrame(configuration, size: size, crop: crop)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = frameRate.minimumInterval
         let mappedWindow: ControlWindowSnapshot?
@@ -372,6 +376,19 @@ final class DisplayCapture {
         return size.width != configuration.width || size.height != configuration.height
     }
 
+    private static func configureFrame(_ configuration: SCStreamConfiguration, size: (width: Int, height: Int), crop: CGRect) {
+        configuration.width = size.width
+        configuration.height = size.height
+        configuration.sourceRect = crop
+        guard !crop.isEmpty else {
+            configuration.destinationRect = .zero
+            return
+        }
+        // 画面収録は余白を両端に分けるので、単独ウインドウの収録と同じ左上を原点にする。
+        let scale = min(CGFloat(size.width) / crop.width, CGFloat(size.height) / crop.height)
+        configuration.destinationRect = CGRect(x: 0, y: 0, width: crop.width * scale, height: crop.height * scale)
+    }
+
     private static func windowDimensions(frame: CGRect, scale: Double, maximumMacroblocks: Int) throws -> (width: Int, height: Int) {
         let width = frame.width, height = frame.height
         guard width.isFinite, height.isFinite, width >= 2, height >= 2,
@@ -397,17 +414,37 @@ struct CaptureLayout {
     private(set) var changed = false
     var expectedSourceSize: CGSize? { didSet { releaseOnMatch = false } }
     private var releaseOnMatch = false
+    private var expectedFrameSize: CGSize?
+    private var changingCoordinates = false
+    private(set) var pointerLayout: PointerLayout?
+
+    mutating func beginCropUpdate(from previous: CGRect, to next: CGRect, frameSize: CGSize) {
+        expectedSourceSize = next.size
+        expectedFrameSize = frameSize
+        changingCoordinates = previous != next
+        current = nil
+    }
 
     mutating func finishCropUpdate() { releaseOnMatch = true }
 
     @discardableResult mutating func update(_ mapping: CaptureFrameMapping?) -> Bool {
-        if let expectedSourceSize, let mapping, mapping.sourceSize != nil,
-           !mapping.sourceSizeMatches(expectedSourceSize) { return false }
+        if let expectedFrameSize, let mapping, mapping.frameSize != expectedFrameSize { return false }
+        if let expectedSourceSize, let mapping, let size = mapping.sourceSize {
+            guard mapping.sourceSizeMatches(expectedSourceSize) else { return false }
+            // 小さなはみ出しでは出力の画素数が変わらず、変更前のフレームも丸め誤差の範囲に入る。
+            if changingCoordinates, let initial, mapping.hasSameCoordinates(as: initial),
+               size.width.rounded() != expectedSourceSize.width.rounded() ||
+               size.height.rounded() != expectedSourceSize.height.rounded() { return false }
+        }
         if releaseOnMatch, mapping != nil { expectedSourceSize = nil }
         current = mapping
         guard let mapping else { return true }
-        if let initial {
-            // 以前の映像への操作が遅れて届くため、元の寸法に戻っても同じ接続で座標を再利用しない。
+        if changingCoordinates {
+            changingCoordinates = false
+            pointerLayout = PointerLayout(revision: (pointerLayout?.revision ?? 1) + 1,
+                                          width: Int(mapping.frameSize.width), height: Int(mapping.frameSize.height))
+            initial = mapping
+        } else if let initial {
             if !mapping.hasSameCoordinates(as: initial) { changed = true }
         } else {
             initial = mapping
@@ -451,6 +488,15 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
     }
     var activeLayout: CaptureLayout? { lock.withLock { active && lastFrame != nil ? layout : nil } }
 
+    var pointerLayout: PointerLayout? { lock.withLock { layout.pointerLayout } }
+
+    func beginCropUpdate(from previous: CGRect, to next: CGRect, frameSize: CGSize) {
+        lock.withLock {
+            layout.beginCropUpdate(from: previous, to: next, frameSize: frameSize)
+            if previous != next { firstFrameTime = nil }
+        }
+    }
+
     func setExpectedSourceSize(_ size: CGSize?) {
         lock.withLock { layout.expectedSourceSize = size }
     }
@@ -487,7 +533,7 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
             }
             return
         case .repeatIfIdle:
-            // 静止中もキーフレームの要求に応え、共有直後は受信側の初回描画を早める。
+            // 静止中もキーフレームの要求に応え、共有開始や収録範囲の変更直後は初回描画を早める。
             lock.withLock {
                 guard active, timestamp.isNumeric, let lastFrame, let firstFrameTime else { return }
                 let starting = timestamp - firstFrameTime < CMTime(value: 2, timescale: 1)

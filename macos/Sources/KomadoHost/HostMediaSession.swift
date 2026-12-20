@@ -21,6 +21,7 @@ final class HostMediaSession {
     private var state: State = .idle
     private var pendingRevision: UInt64?
     private var announced = false
+    private(set) var pointerLayout: PointerLayout?
     private var announceTimeout: Task<Void, Never>?
     private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
 
@@ -99,6 +100,20 @@ final class HostMediaSession {
         announced = true
         announceTimeout?.cancel()
         announceTimeout = nil
+        if let pointerLayout { try sendPointerLayout(pointerLayout) }
+    }
+
+    func updatePointerLayout(_ layout: PointerLayout) throws {
+        guard state == .answerApplied, layout.revision > (pointerLayout?.revision ?? 0) else {
+            throw SessionError.unexpectedState
+        }
+        pointerLayout = layout
+        if announced { try sendPointerLayout(layout) }
+    }
+
+    private func sendPointerLayout(_ layout: PointerLayout) throws {
+        let data = try layout.encode()
+        guard delegate.advancePointer(to: layout.revision), sendControl(data) else { throw SessionError.creationFailed }
     }
 
     func sendClipboardResponse(_ response: ClipboardResponse) -> Bool { sendControl(try? response.encode()) }
@@ -238,6 +253,7 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     }
 
     func enableControl(revision: UInt64) -> Bool { control.enable(revision: revision) }
+    func advancePointer(to revision: UInt64) -> Bool { control.advancePointer(to: revision) }
 
     private func fail(_ reason: HostMediaSession.Failure) {
         guard route.failIfActive() else { return }

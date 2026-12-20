@@ -4,6 +4,7 @@ import CoreGraphics
 public struct CaptureFrameMapping: Equatable, Sendable {
     private let frame: CGRect
     private let content: CGRect
+    public var frameSize: CGSize { frame.size }
     public let sourceSize: CGSize?
 
     public init?(frameSize: CGSize, contentRect: CGRect, pixelsPerSourcePoint: CGFloat? = nil) {

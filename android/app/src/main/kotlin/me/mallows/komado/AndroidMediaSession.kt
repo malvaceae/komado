@@ -7,6 +7,7 @@ import me.mallows.komado.protocol.CaptureReady
 import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.ControlInput
 import me.mallows.komado.protocol.PointerInput
+import me.mallows.komado.protocol.PointerLayout
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.KeyboardPreview
@@ -47,6 +48,7 @@ internal class AndroidMediaSession(
     interface Listener {
         fun onAnswer(sdp: String)
         fun onCaptureReady(revision: Long)
+        fun onPointerLayoutChanged() = Unit
         // 破棄したトラックへの描画を防ぐため、ピアを閉じる前に同期的に切り離す。
         fun onVideo(track: VideoTrack?)
         fun onFailure()
@@ -71,6 +73,8 @@ internal class AndroidMediaSession(
     private var remoteAudio: AudioTrack? = null
     private var trackShown = false
     private var captureRevision: Long? = null
+    var pointerLayout: PointerLayout? = null
+        private set
     private var captureEnded = false
     private var lastSentSequence = 0L
     private var channel: DataChannel? = null
@@ -269,6 +273,13 @@ internal class AndroidMediaSession(
                 handler.removeCallbacks(timeout)
                 listener.onCaptureReady(response.revision)
             }
+            is PointerLayout -> {
+                val previous = pointerLayout?.revision ?: captureRevision ?: return fail()
+                if (response.revision <= previous) return fail()
+                pendingMove = null
+                pointerLayout = response
+                listener.onPointerLayoutChanged()
+            }
             is InputBlocked -> listener.onInputBlocked(response)
             is KeyboardPreview -> if (response.captureRevision == captureRevision) listener.onPreviewConfirmed(response.sequence)
             is KeyboardTextResult -> receiveTextResult(response)
@@ -326,7 +337,8 @@ internal class AndroidMediaSession(
     }
 
     private fun inputChannel(input: ControlInput): DataChannel? {
-        if (state != State.ANSWER_READY || captureEnded || captureRevision != input.captureRevision ||
+        val revision = if (input is PointerInput) pointerLayout?.revision ?: captureRevision else captureRevision
+        if (state != State.ANSWER_READY || captureEnded || revision != input.captureRevision ||
             input.sequence <= lastSentSequence || !connected) return null
         return channel?.takeIf { it.state() == DataChannel.State.OPEN }
     }

@@ -1,10 +1,18 @@
 package me.mallows.komado.protocol
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureReadyTest {
+    @Test fun pointerLayouts() {
+        val fixture = readFixture("pointer-layout.json")
+        val layouts = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }
+        assertEquals(listOf(PointerLayout(2, 1820, 1120), PointerLayout(9_007_199_254_740_991, 65_535, 1)), layouts)
+        for (sample in fixture.getAsJsonArray("invalid")) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
+    }
+
     @Test fun sharedMessages() {
         val fixture = readFixture("capture-ready.json")
         val valid = fixture.getAsJsonArray("valid")

@@ -224,7 +224,7 @@ class VideoActivity : ComponentActivity() {
                 }
                 updateControlAvailability()
             }
-        })
+        }) { viewport?.cancelGesture() }
         renderer = video
         viewport = VideoViewportState(this)
         val sensitivity = trackpadSettings.load()
@@ -245,7 +245,7 @@ class VideoActivity : ComponentActivity() {
                 val horizontal = (dx / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
                 val vertical = (dy / resources.displayMetrics.density).roundToInt().coerceIn(-120, 120)
                 if (horizontal != 0 || vertical != 0) {
-                    val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
+                    val location = viewport?.mapTap(x, y, pointerRevision(), tapMapper)
                     if (location != null) {
                         val scroll = PointerScroll(location.sequence, location.captureRevision, location.x, location.y, horizontal, vertical)
                         if (media?.sendPointer(scroll) != true) controlSendFailed()
@@ -1022,6 +1022,13 @@ class VideoActivity : ComponentActivity() {
                             firstFrameDeadline.start()
                             updateControlAvailability()
                         }
+                        override fun onPointerLayoutChanged() {
+                            if (media !== owner || switching || !isCurrent(established)) return
+                            val layout = owner?.pointerLayout ?: return
+                            renderer?.expectPointerLayout(layout.width, layout.height)
+                            lastVideoTapSent = false
+                            viewport?.cancelGesture()
+                        }
                         override fun onVideo(track: VideoTrack?) {
                             if (media === owner && (track == null || (isCurrent(established) && !switching && !returningToApps))) renderer?.show(track)
                         }
@@ -1482,7 +1489,7 @@ class VideoActivity : ComponentActivity() {
         viewport?.contentDescription = descriptions.joinToString("。", postfix = "。")
         viewport?.onVideoHover = { x, y ->
             if (active && firstFrameShown) {
-                val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
+                val location = viewport?.mapTap(x, y, pointerRevision(), tapMapper)
                 if (location != null) {
                     val move = PointerMove(location.sequence, location.captureRevision, location.x, location.y)
                     if (media?.sendPointer(move) != true) controlSendFailed()
@@ -1490,9 +1497,10 @@ class VideoActivity : ComponentActivity() {
             }
         }
         viewport?.onVideoDrag = { phase, x, y ->
-            if (!active || !firstFrameShown ||
+            val revision = pointerRevision()
+            if (!active || !firstFrameShown || revision == null ||
                 phase == PointerDrag.Phase.BEGIN && keyboard?.finishComposition() == false) false else {
-                val location = viewport?.mapTap(x, y, captureRevision, tapMapper)
+                val location = viewport?.mapTap(x, y, revision, tapMapper)
                 if (location == null) false else {
                     val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
                     val sent = media?.sendPointer(drag) == true
@@ -1503,10 +1511,18 @@ class VideoActivity : ComponentActivity() {
         }
     }
 
+    private fun pointerRevision(): Long? {
+        val revision = captureRevision ?: return null
+        val layout = media?.pointerLayout ?: return revision
+        // WebRTCの映像と操作チャネルの通知は前後する。新しい映像を表示するまでは座標を送らない。
+        return layout.revision.takeIf { renderer?.isDisplaying(layout.width, layout.height) == true }
+    }
+
     private fun sendPointerClick(x: Float, y: Float, button: PointerClick.Button, count: Int = 1): Boolean {
         if (!active || !remote.controlMode || !firstFrameShown) return false
+        val revision = pointerRevision() ?: return false
         if (keyboard?.finishComposition() == false) return false
-        val click = viewport?.mapTap(x, y, captureRevision, tapMapper, button, count) ?: return false
+        val click = viewport?.mapTap(x, y, revision, tapMapper, button, count) ?: return false
         val sent = media?.sendPointer(click) == true
         if (!sent) controlSendFailed()
         return sent

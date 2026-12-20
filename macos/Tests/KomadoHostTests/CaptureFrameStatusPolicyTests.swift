@@ -76,6 +76,71 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertTrue(layout.changed)
     }
 
+    func testCandidateCropOnlyPublishesMatchingFramesAndDoesNotReuseARevision() throws {
+        func mapping(width: Int, height: Int, sourceHeight: CGFloat) throws -> CaptureFrameMapping {
+            let size = CGSize(width: width, height: height)
+            let scale = min(size.width / 1010, size.height / sourceHeight)
+            return try XCTUnwrap(CaptureFrameMapping(frameSize: size, contentRect:
+                CGRect(x: 0, y: 0, width: 1010 * scale, height: sourceHeight * scale), pixelsPerSourcePoint: scale))
+        }
+        let bounds = CGRect(x: 106, y: 45, width: 1010, height: 476)
+        let crop = CGRect(x: 106, y: 45, width: 1010, height: 622)
+        let parent = try mapping(width: 920, height: 432, sourceHeight: 476)
+        let expanded = try mapping(width: 808, height: 496, sourceHeight: 622)
+        let transitional = try mapping(width: 808, height: 496, sourceHeight: 476)
+        var layout = CaptureLayout()
+        XCTAssertTrue(layout.update(parent))
+        layout.beginCropUpdate(from: bounds, to: crop, frameSize: expanded.frameSize)
+        XCTAssertFalse(layout.update(parent))
+        XCTAssertFalse(layout.update(transitional))
+        XCTAssertNil(layout.current)
+        XCTAssertNil(layout.pointerLayout)
+        XCTAssertTrue(layout.update(expanded))
+        layout.finishCropUpdate()
+        XCTAssertFalse(layout.update(transitional))
+        XCTAssertTrue(layout.update(expanded))
+        XCTAssertEqual(layout.pointerLayout, PointerLayout(revision: 2, width: 808, height: 496))
+        layout.beginCropUpdate(from: crop, to: bounds, frameSize: parent.frameSize)
+        layout.finishCropUpdate()
+        XCTAssertFalse(layout.update(expanded))
+        XCTAssertTrue(layout.update(parent))
+        XCTAssertFalse(layout.update(expanded))
+        XCTAssertEqual(layout.current, parent)
+        XCTAssertEqual(layout.pointerLayout, PointerLayout(revision: 3, width: 920, height: 432))
+        XCTAssertFalse(layout.changed)
+    }
+
+    func testSlightCandidateOverflowUpdatesCoordinatesEvenAtTheSameResolution() throws {
+        let frame = CGSize(width: 912, height: 434)
+        let parent = CGRect(x: 100, y: 80, width: 1010, height: 480)
+        let expanded = parent.union(CGRect(x: 250, y: 406, width: 180, height: 155))
+        func mapping(_ bounds: CGRect) throws -> CaptureFrameMapping {
+            let scale = min(frame.width / bounds.width, frame.height / bounds.height)
+            return try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect:
+                CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale), pixelsPerSourcePoint: scale))
+        }
+        var layout = CaptureLayout()
+        let original = try mapping(parent)
+        let next = try mapping(expanded)
+        XCTAssertTrue(layout.update(original))
+        layout.beginCropUpdate(from: parent, to: parent, frameSize: frame)
+        layout.finishCropUpdate()
+        XCTAssertTrue(layout.update(original))
+        XCTAssertNil(layout.pointerLayout)
+        layout.beginCropUpdate(from: parent, to: expanded, frameSize: frame)
+        layout.finishCropUpdate()
+        XCTAssertFalse(layout.update(original))
+        XCTAssertNil(layout.current)
+        XCTAssertTrue(layout.update(next))
+        XCTAssertEqual(layout.pointerLayout, PointerLayout(revision: 2, width: 912, height: 434))
+        layout.beginCropUpdate(from: expanded, to: parent, frameSize: frame)
+        layout.finishCropUpdate()
+        XCTAssertFalse(layout.update(next))
+        XCTAssertTrue(layout.update(original))
+        XCTAssertEqual(layout.pointerLayout, PointerLayout(revision: 3, width: 912, height: 434))
+        XCTAssertFalse(layout.changed)
+    }
+
     func testOldFramesCannotProvideCoordinatesAfterMenuOrSheetResizesTheContent() throws {
         let frame = CGSize(width: 1280, height: 720)
         let content = CGRect(origin: .zero, size: frame)
