@@ -539,6 +539,118 @@ final class SignalingServerTests: XCTestCase {
         await server.stop()
     }
 
+    func testUnauthenticatedPeersThatStopSendingAreClosedAfterTheDeadline() async throws {
+        try await withLocalServer { address, port, identity, _ in
+            let silent = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            let partial = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            defer { silent.connection.cancel(); partial.connection.cancel() }
+            try await silent.start()
+            try await partial.start()
+            try await partial.sendRaw(Data([0, 0, 0, 40]) + Data(#"["1","#.utf8))
+            let started = ContinuousClock.now
+            let limit = Task {
+                try? await Task.sleep(for: .seconds(20))
+                silent.connection.cancel()
+                partial.connection.cancel()
+            }
+            defer { limit.cancel() }
+            for peer in [silent, partial] {
+                do {
+                    _ = try await peer.receive()
+                    XCTFail("An unauthenticated peer received a message without completing a request")
+                } catch {}
+            }
+            let elapsed = started.duration(to: .now)
+            XCTAssertGreaterThan(elapsed, .seconds(8))
+            XCTAssertLessThan(elapsed, .seconds(14))
+        }
+    }
+
+    func testInvalidFrameLengthsCloseTheConnection() async throws {
+        try await withLocalServer { address, port, identity, _ in
+            let oversized = UInt32(SignalFrame.maximumPayload + 1)
+            let headers = [Data([0, 0, 0, 0]), withUnsafeBytes(of: oversized.bigEndian) { Data($0) }]
+            for header in headers {
+                let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                defer { peer.connection.cancel() }
+                try await peer.start()
+                let started = ContinuousClock.now
+                try await peer.sendRaw(header + Data(repeating: 0x20, count: 16))
+                do {
+                    _ = try await peer.receive()
+                    XCTFail("The connection stayed open after an invalid frame length")
+                } catch {}
+                XCTAssertLessThan(started.duration(to: .now), .seconds(5))
+            }
+        }
+    }
+
+    func testRepeatedFailedAttemptsFromOneSourceAreRefused() async throws {
+        try await withLocalServer { address, port, identity, _ in
+            let key = P256.Signing.PrivateKey()
+            for value in UInt8(1)...10 {
+                let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                defer { peer.connection.cancel() }
+                try await peer.start()
+                try await peer.send(.pair(name: "Other", invitation: Data(repeating: value, count: 32),
+                                          publicKeyDER: key.publicKey.derRepresentation))
+                let response = try await peer.receive()
+                XCTAssertEqual(response, .rejected)
+                do {
+                    _ = try await peer.receive()
+                    XCTFail("The connection stayed open after the rejection")
+                } catch {}
+            }
+            let refused = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+            defer { refused.connection.cancel() }
+            do {
+                try await refused.start()
+                try await refused.send(.pair(name: "Other", invitation: Data(repeating: 11, count: 32),
+                                             publicKeyDER: key.publicKey.derRepresentation))
+                _ = try await refused.receive()
+                XCTFail("A connection was accepted after the attempt limit")
+            } catch {}
+        }
+    }
+
+    private func withLocalServer(
+        _ body: (NWEndpoint.Host, NWEndpoint.Port, HostTLSIdentity, PairingCoordinator) async throws -> Void
+    ) async throws {
+        let box = ServerTestBox(), pathReady = expectation(description: "network path")
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            if box.setInterface(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                pathReady.fulfill()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global())
+        defer { monitor.cancel() }
+        await fulfillment(of: [pathReady], timeout: 10)
+        guard let interface = box.getInterface(),
+              let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
+            throw XCTSkip("No active local IPv4 interface")
+        }
+        let registry = try makePairingStore()
+        let pairing = PairingCoordinator(registry: registry, now: { .zero })
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
+        let server = try SignalingServer.create(identity: identity,
+            bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
+            port: .any, pairing: pairing, authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
+                if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
+            }
+        try await server.start()
+        do {
+            try await waitForEndpoints(box, count: 1)
+            let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
+            try await body(address, port, identity, pairing)
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
     private func waitForEndpoints(_ box: ServerTestBox, count: Int) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while box.getEndpoints().count != count && ContinuousClock.now < deadline {
