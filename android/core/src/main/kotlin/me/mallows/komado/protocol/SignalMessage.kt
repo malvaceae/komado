@@ -1,6 +1,7 @@
 package me.mallows.komado.protocol
 
 import java.util.Base64
+import me.mallows.komado.Host
 import java.util.UUID
 
 data class DisplayInfo(val id: Long, val width: Int, val height: Int, val name: String)
@@ -410,12 +411,7 @@ object SignalMessageCodec {
         return MessageFields.encode(fields).also { decode(it) }
     }
 
-    private fun validName(name: String): Boolean {
-        if (name.length > 256) return false
-        val bytes = name.toByteArray(Charsets.UTF_8)
-        return name.trim(' ').isNotEmpty() && bytes.size <= 256 &&
-            String(bytes, Charsets.UTF_8) == name && name.none { it.isISOControl() }
-    }
+    private fun validName(name: String): Boolean = Host.validName(name)
 
     private fun positiveInteger(value: String, maximum: Long): Long =
         MessageFields.integer(value, 1L..maximum) ?: throw MessageException()

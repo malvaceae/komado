@@ -44,8 +44,9 @@ data class Host(
         lastConnectedAt = lastConnectedAt, lastConnectedEndpoint = lastConnectedEndpoint)
 
     companion object {
+        // Macの `DisplayName` と `protocol/schemas/` の定義と同じ規則にする。
         fun validName(value: String): Boolean {
-            if (value.length > 256 || value.isBlank() || value.any { it.isISOControl() }) return false
+            if (value.length > 256 || value.all { it.isWhitespace() || it == '\uFEFF' } || value.any { it.isISOControl() }) return false
             val bytes = value.encodeToByteArray()
             return bytes.size <= 256 && bytes.decodeToString() == value
         }

@@ -412,10 +412,7 @@ public enum SignalMessage: Equatable, Sendable {
         return data
     }
 
-    private static func validName(_ name: String) -> Bool {
-        name.utf8.count <= 256 && !name.trimmingCharacters(in: CharacterSet(charactersIn: " ")).isEmpty &&
-            !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-    }
+    private static func validName(_ name: String) -> Bool { DisplayName.isValid(name) }
 
     private static func positiveInteger(_ value: String, max: UInt64) -> UInt64? {
         guard !value.isEmpty, value.utf8.count <= 10, !value.hasPrefix("0"),

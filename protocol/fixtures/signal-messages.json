@@ -1,5 +1,6 @@
 {
   "valid": [
+    "[\"1\",\"pair\",\"Pixel\\u200b 9\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
     "[\"1\",\"pair\",\"Android Test端末\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
     "[\"1\",\"auth\",\"550e8400-e29b-41d4-a716-446655440000\",\"51ebd668-95aa-4176-820b-56d0a3f3a6a6\"]",
     "[\"1\",\"pair.challenge\",\"550e8400-e29b-41d4-a716-446655440000\",\"Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=\"]",
@@ -76,6 +77,10 @@
     "[\"1\",\"answer\",\"v=0\\r\\no=- 1 1 IN IP4 0.0.0.0\\r\\ns=-\\r\\nt=0 0\\r\\n\"]"
   ],
   "invalid": [
+    "[\"1\",\"pair\",\"\\u3000\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
+    "[\"1\",\"pair\",\"\\ufeff\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
+    "[\"1\",\"pair\",\"Android\\u0085\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
+    "[\"1\",\"pair\",\"Android\\u007f\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"MAEA\"]",
     "[\"1\",\"protocol.unsupported\"]",
     "[\"1\",\"protocol.unsupported\",\"0\"]",
     "[\"1\",\"protocol.unsupported\",\"01\"]",

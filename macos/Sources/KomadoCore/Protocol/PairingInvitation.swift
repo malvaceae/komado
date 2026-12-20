@@ -32,10 +32,7 @@ public struct PairingInvitation: Equatable, Sendable {
         return PairingInvitation(name: fields[2], host: fields[3], port: port, fingerprint: fields[5], token: fields[6])
     }
 
-    private static func validName(_ name: String) -> Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.utf8.count <= 256 &&
-            name.unicodeScalars.allSatisfy { !($0.value <= 0x1F || (0x7F...0x9F).contains($0.value)) }
-    }
+    private static func validName(_ name: String) -> Bool { DisplayName.isValid(name) }
 
     private static func validHost(_ host: String) -> Bool {
         (1...253).contains(host.utf8.count) && host.utf8.allSatisfy {
