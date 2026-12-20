@@ -25,7 +25,10 @@ class PairingScannerComposeTest {
 
     @Test fun cameraPreviewAndCancel() = checkPreviewAndCancel(landscape = false)
 
-    @Test fun landscapeKeepsCameraBesideTheControls() = checkPreviewAndCancel(landscape = true)
+    @Test fun reopensCameraInPortraitAfterClosingInLandscape() {
+        checkPreviewAndCancel(landscape = true)
+        checkPreviewAndCancel(landscape = false)
+    }
 
     private fun checkPreviewAndCancel(landscape: Boolean) = compose.withRestoredOrientation {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

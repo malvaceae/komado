@@ -149,10 +149,7 @@ class PairingScannerActivity : ComponentActivity() {
             }, modifier = actionModifier) {
                 Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
             }
-            R.string.camera_unavailable -> Button(onClick = {
-                releaseCamera()
-                startCamera()
-            }, modifier = actionModifier) {
+            R.string.camera_unavailable -> Button(onClick = ::startCamera, modifier = actionModifier) {
                 Text(stringResource(R.string.retry_camera))
             }
         }
@@ -239,18 +236,30 @@ class PairingScannerActivity : ComponentActivity() {
                     .build()
                 val states = current.bindToLifecycle(this, selector, group).cameraInfo.cameraState
                 cameraState = states
-                var receivedState = false
+                var openingStarted = false
+                preview.previewStreamState.observe(this) { stream ->
+                    if (stream == PreviewView.StreamState.STREAMING) {
+                        openingStarted = true
+                        status = R.string.scan_pairing_instruction
+                    }
+                }
                 states.observe(this) { state ->
+                    // CameraStateには前の画面で開いたカメラのOPENや終了通知も届く。
+                    if (state.type == CameraState.Type.OPENING || state.type == CameraState.Type.PENDING_OPEN) {
+                        openingStarted = true
+                    }
+                    if (!openingStarted) return@observe
                     val error = state.error
                     // CameraXは停止時のエラーが消えて、CLOSEDだけを通知することがある。
-                    val closedDuringUse = receivedState && state.type == CameraState.Type.CLOSED &&
+                    val closedDuringUse = state.type == CameraState.Type.CLOSED &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                    receivedState = true
                     status = when {
-                        error?.type == CameraState.ErrorType.CRITICAL || closedDuringUse -> R.string.camera_unavailable
-                        state.type == CameraState.Type.OPEN && error == null -> R.string.scan_pairing_instruction
-                        status == R.string.camera_unavailable -> R.string.camera_unavailable
+                        error?.type == CameraState.ErrorType.CRITICAL || closedDuringUse -> {
+                            releaseCamera()
+                            R.string.camera_unavailable
+                        }
                         state.type == CameraState.Type.PENDING_OPEN || error != null -> R.string.camera_waiting
+                        preview.previewStreamState.value == PreviewView.StreamState.STREAMING -> R.string.scan_pairing_instruction
                         else -> R.string.camera_opening
                     }
                 }
@@ -262,6 +271,7 @@ class PairingScannerActivity : ComponentActivity() {
     }
 
     private fun releaseCamera() {
+        preview.previewStreamState.removeObservers(this)
         cameraState?.removeObservers(this)
         cameraState = null
         analysis?.clearAnalyzer()
