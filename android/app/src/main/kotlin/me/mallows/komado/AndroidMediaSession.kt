@@ -430,11 +430,15 @@ internal class AndroidMediaSession(
             channel?.unregisterObserver()
             channel?.dispose()
             channel = null
-            peer.dispose()
-            // すでに届いたチャネルを解放してからWebRTCのスレッドを終了する。
-            handler.post {
-                factory.dispose()
-                egl.release()
+            // ピアの破棄後に、それまでに届いたチャネルを画面のスレッドで解放してからWebRTCのスレッドを終了する。
+            BackgroundRelease.releaseMedia {
+                peer.dispose()
+                handler.post {
+                    BackgroundRelease.releaseMedia {
+                        factory.dispose()
+                        egl.release()
+                    }
+                }
             }
         }
     }

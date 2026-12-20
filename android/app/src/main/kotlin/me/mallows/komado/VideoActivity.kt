@@ -1205,7 +1205,7 @@ class VideoActivity : ComponentActivity() {
         runCatching { media?.close() }
         media = null
         remote.connectionInterrupted = false
-        runCatching { established?.close() }
+        BackgroundRelease.close(established)
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return false }
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
         updateControlAvailability()
@@ -1340,7 +1340,7 @@ class VideoActivity : ComponentActivity() {
     private fun closeConnector() {
         val connector = hostConnector
         hostConnector = null
-        connector?.close()
+        BackgroundRelease.close(connector)
     }
 
     override fun onDestroy() {
@@ -1580,7 +1580,7 @@ class VideoActivity : ComponentActivity() {
         mainHandler.removeCallbacks(refreshCapture)
         pendingCaptureTarget = null
         closeConnector()
-        runCatching { current?.close() }
+        BackgroundRelease.close(current)
         remote.choosingTarget = false
         remote.trackpadSettings = null
         runCatching { media?.close() }
