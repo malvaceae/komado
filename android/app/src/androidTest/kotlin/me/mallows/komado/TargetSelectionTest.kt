@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -602,7 +603,8 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     val trackpad = hasText(context.getString(R.string.trackpad)) and isEnabled()
                     compose.waitUntil(30_000) { compose.onAllNodes(trackpad).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNode(trackpad).performClick()
+                    compose.onNode(trackpad).assertIsOff().performClick()
+                    compose.onNode(trackpad).assertIsOn()
                     val description = hasContentDescription(context.getString(R.string.control_trackpad), substring = true)
                     compose.waitUntil(5_000) { compose.onAllNodes(description).fetchSemanticsNodes().isNotEmpty() }
                     val video = compose.onNode(description)

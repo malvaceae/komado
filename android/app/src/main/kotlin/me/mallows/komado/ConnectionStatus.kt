@@ -15,6 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 internal enum class RecoveryAction(@StringRes val label: Int, val alternative: RecoveryAction? = null) {
@@ -33,7 +36,8 @@ internal fun ConnectionStatus(state: RemoteScreenState, onAction: (RecoveryActio
     val color = if (state.ended) MaterialTheme.colorScheme.onSurface else Color.White
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = color)
+        Text(stringResource(state.status), style = MaterialTheme.typography.bodyMedium, color = color,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (state.textDeliveryUnconfirmed && state.status != R.string.text_delivery_unconfirmed) {
             Text(stringResource(R.string.text_delivery_unconfirmed), style = MaterialTheme.typography.bodyMedium, color = color)
         }

@@ -36,8 +36,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,8 +80,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
@@ -252,7 +257,8 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                                 else RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                             }
                             if (state.controlMode) Row(Modifier.fillMaxWidth()) {
-                                RemoteTextButton(R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f))
+                                RemoteTextButton(R.string.trackpad, state.trackpadAvailable, actions.trackpad, Modifier.weight(1f),
+                                    checked = state.trackpadEnabled)
                                 RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                             }
                         }
@@ -465,9 +471,9 @@ private fun FullscreenControls(state: RemoteScreenState, actions: RemoteScreenAc
 }
 
 @Composable
-private fun RemoteTextButton(label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+private fun RemoteTextButton(label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, checked: Boolean? = null) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier.toggleState(checked),
+        colors = toggleColors(checked), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
 }
@@ -506,26 +512,44 @@ private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenAc
     RemoteToolbarButton(R.drawable.ic_apps, R.string.target, state.videoReady, actions.target, modifier, iconOnly)
     if (state.controlMode) {
         RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly)
-        RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly)
+        RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly,
+            checked = state.trackpadEnabled)
     }
 }
 
 @Composable
-private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, iconOnly: Boolean = false) {
+private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, iconOnly: Boolean = false,
+                                checked: Boolean? = null) {
     if (iconOnly) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
-            Icon(painterResource(icon), contentDescription = stringResource(label))
+        if (checked != null) {
+            FilledTonalIconToggleButton(checked = checked, onCheckedChange = { onClick() }, enabled = enabled, modifier = modifier.size(48.dp)) {
+                Icon(painterResource(icon), contentDescription = stringResource(label))
+            }
+        } else {
+            IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
+                Icon(painterResource(icon), contentDescription = stringResource(label))
+            }
         }
         return
     }
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier.toggleState(checked),
+        colors = toggleColors(checked), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(icon), contentDescription = null)
             Text(stringResource(label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
         }
     }
 }
+
+// オンとオフを切り替えるボタンは、状態を色と読み上げの両方で示す。
+private fun Modifier.toggleState(checked: Boolean?): Modifier =
+    if (checked == null) this else semantics { role = Role.Switch; toggleableState = ToggleableState(checked) }
+
+@Composable
+private fun toggleColors(checked: Boolean?): ButtonColors = if (checked == true) {
+    ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+} else ButtonDefaults.textButtonColors()
 
 @Composable
 private fun MoreSwitch(label: Int, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
