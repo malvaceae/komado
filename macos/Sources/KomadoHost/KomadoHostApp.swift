@@ -109,11 +109,11 @@ private struct HostMenu: View {
         Divider()
         Toggle("接続を受け付ける", isOn: model.listeningBinding)
             .disabled(model.busy)
-        if model.connectedDevice != nil {
-            Toggle(model.audioSharingTitle, isOn: $model.allowAudioSharing)
-            Toggle("クリップボードを共有", isOn: $model.allowClipboardSharing)
-            Toggle("クリップボードを自動同期", isOn: $model.allowClipboardAutomatic)
-                .disabled(!model.allowClipboardSharing)
+        if let device = model.connectedDevice {
+            Toggle(model.audioSharingTitle, isOn: model.preferenceBinding(\.audio, for: device.id))
+            Toggle("クリップボードを共有", isOn: model.preferenceBinding(\.clipboard, for: device.id))
+            Toggle("クリップボードを自動同期", isOn: model.preferenceBinding(\.clipboardAutomatic, for: device.id))
+                .disabled(!model.sharingPreferences(for: device.id).clipboard)
             Button("端末を切断") { Task { await model.disconnectDevice() } }
         }
         Divider()
@@ -152,6 +152,14 @@ private extension HostModel {
                 if enabled { await self.start() }
                 else { await self.stop() }
             }
+        })
+    }
+
+    func preferenceBinding(_ keyPath: WritableKeyPath<SharingPreferences, Bool>, for id: UUID) -> Binding<Bool> {
+        Binding(get: { self.sharingPreferences(for: id)[keyPath: keyPath] }, set: { enabled in
+            var preferences = self.sharingPreferences(for: id)
+            preferences[keyPath: keyPath] = enabled
+            self.setSharingPreferences(preferences, for: id)
         })
     }
 
@@ -522,28 +530,43 @@ private struct HostView: View {
                 .padding(.vertical, 4)
             }
             if connected {
-                Section("共有") {
+                Section("接続中") {
                     LabeledContent("表示中") {
                         Text(sharingDescription ?? "表示対象の選択待ち")
                     }
                     if model.controllingScreen {
                         LabeledContent("操作") { Text("端末から操作中") }
                     }
-                    Toggle(isOn: $model.allowAudioSharing) {
-                        Text(model.audioSharingTitle)
-                        if model.audioSharingFailed {
-                            Text("音声を共有できませんでした。オンにすると再試行できます。").foregroundStyle(.red)
-                        } else if model.sharingWindow {
-                            Text("同じアプリのほかのウインドウの音声も含みます。")
-                        }
-                    }
-                    Toggle("クリップボードを共有", isOn: $model.allowClipboardSharing)
-                    Toggle(isOn: $model.allowClipboardAutomatic) {
-                        Text("クリップボードを自動同期")
-                        Text("コピーした内容を自動で送ります。機密情報が転送される場合があります。")
-                    }
-                    .disabled(!model.allowClipboardSharing)
                 }
+            }
+            Section {
+                Toggle(isOn: model.preferenceBinding(\.audio, for: device.id)) {
+                    Text("音声を共有")
+                    if connected && model.audioSharingFailed {
+                        Text("音声を共有できませんでした。オフにしてからもう一度オンにすると再試行できます。").foregroundStyle(.red)
+                    } else {
+                        Text("画面全体ではMacの音声、アプリやウインドウではそのアプリの音声を送ります。")
+                    }
+                }
+                Toggle(isOn: model.preferenceBinding(\.clipboard, for: device.id)) {
+                    Text("クリップボードを共有")
+                    if connected && model.sharingScreen && !model.controllingScreen {
+                        Text("表示だけの共有中は使えません。")
+                    } else {
+                        Text("端末から「Macへコピー」「Macからコピー」を使えます。")
+                    }
+                }
+                Toggle(isOn: model.preferenceBinding(\.clipboardAutomatic, for: device.id)) {
+                    Text("クリップボードを自動同期")
+                    Text("コピーした内容を自動で送ります。機密情報が転送される場合があります。")
+                }
+                .disabled(!model.sharingPreferences(for: device.id).clipboard)
+            } header: {
+                Text("共有の許可")
+            } footer: {
+                Text("この端末が接続したときに使います。接続中に変えると、すぐに反映します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {
                 LabeledContent {

@@ -30,8 +30,20 @@ enum HostError: String {
 
 @MainActor
 final class HostModel: ObservableObject {
+    struct SharingPreferences: Codable, Equatable {
+        var audio = false
+        var clipboard = false
+        var clipboardAutomatic = false
+    }
+
     @Published private(set) var fingerprint: String?
     @Published private(set) var devices: [PairedDevice] = []
+    @Published private(set) var sharingPreferences: [UUID: SharingPreferences] {
+        didSet {
+            let stored = Dictionary(uniqueKeysWithValues: sharingPreferences.map { ($0.key.uuidString, $0.value) })
+            settings.set(try? JSONEncoder().encode(stored), forKey: Self.sharingPreferencesKey)
+        }
+    }
     @Published private(set) var lastConnections: [UUID: Date] {
         didSet {
             settings.set(Dictionary(uniqueKeysWithValues: lastConnections.map { ($0.key.uuidString, $0.value) }),
@@ -231,6 +243,7 @@ final class HostModel: ObservableObject {
     private static let keepAwakeKey = "keepAwakeWhileListening"
     private static let resumeDeviceKey = "resumeDeviceID"
     private static let lastConnectionsKey = "lastConnections"
+    private static let sharingPreferencesKey = "sharingPreferences"
     private static let invitationLifetime: TimeInterval = 120
     private static let restoreListeningKey = "restoreListening"
     private static let captureResolutionKey = "captureResolution"
@@ -264,6 +277,11 @@ final class HostModel: ObservableObject {
         let connections = settings.dictionary(forKey: Self.lastConnectionsKey) as? [String: Date] ?? [:]
         self.lastConnections = Dictionary(uniqueKeysWithValues: connections.compactMap { key, date in
             UUID(uuidString: key).map { ($0, date) }
+        })
+        let preferences = settings.data(forKey: Self.sharingPreferencesKey)
+            .flatMap { try? JSONDecoder().decode([String: SharingPreferences].self, from: $0) } ?? [:]
+        self.sharingPreferences = Dictionary(uniqueKeysWithValues: preferences.compactMap { key, value in
+            UUID(uuidString: key).map { ($0, value) }
         })
         self.port = port
         self.registry = registry
@@ -319,6 +337,32 @@ final class HostModel: ObservableObject {
         }
     }
 
+    func sharingPreferences(for id: UUID) -> SharingPreferences {
+        sharingPreferences[id] ?? SharingPreferences()
+    }
+
+    // 端末ごとの許可は接続していないときも変えられ、接続中ならすぐに反映する。
+    func setSharingPreferences(_ preferences: SharingPreferences, for id: UUID) {
+        var preferences = preferences
+        if !preferences.clipboard { preferences.clipboardAutomatic = false }
+        sharingPreferences[id] = preferences == SharingPreferences() ? nil : preferences
+        guard connectedDevice?.id == id else { return }
+        if !preferences.audio { allowAudioSharing = false }
+        if !preferences.clipboard { allowClipboardSharing = false }
+        if !preferences.clipboardAutomatic { allowClipboardAutomatic = false }
+        applySharingPreferences(clipboard: mediaTarget?.isControl != false)
+    }
+
+    // 許可した項目だけをオンにする。表示だけの共有ではクリップボードを使わせず、ロック中は何もオンにしない。
+    private func applySharingPreferences(clipboard: Bool) {
+        guard let device = connectedDevice, sessionActive else { return }
+        let preferences = sharingPreferences(for: device.id)
+        if preferences.audio && !allowAudioSharing { allowAudioSharing = true }
+        guard clipboard else { return }
+        if preferences.clipboard && !allowClipboardSharing { allowClipboardSharing = true }
+        if preferences.clipboardAutomatic && allowClipboardSharing && !allowClipboardAutomatic { allowClipboardAutomatic = true }
+    }
+
     func dismissError() {
         error = nil
     }
@@ -352,6 +396,7 @@ final class HostModel: ObservableObject {
             fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             refreshDevices()
             lastConnections = [:]
+            sharingPreferences = [:]
             error = nil
         } catch {
             self.error = .pairingReset
@@ -552,6 +597,7 @@ final class HostModel: ObservableObject {
             if error == .deviceRemoval { error = nil }
             devices.removeAll { $0.id == device.id }
             lastConnections[device.id] = nil
+            sharingPreferences[device.id] = nil
         } catch {
             self.error = .deviceRemoval
         }
@@ -619,6 +665,7 @@ final class HostModel: ObservableObject {
             lastConnections[device.id] = Date()
             self.sharingID = sharingID
             if pausedSharing?.id != sharingID || pausedSharing?.deviceID != device.id { pausedSharing = nil }
+            applySharingPreferences(clipboard: true)
             if pairingSession == id { refreshDevices() }
             invalidateInvitation()
         case let .resumeAllowed(id):
@@ -761,7 +808,11 @@ final class HostModel: ObservableObject {
             await server.disconnect(sessionID: connection)
             return
         }
-        if !target.isControl { allowClipboardSharing = false }
+        if target.isControl { applySharingPreferences(clipboard: true) }
+        else {
+            allowClipboardSharing = false
+            applySharingPreferences(clipboard: false)
+        }
         refreshPermissions()
         guard screenPermission else {
             error = .screenPermission
@@ -1178,7 +1229,10 @@ final class HostModel: ObservableObject {
     }
 
     private func selectAudioSource(_ source: AudioSource) {
-        if let audioSource, audioSource != source { resetAudioSharing() }
+        if let audioSource, audioSource != source {
+            resetAudioSharing()
+            applySharingPreferences(clipboard: false)
+        }
         audioSource = source
     }
 

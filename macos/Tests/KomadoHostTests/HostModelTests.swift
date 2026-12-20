@@ -198,6 +198,42 @@ final class HostModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDevicePreferencesPersistUntilTheDeviceIsRemoved() async throws {
+        let service = "me.mallows.komado.test.preferences.\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: service))
+        let registry = PairingStore(service: service)
+        defer {
+            settings.removePersistentDomain(forName: service)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+        }
+        func makeModel() -> HostModel {
+            HostModel(port: .any, registry: registry,
+                      pairing: PairingCoordinator(registry: registry, now: { .zero }),
+                      authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
+        }
+        let first = PairedDevice(id: UUID(), name: "Phone", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        let second = PairedDevice(id: UUID(), name: "Tablet", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        _ = try registry.open(createIfMissing: true)
+        try registry.add(first)
+        try registry.add(second)
+        let model = makeModel()
+        XCTAssertEqual(model.sharingPreferences(for: first.id), .init())
+        model.setSharingPreferences(.init(audio: true, clipboard: false, clipboardAutomatic: true), for: first.id)
+        model.setSharingPreferences(.init(audio: false, clipboard: true, clipboardAutomatic: true), for: second.id)
+        XCTAssertFalse(model.allowAudioSharing)
+        XCTAssertFalse(model.allowClipboardSharing)
+
+        let reopened = makeModel()
+        XCTAssertEqual(reopened.sharingPreferences(for: first.id), .init(audio: true, clipboard: false, clipboardAutomatic: false))
+        XCTAssertEqual(reopened.sharingPreferences(for: second.id), .init(audio: false, clipboard: true, clipboardAutomatic: true))
+        await reopened.remove(first)
+        XCTAssertEqual(reopened.sharingPreferences(for: first.id), .init())
+        XCTAssertEqual(makeModel().sharingPreferences, [second.id: .init(audio: false, clipboard: true, clipboardAutomatic: true)])
+        await reopened.resetPairing()
+        XCTAssertTrue(makeModel().sharingPreferences.isEmpty)
+    }
+
+    @MainActor
     func testResetPairingReplacesTheIdentityAndRevokesPriorDevices() async throws {
         let service = "me.mallows.komado.test.reset.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))

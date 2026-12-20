@@ -70,6 +70,40 @@ final class DeviceDisconnectTests: XCTestCase {
         }
     }
 
+    @MainActor func testDevicePreferencesApplyToEveryConnectionOfThatDevice() async throws {
+        try await withHost { host in
+            let model = host.model, id = host.device.id
+            model.setSharingPreferences(.init(audio: true, clipboard: true, clipboardAutomatic: true), for: id)
+            let first = try await host.connect()
+            XCTAssertTrue(model.allowAudioSharing)
+            XCTAssertTrue(model.allowClipboardSharing)
+            XCTAssertTrue(model.allowClipboardAutomatic)
+
+            model.setSharingPreferences(.init(audio: true, clipboard: false, clipboardAutomatic: true), for: id)
+            XCTAssertEqual(model.sharingPreferences(for: id), .init(audio: true, clipboard: false, clipboardAutomatic: false))
+            XCTAssertTrue(model.allowAudioSharing)
+            XCTAssertFalse(model.allowClipboardSharing)
+            XCTAssertFalse(model.allowClipboardAutomatic)
+            model.setSharingPreferences(.init(audio: false, clipboard: true, clipboardAutomatic: false), for: id)
+            XCTAssertFalse(model.allowAudioSharing)
+            XCTAssertTrue(model.allowClipboardSharing)
+            first.close()
+            try await host.waitForDisconnect()
+
+            let second = try await host.connect()
+            defer { second.close() }
+            XCTAssertFalse(model.allowAudioSharing)
+            XCTAssertTrue(model.allowClipboardSharing)
+            XCTAssertFalse(model.allowClipboardAutomatic)
+
+            let other = PairedDevice(id: UUID(), name: host.device.name,
+                                     publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+            model.setSharingPreferences(.init(audio: true, clipboard: true, clipboardAutomatic: true), for: other.id)
+            XCTAssertFalse(model.allowAudioSharing)
+            XCTAssertFalse(model.allowClipboardAutomatic)
+        }
+    }
+
     @MainActor func testAnotherDeviceCannotUseTheSameSharingID() async throws {
         try await withHost { host in
             let id = UUID()
