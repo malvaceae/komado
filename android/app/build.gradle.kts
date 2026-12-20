@@ -26,6 +26,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
+// 署名鍵と合言葉はリポジトリに置かず、Gradleのプロパティか環境変数で渡す。
+val releaseSigning = listOf("KOMADO_RELEASE_STORE_FILE", "KOMADO_RELEASE_STORE_PASSWORD", "KOMADO_RELEASE_KEY_ALIAS", "KOMADO_RELEASE_KEY_PASSWORD")
+    .associateWith { providers.gradleProperty(it).orElse(providers.environmentVariable(it)).orNull }
+
 android {
     namespace = "me.mallows.komado"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -37,6 +41,22 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+    signingConfigs {
+        if (releaseSigning.values.all { !it.isNullOrEmpty() }) create("release") {
+            storeFile = file(releaseSigning.getValue("KOMADO_RELEASE_STORE_FILE")!!)
+            storePassword = releaseSigning.getValue("KOMADO_RELEASE_STORE_PASSWORD")
+            keyAlias = releaseSigning.getValue("KOMADO_RELEASE_KEY_ALIAS")
+            keyPassword = releaseSigning.getValue("KOMADO_RELEASE_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
