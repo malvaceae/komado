@@ -675,7 +675,7 @@ class VideoActivityFullscreenTest {
             val y = center.y.toInt()
             if (x !in 0 until screenshot.width || y !in 0 until screenshot.height) return false
             val pixel = screenshot.getPixel(x, y)
-            Color.red(pixel) > 150 && Color.red(pixel) > Color.blue(pixel) + 40
+            Color.red(pixel) > 200 && Color.green(pixel) < 80 && Color.blue(pixel) < 80
         } finally { screenshot.recycle() }
     }
 

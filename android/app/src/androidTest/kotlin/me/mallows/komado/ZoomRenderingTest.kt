@@ -68,8 +68,7 @@ class ZoomRenderingTest {
                 compose.waitForIdle()
                 source.capturerObserver.onCapturerStarted(true)
                 started = true
-                var correct = false
-                for (i in 0 until 50) {
+                compose.waitUntil(10_000) {
                     val buffer = JavaI420Buffer.allocate(320, 180)
                     for (y in 0 until 180) for (x in 0 until 320) {
                         buffer.dataY.put(y * buffer.strideY + x, (if (x < 80) 32 else if (x >= 240) 220 else 110).toByte())
@@ -80,16 +79,16 @@ class ZoomRenderingTest {
                     }
                     val frame = VideoFrame(buffer, 0, System.nanoTime())
                     try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
-                    if (!firstFrame.await(100, TimeUnit.MILLISECONDS)) continue
-                    val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: continue
-                    val left = screenshot.getPixel(origin[0] + side / 10, origin[1] + side / 2)
-                    val right = screenshot.getPixel(origin[0] + side * 9 / 10, origin[1] + side / 2)
-                    val margin = screenshot.getPixel(origin[0] + side / 2, origin[1] + side / 10)
-                    screenshot.recycle()
-                    correct = Color.red(left) < 80 && Color.red(right) > 180 && Color.red(margin) < 50 && Color.green(margin) < 50
-                    if (correct) break
+                    if (!firstFrame.await(100, TimeUnit.MILLISECONDS)) return@waitUntil false
+                    val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: return@waitUntil false
+                    try {
+                        val left = screenshot.getPixel(origin[0] + side / 10, origin[1] + side / 2)
+                        val right = screenshot.getPixel(origin[0] + side * 9 / 10, origin[1] + side / 2)
+                        val margin = screenshot.getPixel(origin[0] + side / 2, origin[1] + side / 10)
+                        Color.red(left) < 80 && Color.red(right) > 180 && Color.green(right) > 180 &&
+                            Color.red(margin) < 50 && Color.green(margin) < 50
+                    } finally { screenshot.recycle() }
                 }
-                assertTrue("The fitted frame or its margins were not displayed", correct)
                 scenario.onActivity {
                     val mapper = TapClickMapper(ControlSequence())
                     val view = requireNotNull(viewport)
