@@ -38,6 +38,22 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = notifier
+        // LSUIElementのアプリはDockと⌘Tabに出ないため、ウインドウを表示している間だけ通常のアプリとして扱い、ほかのウインドウに隠れても戻れるようにする。
+        // SwiftUIのWindowは閉じてもビューが残り onDisappear が呼ばれないため、ウインドウの通知で判定する。
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Self.updateActivationPolicy(closing: nil) }
+        }
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
+            let window = notification.object as? NSWindow
+            MainActor.assumeIsolated { Self.updateActivationPolicy(closing: window) }
+        }
+    }
+
+    private static func updateActivationPolicy(closing: NSWindow?) {
+        let shown = NSApp.windows.contains { $0 !== closing && $0.isVisible && $0.styleMask.contains(.titled) }
+        let policy: NSApplication.ActivationPolicy = shown ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     // メニューの「終了」だけでなく、ログアウトや再起動で終了するときも接続を閉じてウインドウのサイズを戻す。
@@ -108,6 +124,8 @@ private struct HostMenu: View {
 
 private struct HostMenuLabel: View {
     @ObservedObject var model: HostModel
+    @Environment(\.openWindow) private var openWindow
+    private static let launchedKey = "hasLaunched"
 
     var body: some View {
         Label {
@@ -115,8 +133,16 @@ private struct HostMenuLabel: View {
         } icon: {
             Image(nsImage: model.sharingScreen ? KomadoIcon.sharing : KomadoIcon.standby)
         }
+        // メニューバーのメニューが最初のシーンのため、起動時にはウインドウが開かない。初回だけ開いて使い方を示す。
+        .task {
+            guard !UserDefaults.standard.bool(forKey: Self.launchedKey) else { return }
+            UserDefaults.standard.set(true, forKey: Self.launchedKey)
+            openWindow(id: "host")
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
+
 
 private extension HostModel {
     var listeningBinding: Binding<Bool> {
