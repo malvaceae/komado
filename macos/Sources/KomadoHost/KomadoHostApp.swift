@@ -5,8 +5,7 @@ import SwiftUI
 
 @main
 struct KomadoHostApp: App {
-    @StateObject private var model = HostModel()
-    @Environment(\.openWindow) private var openWindow
+    @NSApplicationDelegateAdaptor(HostAppDelegate.self) private var delegate
 
     init() {
         // 子要素やメニューの問い合わせにも、このプロセスの既定の応答期限を適用する。
@@ -15,41 +14,92 @@ struct KomadoHostApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            Text(model.connectionStatus)
-            if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
-            if model.controllingScreen { Text("端末から操作中") }
-            if let device = model.connectedDevice { Text(model.displayName(for: device)) }
-            Divider()
-            Button("Komadoを開く") {
-                openWindow(id: "host")
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            if model.hasPendingRestores {
-                Button("ウインドウを元のサイズに戻す") { model.retryWindowRestoration() }
-            }
-            if model.canRetryListening {
-                Button("再試行") { Task { await model.start() } }.disabled(model.busy)
-            }
-            if model.running || model.restoreListening {
-                if model.connectedDevice != nil {
-                    Button("端末を切断") { Task { await model.disconnectDevice() } }
-                }
-                Button("接続の受付をオフにする") { Task { await model.stop() } }
-            }
-            Divider()
-            Button("終了") { Task { await model.shutdown(); NSApp.terminate(nil) } }
-                .keyboardShortcut("q")
+            HostMenu(model: delegate.model)
         } label: {
-            Label {
-                Text(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "Komado")
-            } icon: {
-                Image(nsImage: model.sharingScreen ? KomadoIcon.sharing : KomadoIcon.standby)
-            }
+            HostMenuLabel(model: delegate.model)
         }
         Window("Komado", id: "host") {
-            HostView(model: model)
+            HostView(model: delegate.model)
                 .frame(minWidth: 520, minHeight: 480)
-                .onAppear { model.refreshPermissions() }
+                .onAppear { delegate.model.refreshPermissions() }
+        }
+    }
+}
+
+@MainActor
+final class HostAppDelegate: NSObject, NSApplicationDelegate {
+    static let terminationDeadline: Duration = .seconds(5)
+    let model = HostModel()
+
+    // メニューの「終了」だけでなく、ログアウトや再起動で終了するときも接続を閉じてウインドウのサイズを戻す。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let model = model
+        Self.finish(within: Self.terminationDeadline, work: { await model.shutdown() }) {
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    // 応答しない端末やウインドウがあっても、ログアウトや再起動を止め続けないよう期限で打ち切る。
+    static func finish(within deadline: Duration, work: @escaping @MainActor () async -> Void,
+                       then reply: @escaping @MainActor () -> Void) {
+        var replied = false
+        func replyOnce() {
+            guard !replied else { return }
+            replied = true
+            reply()
+        }
+        Task { @MainActor in
+            await work()
+            replyOnce()
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: deadline)
+            replyOnce()
+        }
+    }
+}
+
+private struct HostMenu: View {
+    @ObservedObject var model: HostModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(model.connectionStatus)
+        if model.sharingScreen { Text("\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中: \(model.sharingDisplayName ?? "画面")") }
+        if model.controllingScreen { Text("端末から操作中") }
+        if let device = model.connectedDevice { Text(model.displayName(for: device)) }
+        Divider()
+        Button("Komadoを開く") {
+            openWindow(id: "host")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if model.hasPendingRestores {
+            Button("ウインドウを元のサイズに戻す") { model.retryWindowRestoration() }
+        }
+        if model.canRetryListening {
+            Button("再試行") { Task { await model.start() } }.disabled(model.busy)
+        }
+        if model.running || model.restoreListening {
+            if model.connectedDevice != nil {
+                Button("端末を切断") { Task { await model.disconnectDevice() } }
+            }
+            Button("接続の受付をオフにする") { Task { await model.stop() } }
+        }
+        Divider()
+        Button("終了") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+private struct HostMenuLabel: View {
+    @ObservedObject var model: HostModel
+
+    var body: some View {
+        Label {
+            Text(model.sharingScreen ? "\(model.sharingApplication ? "アプリ" : model.sharingWindow ? "ウインドウ" : "画面")を共有中" : "Komado")
+        } icon: {
+            Image(nsImage: model.sharingScreen ? KomadoIcon.sharing : KomadoIcon.standby)
         }
     }
 }
