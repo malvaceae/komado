@@ -135,6 +135,18 @@ final class HostMediaSessionTests: XCTestCase {
         XCTAssertTrue(offer.contains("m=video "))
         XCTAssertTrue(offer.contains("m=audio "))
         XCTAssertTrue(offer.contains("m=application "))
+        XCTAssertTrue(offer.contains("http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"))
+        let lines = offer.split(whereSeparator: \.isNewline)
+        let streams = lines
+            .filter { $0.hasPrefix("a=msid:") }
+            .compactMap { $0.split(separator: " ").first }
+        XCTAssertEqual(Set(streams).count, 2)
+        let video = try XCTUnwrap(lines.first { $0.hasPrefix("m=video ") })
+        let firstCodec = try XCTUnwrap(video.split(separator: " ").dropFirst(3).first)
+        XCTAssertTrue(offer.contains("a=rtpmap:\(firstCodec) AV1/90000"))
+        XCTAssertTrue(offer.contains(" VP9/90000"))
+        XCTAssertTrue(offer.contains(" VP8/90000"))
+        XCTAssertTrue(offer.contains(" H264/90000"))
         do {
             _ = try await session.makeOffer()
             XCTFail("A second offer must be rejected")

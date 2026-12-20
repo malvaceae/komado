@@ -14,6 +14,7 @@ enum CaptureFrameRate: Int, CaseIterable {
 }
 
 struct CaptureLimits: Equatable {
+    static let highResolutionCodecs = ["AV1", "VP9", "VP8"]
     private(set) var maximumMacroblocks: Int
     let frameRate: CaptureFrameRate
 
@@ -22,11 +23,12 @@ struct CaptureLimits: Equatable {
         self.frameRate = frameRate
     }
 
-    var prefersVP8: Bool { maximumMacroblocks > CaptureResolution.h264Level31Macroblocks }
+    var exceedsH264Level31: Bool { maximumMacroblocks > CaptureResolution.h264Level31Macroblocks }
 
-    func negotiated(sendsVP8: Bool) -> Self {
+    func negotiated(codec: String?) -> Self {
+        if let codec, Self.highResolutionCodecs.contains(codec) { return self }
         var result = self
-        if !sendsVP8 { result.maximumMacroblocks = min(maximumMacroblocks, CaptureResolution.h264Level31Macroblocks) }
+        result.maximumMacroblocks = min(maximumMacroblocks, CaptureResolution.h264Level31Macroblocks)
         return result
     }
 }

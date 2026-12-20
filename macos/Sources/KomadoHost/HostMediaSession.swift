@@ -27,12 +27,12 @@ final class HostMediaSession {
     private var nextBlockedNotice: [InputBlocked: ContinuousClock.Instant] = [:]
 
     let requestedLimits: CaptureLimits
-    var captureLimits: CaptureLimits { requestedLimits.negotiated(sendsVP8: videoSender.parameters.codecs.first?.name == "VP8") }
+    var captureLimits: CaptureLimits { requestedLimits.negotiated(codec: videoSender.parameters.codecs.first?.name) }
 
     init(route: MediaSessionGate, limits: CaptureLimits = CaptureLimits(), onControl: (@Sendable (ControlInput) -> Void)? = nil,
          onFailure: @escaping @Sendable (Failure) -> Void) throws {
         requestedLimits = limits
-        let factory = MediaFactory.create(preferVP8: limits.prefersVP8)
+        let factory = MediaFactory.create()
         let audioCapture = AudioCapture()
         guard factory.audioDeviceModule.setManualRenderingMode(true) == 0 else { throw SessionError.creationFailed }
         factory.audioDeviceModule.observer = audioCapture
@@ -51,8 +51,9 @@ final class HostMediaSession {
             peer.close()
             throw SessionError.creationFailed
         }
+        // 同じストリームに入れると、音声との同期のために操作中の映像まで遅れる。
         guard let videoSender = peer.add(track, streamIds: ["komado"]),
-              peer.add(audio, streamIds: ["komado"]) != nil,
+              peer.add(audio, streamIds: ["komado-audio"]) != nil,
               let channel = peer.dataChannel(forLabel: "control", configuration: LKRTCDataChannelConfiguration()) else {
             peer.close()
             throw SessionError.creationFailed
@@ -156,6 +157,13 @@ final class HostMediaSession {
         guard state == .idle else { throw SessionError.unexpectedState }
         state = .makingOffer
         do {
+            if requestedLimits.exceedsH264Level31, let video = peer.transceivers.first(where: { $0.mediaType == .video }) {
+                let codecs = factory.rtpSenderCapabilities(forKind: "video").codecs
+                func priority(_ codec: LKRTCRtpCodecCapability) -> Int {
+                    CaptureLimits.highResolutionCodecs.firstIndex(of: codec.name) ?? Int.max
+                }
+                try video.setCodecPreferences(codecs.sorted { priority($0) < priority($1) }, error: ())
+            }
             let offer: LKRTCSessionDescription = try await Self.awaitCompletion { complete in
                 peer.offer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { description, error in
                     if let description, error == nil { complete(.success(description)) }

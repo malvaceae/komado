@@ -3,18 +3,21 @@ import XCTest
 @testable import KomadoHost
 
 final class CaptureResolutionTests: XCTestCase {
-    func testRateAndResolutionAreIndependentOfNegotiatedCodec() {
+    func testNegotiatedCodecOnlyLimitsResolutionAboveH264Level31() {
         let standard = CaptureLimits()
-        XCTAssertTrue(standard.prefersVP8)
+        XCTAssertTrue(standard.exceedsH264Level31)
         XCTAssertEqual(standard.frameRate.minimumInterval.seconds, 1.0 / 30, accuracy: 1e-9)
-        XCTAssertEqual(standard.negotiated(sendsVP8: true).maximumMacroblocks, 8160)
-        XCTAssertEqual(standard.negotiated(sendsVP8: false).maximumMacroblocks, 3600)
+        for codec in ["AV1", "VP9", "VP8"] {
+            XCTAssertEqual(standard.negotiated(codec: codec).maximumMacroblocks, 8160)
+        }
+        XCTAssertEqual(standard.negotiated(codec: "H264").maximumMacroblocks, 3600)
+        XCTAssertEqual(standard.negotiated(codec: nil).maximumMacroblocks, 3600)
         XCTAssertEqual(standard.maximumMacroblocks, 8160)
         let reduced = CaptureLimits(resolution: .reduced, frameRate: .reduced)
-        XCTAssertFalse(reduced.prefersVP8)
-        for vp8 in [true, false] {
-            XCTAssertEqual(reduced.negotiated(sendsVP8: vp8).maximumMacroblocks, 1620)
-            XCTAssertEqual(reduced.negotiated(sendsVP8: vp8).frameRate.minimumInterval.seconds, 1.0 / 15, accuracy: 1e-9)
+        XCTAssertFalse(reduced.exceedsH264Level31)
+        for codec in ["AV1", "VP9", "VP8", "H264"] {
+            XCTAssertEqual(reduced.negotiated(codec: codec).maximumMacroblocks, 1620)
+            XCTAssertEqual(reduced.negotiated(codec: codec).frameRate.minimumInterval.seconds, 1.0 / 15, accuracy: 1e-9)
         }
     }
 

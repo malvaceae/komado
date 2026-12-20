@@ -1,13 +1,11 @@
 import LiveKitWebRTC
 
 enum MediaFactory {
-    static func create(preferVP8: Bool = false) -> LKRTCPeerConnectionFactory {
-        let encoder = LKRTCDefaultVideoEncoderFactory()
-        if preferVP8, let codec = LKRTCDefaultVideoEncoderFactory.supportedCodecs().first(where: { $0.name == "VP8" }) {
-            encoder.preferredCodec = codec
-        }
+    static func create() -> LKRTCPeerConnectionFactory {
+        // 受信側がフレームを組み立てたらすぐに表示できるよう、RTPで再生待ち時間を0に指定する。
+        LKRTCPeerConnectionFactory.configureFieldTrials("WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/")
         return LKRTCPeerConnectionFactory(audioDeviceModuleType: .audioEngine, bypassVoiceProcessing: true,
-                                          encoderFactory: encoder, decoderFactory: LKRTCDefaultVideoDecoderFactory(),
+                                          encoderFactory: LKRTCDefaultVideoEncoderFactory(), decoderFactory: LKRTCDefaultVideoDecoderFactory(),
                                           audioProcessingModule: nil)
     }
 }
