@@ -1253,6 +1253,10 @@ final class HostModel: ObservableObject {
             return
         }
         lastHandledControlSequence = input.sequence
+        if let pointer = input.pointer, mediaSession?.acknowledgeDrag(pointer) != true {
+            mediaFailed(id: id)
+            return
+        }
         if case let .clipboard(request) = input {
             let result = route.whileConnected {
                 clipboardTransfer.execute(request.operation, allowed: allowClipboardSharing,

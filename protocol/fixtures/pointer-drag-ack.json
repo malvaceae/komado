@@ -1,0 +1,14 @@
+{
+  "valid": [
+    "[\"1\",\"pointer.drag.ack\",\"2\"]",
+    "[\"1\",\"pointer.drag.ack\",\"9007199254740991\"]"
+  ],
+  "invalid": [
+    "[\"1\",\"pointer.drag.ack\",\"0\"]",
+    "[\"1\",\"pointer.drag.ack\",\"01\"]",
+    "[\"1\",\"pointer.drag.ack\",\"9007199254740992\"]",
+    "[\"1\",\"pointer.drag.ack\",2]",
+    "[\"1\",\"pointer.drag.ack\"]",
+    "[\"1\",\"pointer.drag.ack\",\"2\",\"extra\"]"
+  ]
+}

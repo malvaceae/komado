@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureReadyTest {
+    @Test fun dragAcknowledgements() {
+        val fixture = readFixture("pointer-drag-ack.json")
+        val replies = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }
+        assertEquals(listOf(PointerDragAck(2), PointerDragAck(9_007_199_254_740_991)), replies)
+        for (sample in fixture.getAsJsonArray("invalid")) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
+    }
+
     @Test fun pointerLayouts() {
         val fixture = readFixture("pointer-layout.json")
         val layouts = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }

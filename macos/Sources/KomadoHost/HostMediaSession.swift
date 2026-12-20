@@ -120,6 +120,11 @@ final class HostMediaSession {
 
     func sendTextResult(_ result: KeyboardTextResult) -> Bool { sendControl(try? result.encode()) }
 
+    func acknowledgeDrag(_ pointer: PointerInput) -> Bool {
+        guard let message = pointer.dragAcknowledgement else { return true }
+        return sendControl(message)
+    }
+
     func confirmKeyboardPreview(_ preview: KeyboardPreview) { _ = sendControl(try? preview.encode()) }
 
     private func sendControl(_ data: Data?) -> Bool {

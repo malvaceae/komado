@@ -10,6 +10,18 @@ final class CaptureReadyTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String]])
     }
 
+    func testOnlyDragMovesAreAcknowledged() throws {
+        func reply(_ sequence: UInt64, _ action: PointerInput.Action) -> String? {
+            let input = PointerInput(sequence: sequence, captureRevision: 1, x: 0, y: 0, action: action)
+            return input.dragAcknowledgement.map { String(decoding: $0, as: UTF8.self) }
+        }
+        let replies = [2, ControlInput.maximumSequence].compactMap { reply($0, .drag(.move)) }
+        XCTAssertEqual(replies, try fixture("pointer-drag-ack")["valid"])
+        XCTAssertNil(reply(1, .drag(.begin)))
+        XCTAssertNil(reply(3, .drag(.end)))
+        XCTAssertNil(reply(4, .move))
+    }
+
     func testPointerLayouts() throws {
         let fixture = try fixture("pointer-layout")
         let layouts = [PointerLayout(revision: 2, width: 1820, height: 1120),

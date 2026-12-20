@@ -6,6 +6,8 @@ import android.os.Looper
 import me.mallows.komado.protocol.CaptureReady
 import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.ControlInput
+import me.mallows.komado.protocol.PointerDrag
+import me.mallows.komado.protocol.PointerDragAck
 import me.mallows.komado.protocol.PointerInput
 import me.mallows.komado.protocol.PointerLayout
 import me.mallows.komado.protocol.InputBlocked
@@ -39,6 +41,8 @@ import java.util.ArrayDeque
 
 // JSONのエスケープ分を含めて制限し、WebRTCの送信キューに操作用の余裕を残す。
 private const val MAX_PENDING_TEXT_BYTES = 4 * MAX_COMMITTED_TEXT_BYTES
+// WebRTCのバッファが空でも回線上には未着の移動が残る。60Hzで約130ミリ秒分まで先に送る。
+private const val MAX_IN_FLIGHT_DRAG_MOVES = 8
 
 internal class AndroidMediaSession(
     context: Context,
@@ -81,8 +85,9 @@ internal class AndroidMediaSession(
     private val timeout = Runnable {
         if (state != State.ANSWER_READY || !listener.onCaptureStartTimeout()) fail()
     }
-    private data class PendingMove(val sequence: Long, val frame: ByteArray)
+    private data class PendingMove(val sequence: Long, val frame: ByteArray, val dragging: Boolean)
     @Volatile private var pendingMove: PendingMove? = null
+    private val inFlightDragMoves = mutableSetOf<Long>()
     private data class PendingClipboard(val sequence: Long, val action: ClipboardAction)
     private var pendingClipboard: PendingClipboard? = null
     val pendingClipboardAction get() = pendingClipboard?.action
@@ -216,7 +221,7 @@ internal class AndroidMediaSession(
         val alreadyPending = pendingText.isNotEmpty()
         for ((index, frame) in frames.withIndex()) {
             val sequence = batch[index].sequence
-            val accepted = try { sendFrame(current, sequence, frame) } catch (_: RuntimeException) { false }
+            val accepted = try { sendAfterDragMove(current, sequence, frame) } catch (_: RuntimeException) { false }
             if (!accepted) {
                 if (pendingText.isNotEmpty()) fail(transport = isTransportClosing())
                 return TextSubmission.UNAVAILABLE
@@ -246,7 +251,7 @@ internal class AndroidMediaSession(
     fun endCapture(): Boolean {
         checkMainThread()
         captureEnded = true
-        pendingMove = null
+        clearPendingMoves()
         val textUnconfirmed = pendingText.isNotEmpty()
         clearPendingText()
         clearPendingClipboard()
@@ -276,9 +281,14 @@ internal class AndroidMediaSession(
             is PointerLayout -> {
                 val previous = pointerLayout?.revision ?: captureRevision ?: return fail()
                 if (response.revision <= previous) return fail()
-                pendingMove = null
+                clearPendingMoves()
                 pointerLayout = response
                 listener.onPointerLayoutChanged()
+            }
+            is PointerDragAck -> {
+                if (!inFlightDragMoves.remove(response.sequence)) return
+                val current = channel ?: return
+                if (!flushMove(current)) fail(transport = isTransportClosing())
             }
             is InputBlocked -> listener.onInputBlocked(response)
             is KeyboardPreview -> if (response.captureRevision == captureRevision) listener.onPreviewConfirmed(response.sequence)
@@ -331,9 +341,17 @@ internal class AndroidMediaSession(
         handler.removeCallbacks(clipboardTimeout)
     }
 
+    private fun clearPendingMoves() {
+        pendingMove = null
+        inFlightDragMoves.clear()
+    }
+
     private fun flushMove(current: DataChannel): Boolean {
         val move = pendingMove ?: return true
-        return current.bufferedAmount() > 0 || sendFrame(current, move.sequence, move.frame)
+        if (current.bufferedAmount() > 0 || move.dragging && inFlightDragMoves.size >= MAX_IN_FLIGHT_DRAG_MOVES) return true
+        if (!sendFrame(current, move.sequence, move.frame)) return false
+        if (move.dragging) inFlightDragMoves.add(move.sequence)
+        return true
     }
 
     private fun inputChannel(input: ControlInput): DataChannel? {
@@ -347,11 +365,21 @@ internal class AndroidMediaSession(
         checkMainThread()
         val current = inputChannel(input) ?: return false
         val data = try { input.encode() } catch (_: IllegalArgumentException) { return false }
-        if (input !is PointerMove) return sendFrame(current, input.sequence, data)
+        val dragging = input is PointerDrag && input.phase == PointerDrag.Phase.MOVE
+        if (input is PointerDrag && !dragging) inFlightDragMoves.clear()
+        if (input !is PointerMove && !dragging) return sendAfterDragMove(current, input.sequence, data)
         if (input.sequence <= (pendingMove?.sequence ?: 0L)) return false
         // バッファの減少通知を取り逃がさないよう、残量を読む前に移動を保留する。
-        pendingMove = PendingMove(input.sequence, data)
+        pendingMove = PendingMove(input.sequence, data, dragging)
         return flushMove(current)
+    }
+
+    private fun sendAfterDragMove(current: DataChannel, sequence: Long, data: ByteArray): Boolean {
+        // 押下と解除だけが届くとクリックになるため、最後のドラッグ位置は先に送る。
+        val move = pendingMove
+        if (move != null && move.dragging && move.sequence < sequence &&
+            !sendFrame(current, move.sequence, move.frame)) return false
+        return sendFrame(current, sequence, data)
     }
 
     private fun sendFrame(current: DataChannel, sequence: Long, data: ByteArray): Boolean {
@@ -374,7 +402,7 @@ internal class AndroidMediaSession(
         if (state == State.CLOSED) return
         state = State.CLOSED
         handler.removeCallbacks(timeout)
-        pendingMove = null
+        clearPendingMoves()
         clearPendingClipboard()
         clearPendingText()
         try {

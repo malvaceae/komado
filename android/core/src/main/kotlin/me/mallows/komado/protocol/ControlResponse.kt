@@ -4,6 +4,8 @@ data class CaptureReady(val revision: Long) : ControlResponse
 
 data class PointerLayout(val revision: Long, val width: Int, val height: Int) : ControlResponse
 
+data class PointerDragAck(val sequence: Long) : ControlResponse
+
 data class KeyboardTextResult(val sequence: Long, val posted: Boolean) : ControlResponse
 
 enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
@@ -25,6 +27,7 @@ sealed interface ControlResponse {
             if (command == "clipboard.result") return ClipboardCodec.response(sequence, fields)
             if (data.size > 256) return null
             if (command == "capture.ready" && fields.size == 3) return CaptureReady(sequence)
+            if (command == "pointer.drag.ack" && fields.size == 3) return PointerDragAck(sequence)
             if (command == "pointer.layout" && fields.size == 5) {
                 val width = MessageFields.integer(fields[3], 1..65_535L) ?: return null
                 val height = MessageFields.integer(fields[4], 1..65_535L) ?: return null

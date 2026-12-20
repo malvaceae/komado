@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 public struct PointerInput: Equatable, Sendable {
     public enum Button: String, Sendable { case left, right, middle }
@@ -16,6 +17,11 @@ public struct PointerInput: Equatable, Sendable {
     public let x: UInt32
     public let y: UInt32
     public let action: Action
+
+    public var dragAcknowledgement: Data? {
+        guard action == .drag(.move) else { return nil }
+        return Data(#"["1","pointer.drag.ack","\#(sequence)"]"#.utf8)
+    }
 
     public func point(in geometry: CaptureGeometry, mapping: CaptureFrameMapping) -> CGPoint? {
         guard let normalized = mapping.normalizedContentPoint(x: Double(x) / 1_000_000, y: Double(y) / 1_000_000) else { return nil }
