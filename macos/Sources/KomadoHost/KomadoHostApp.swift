@@ -23,6 +23,9 @@ struct KomadoHostApp: App {
                 .frame(minWidth: 520, minHeight: 480)
                 .onAppear { delegate.model.refreshPermissions() }
         }
+        Settings {
+            HostSettingsView(model: delegate.model)
+        }
     }
 }
 
@@ -87,6 +90,7 @@ private struct HostMenu: View {
             Button("接続の受付をオフにする") { Task { await model.stop() } }
         }
         Divider()
+        OpenSettingsButton()
         Button("終了") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -143,29 +147,16 @@ private extension HostModel {
 }
 
 private struct HostView: View {
-    private enum Page: String, CaseIterable {
-        case overview = "概要", devices = "端末", settings = "設定"
-    }
-
     @ObservedObject var model: HostModel
-    @State private var page = Page.overview
     @State private var deviceToRemove: PairedDevice?
     @State private var confirmRemoval = false
     @State private var confirmInvalidRemoval = false
-    @State private var confirmPairingReset = false
     @State private var showingPairing = false
     @State private var deviceIDsBeforePairing: Set<UUID>?
     @State private var selectedEndpoint = ""
-    @StateObject private var loginItem = LoginItemController()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Picker("画面", selection: $page) {
-                ForEach(Page.allCases, id: \.self) { page in Text(page.rawValue).tag(page) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 360)
             if model.hasPendingRestores {
                 HStack {
                     Text("共有したウインドウを元のサイズに戻せませんでした。ウインドウを表示してから再試行してください。")
@@ -177,27 +168,21 @@ private struct HostView: View {
                 Text(error.rawValue).foregroundStyle(.red)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    switch page {
-                    case .overview: overview
-                    case .devices: devices
-                    case .settings: settings
-                    }
+                VStack(alignment: .leading, spacing: 28) {
+                    overview
+                    devices
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(24)
         .frame(maxWidth: 700, alignment: .leading)
-        .onAppear { loginItem.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            loginItem.refresh()
             model.refreshPermissions()
         }
         .onChange(of: model.devices) { devices in
             guard let deviceIDsBeforePairing,
                   devices.contains(where: { !deviceIDsBeforePairing.contains($0.id) }) else { return }
-            page = .devices
             showingPairing = false
         }
         .onChange(of: model.connectedDevice) { device in
@@ -218,12 +203,6 @@ private struct HostView: View {
             Button("キャンセル", role: .cancel) { }
         } message: {
             Text("正常な端末の登録は残ります。削除した端末はもう一度登録してください。")
-        }
-        .alert("ペアリングをリセットしますか？", isPresented: $confirmPairingReset) {
-            Button("キャンセル", role: .cancel) { }
-            Button("リセット", role: .destructive) { Task { await model.resetPairing() } }
-        } message: {
-            Text("接続を終了し、すべての端末の登録とこのMacの証明書をリセットします。各端末で古いMacの登録を削除し、新しいQRコードを読み取ってください。")
         }
     }
 
@@ -354,7 +333,7 @@ private struct HostView: View {
 
     @ViewBuilder private var pairingAccessButton: some View {
         if model.listenerState == .identityInvalid {
-            Button("設定を開く") { page = .settings }
+            OpenSettingsButton()
         } else {
             Button(model.listenerState == .accessRequired ? "キーチェーンへのアクセスを許可…" : "再試行") {
                 Task { await model.retryPairingAccess() }
@@ -365,11 +344,7 @@ private struct HostView: View {
 
     private var devices: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("登録済み端末").font(.title2.bold())
-                Spacer()
-                addDeviceButton
-            }
+            Text("登録済み端末").font(.title2.bold())
             if model.listenerState.needsUserAction {
                 Text(model.connectionDetail)
                 pairingAccessButton
@@ -396,43 +371,6 @@ private struct HostView: View {
                     .padding(8)
                 }
             }
-        }
-    }
-
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("設定").font(.title2.bold())
-            GroupBox {
-                VStack(alignment: .leading, spacing: 12) {
-                    switchRow("ログイン時にKomadoを起動", isOn: Binding(
-                        get: { loginItem.registered }, set: { loginItem.setRegistered($0) }))
-                        .disabled(loginItem.state == .unavailable)
-                    if loginItem.state == .requiresApproval {
-                        Text("ログイン項目をシステム設定で許可してください。").foregroundStyle(.secondary)
-                        Button("ログイン項目の設定を開く") { loginItem.openSettings() }
-                    } else if loginItem.state == .unavailable {
-                        Text("ログイン項目を利用できません。アプリの配置を確認してください。").foregroundStyle(.secondary)
-                    }
-                    if loginItem.error { Text("ログイン項目を変更できませんでした。").foregroundStyle(.red) }
-                    switchRow("接続を受け付けている間は自動スリープしない", isOn: $model.keepAwakeWhileListening)
-                    Picker("映像の最大解像度", selection: $model.captureResolution) {
-                        ForEach(CaptureResolution.allCases) { resolution in Text(resolution.label).tag(resolution) }
-                    }
-                    .frame(maxWidth: 400)
-                    Picker("最大フレームレート", selection: $model.captureFrameRate) {
-                        ForEach(CaptureFrameRate.allCases, id: \.self) { rate in
-                            Text(verbatim: "\(rate.rawValue) fps").tag(rate)
-                        }
-                    }
-                    .frame(maxWidth: 400)
-                    Text("映像の設定は次の画面共有から適用します。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .toggleStyle(.switch)
-                .padding(8)
-            }
-            Button("ペアリングをリセット…") { confirmPairingReset = true }
-                .disabled(model.busy)
         }
     }
 
@@ -515,5 +453,87 @@ private struct HostView: View {
             fingerprint: fingerprint.replacingOccurrences(of: ":", with: ""), token: invitation)
         guard let data = try? payload.encode() else { return nil }
         return PairingQRCode.image(for: data)
+    }
+}
+
+private struct OpenSettingsButton: View {
+    var body: some View {
+        if #available(macOS 14, *) {
+            SettingsLink { Text("設定…") }
+                .keyboardShortcut(",")
+        } else {
+            Button("設定…") {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .keyboardShortcut(",")
+        }
+    }
+}
+
+private struct HostSettingsView: View {
+    @ObservedObject var model: HostModel
+    @StateObject private var loginItem = LoginItemController()
+    @State private var confirmPairingReset = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("ログイン時にKomadoを起動", isOn: Binding(
+                    get: { loginItem.registered }, set: { loginItem.setRegistered($0) }))
+                    .disabled(loginItem.state == .unavailable)
+                if loginItem.state == .requiresApproval {
+                    Text("ログイン項目をシステム設定で許可してください。").foregroundStyle(.secondary)
+                    Button("ログイン項目の設定を開く") { loginItem.openSettings() }
+                } else if loginItem.state == .unavailable {
+                    Text("ログイン項目を利用できません。アプリの配置を確認してください。").foregroundStyle(.secondary)
+                }
+                if loginItem.error { Text("ログイン項目を変更できませんでした。").foregroundStyle(.red) }
+                Toggle("接続を受け付けている間は自動スリープしない", isOn: $model.keepAwakeWhileListening)
+            }
+            Section {
+                Picker("映像の最大解像度", selection: $model.captureResolution) {
+                    ForEach(CaptureResolution.allCases) { resolution in Text(resolution.label).tag(resolution) }
+                }
+                Picker("最大フレームレート", selection: $model.captureFrameRate) {
+                    ForEach(CaptureFrameRate.allCases, id: \.self) { rate in
+                        Text(verbatim: "\(rate.rawValue) fps").tag(rate)
+                    }
+                }
+            } footer: {
+                Text("映像の設定は次の画面共有から適用します。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ペアリング")
+                        Text("すべての端末の登録とこのMacの証明書をリセットします。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("ペアリングをリセット…") { confirmPairingReset = true }
+                        .disabled(model.busy)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            loginItem.refresh()
+            // メニューバーのアプリは前面にならないため、設定ウインドウを開いたときに前面に出す。
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItem.refresh()
+        }
+        .alert("ペアリングをリセットしますか？", isPresented: $confirmPairingReset) {
+            Button("キャンセル", role: .cancel) { }
+            Button("リセット", role: .destructive) { Task { await model.resetPairing() } }
+        } message: {
+            Text("接続を終了し、すべての端末の登録とこのMacの証明書をリセットします。各端末で古いMacの登録を削除し、新しいQRコードを読み取ってください。")
+        }
     }
 }
