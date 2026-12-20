@@ -3,7 +3,6 @@ package me.mallows.komado
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -90,7 +89,7 @@ class VideoActivityRotationTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-                    compose.withRestoredOrientation(scenario) {
+                    compose.withRestoredOrientation {
                         val desktop = hasText(context.getString(R.string.open_desktop))
                         compose.waitUntil(10_000) { compose.onAllNodes(desktop).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNode(desktop).performClick()
@@ -117,12 +116,8 @@ class VideoActivityRotationTest {
     }
 
     private fun rotateToPortrait(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
-        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-        compose.waitUntil(10_000) {
-            var portrait = false
-            scenario.onActivity { portrait = it.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
-            portrait && video.fetchSemanticsNode().boundsInWindow.height > 0
-        }
+        compose.rotateTo(scenario, Configuration.ORIENTATION_PORTRAIT)
+        compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.height > 0 }
     }
 
     private fun checkPortraitKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
@@ -141,15 +136,11 @@ class VideoActivityRotationTest {
     private fun tapMarkWithLandscapeKeyboard(scenario: ActivityScenario<VideoActivity>, video: SemanticsNodeInteraction) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
+        var minimumHeight = 0
+        scenario.onActivity { minimumHeight = (it.resources.displayMetrics.heightPixels * 0.65).toInt() }
         compose.waitUntil(10_000) {
-            var minimumHeight = 0
-            scenario.onActivity { activity ->
-                if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                    minimumHeight = (activity.resources.displayMetrics.heightPixels * 0.65).toInt()
-                }
-            }
-            minimumHeight > 0 && video.fetchSemanticsNode().boundsInWindow.run { width > height && height >= minimumHeight }
+            video.fetchSemanticsNode().boundsInWindow.run { width > height && height >= minimumHeight }
         }
         compose.onNodeWithText(context.getString(R.string.more)).assertIsDisplayed().performClick()
         val changeTarget = context.getString(R.string.change_target)
@@ -212,16 +203,13 @@ class VideoActivityRotationTest {
         val portraitMark = findVisibleMark(scenario, video).center
         val portraitBounds = video.fetchSemanticsNode().boundsInWindow
         val portrait = centeredSourcePoint(portraitMark, portraitBounds)
-        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
         var landscape: PointF? = null
         var center: PointF? = null
         var previousBounds: Rect? = null
         var stableSince = 0L
         try {
             compose.waitUntil(10_000) {
-                var rotated = false
-                scenario.onActivity { rotated = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                if (!rotated) return@waitUntil false
                 val bounds = video.fetchSemanticsNode().boundsInWindow
                 val mark = if (bounds != portraitBounds) findMark(scenario, bounds)?.center else null
                 val previousMark = landscape
@@ -365,22 +353,13 @@ class VideoActivityRotationTest {
         }
         ActivityScenario.launch(VideoActivity::class.java).use { scenario ->
             try {
-                compose.withRestoredOrientation(scenario) {
+                compose.withRestoredOrientation {
                     scenario.onActivity { activity ->
                         original = activity
                         activity.application.registerActivityLifecycleCallbacks(callbacks)
-                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                    var landscape = false
-                    while (!landscape && System.nanoTime() < deadline) {
-                        scenario.onActivity { activity ->
-                            assertSame(original, activity)
-                            landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                        }
-                        if (!landscape) Thread.sleep(50)
-                    }
-                    assertTrue("Landscape configuration was not applied", landscape)
+                    compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
+                    scenario.onActivity { assertSame(original, it) }
                     assertEquals(0, stops.get())
                 }
             } finally {

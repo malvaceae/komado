@@ -1,7 +1,6 @@
 package me.mallows.komado
 
 import android.Manifest
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,7 +54,7 @@ class NetworkPermissionRotationTest {
         monitor.addLifecycleCallback(callback)
         try {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-                compose.withRestoredOrientation(scenario) {
+                compose.withRestoredOrientation {
                     lateinit var original: ComponentActivity
                     scenario.onActivity {
                         original = it
@@ -64,9 +63,9 @@ class NetworkPermissionRotationTest {
                             network.replacingHostId = id
                             network.pair(requestPermission = Manifest.permission.ACCESS_LOCAL_NETWORK)
                         } else network.connect(id, requestPermission = Manifest.permission.ACCESS_LOCAL_NETWORK)
-                        it.requestedOrientation = if (it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }
+                    val landscape = original.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    compose.rotateTo(scenario, if (landscape) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE)
                     compose.waitUntil(10_000) { original.isDestroyed }
                     scenario.onActivity {
                         assertNotSame(original, it)

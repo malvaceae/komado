@@ -2,7 +2,6 @@ package me.mallows.komado
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.SystemClock
@@ -171,19 +170,12 @@ class VideoActivityFullscreenTest {
 
     @Test fun fullscreenExpandsVideoAndCanBeExitedAfterRotation() {
         withVideoSession { scenario, _ ->
-            compose.withRestoredOrientation(scenario) {
+            compose.withRestoredOrientation {
                 val normalHeight = video.fetchSemanticsNode().boundsInWindow.height
                 enterFullscreen()
                 compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
                 compose.waitUntil(10_000) { video.fetchSemanticsNode().boundsInWindow.height > normalHeight }
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                compose.waitUntil(10_000) {
-                    var landscape = false
-                    scenario.onActivity {
-                        landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                    }
-                    landscape
-                }
+                compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
                 textNode(R.string.exit_fullscreen).assertIsDisplayed()
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 textNode(R.string.more).assertIsDisplayed()
@@ -292,7 +284,7 @@ class VideoActivityFullscreenTest {
     @Test fun fullscreenKeepsKeyboardAndShortcutsAvailableAfterRotation() {
         val control = CompletableFuture<DataChannel>()
         withVideoSession(onChannel = { control.complete(it) }) { scenario, _ ->
-            compose.withRestoredOrientation(scenario) {
+            compose.withRestoredOrientation {
                 val channel = control.get(10, TimeUnit.SECONDS)
                 fun keyboardVisible(): Boolean {
                     var visible = false
@@ -338,7 +330,7 @@ class VideoActivityFullscreenTest {
                 }
                 enterFullscreen()
                 useKeyboard()
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
                 compose.waitUntil(10_000) {
                     var landscape = false
                     scenario.onActivity {
@@ -385,16 +377,11 @@ class VideoActivityFullscreenTest {
     @Test fun lostTargetExitsFullscreenBeforeChoosingAnotherWindow() {
         val replacement = WindowInfo(7, 320, 240, "Editor", "Replacement document", true, 42)
         withVideoSession(windowAfterRemoval = replacement) { scenario, removeTarget ->
-            compose.withRestoredOrientation(scenario) {
+            compose.withRestoredOrientation {
                 compose.waitUntil(5_000) { keepsScreenOn(scenario) }
                 enterFullscreen()
                 assertTrue(keepsScreenOn(scenario))
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                compose.waitUntil(10_000) {
-                    var landscape = false
-                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                    landscape
-                }
+                compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
                 compose.waitUntil(10_000) { systemBarsMatch(scenario, visible = false) }
                 removeTarget.countDown()
                 val window = hasText(replacement.title)
@@ -483,9 +470,9 @@ class VideoActivityFullscreenTest {
         }
     }
 
-    @Test fun hostStoppingSharingDismissesTheMenuAndOffersReturnToMacs() {
+    @Test fun hostStoppingSharingDismissesTheMenuAndOffersReturnToMacs() = compose.withRestoredOrientation {
         withVideoSession(endNotice = SignalMessage.SessionEnded(HostSessionEndReason.HOST_STOPPED)) { scenario, disconnect ->
-            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
             val back = hasText(context.getString(R.string.back))
             compose.waitUntil(10_000) {
                 compose.onAllNodes(back).fetchSemanticsNodes().isNotEmpty() &&
@@ -534,13 +521,8 @@ class VideoActivityFullscreenTest {
             compose.onNode(permission).assertIsDisplayed()
             textNode(R.string.retry_view_only).assertIsDisplayed()
             textNode(R.string.retry_control).assertIsDisplayed()
-            compose.withRestoredOrientation(scenario) {
-                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                compose.waitUntil(10_000) {
-                    var landscape = false
-                    scenario.onActivity { landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-                    landscape
-                }
+            compose.withRestoredOrientation {
+                compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
                 compose.onNode(warning).assertIsDisplayed()
                 compose.onNode(permission).assertIsDisplayed()
                 textNode(R.string.retry_view_only).assertIsDisplayed()

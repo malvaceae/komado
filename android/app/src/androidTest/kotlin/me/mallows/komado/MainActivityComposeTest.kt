@@ -1,6 +1,5 @@
 package me.mallows.komado
 
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -76,9 +75,8 @@ class MainActivityComposeTest {
 
     @Test fun addMacRemainsVisibleInLandscape() {
         val activity = compose.activity
-        compose.withRestoredOrientation(compose.activityRule.scenario) {
-            compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        compose.withRestoredOrientation {
+            compose.rotateTo(compose.activityRule.scenario, Configuration.ORIENTATION_LANDSCAPE)
             compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsDisplayed()
         }
     }
@@ -154,19 +152,15 @@ class MainActivityComposeTest {
         key.getOrCreatePublicKeyDER()
         otherKey.getOrCreatePublicKeyDER()
         scenario.recreate()
-        compose.withRestoredOrientation(scenario) {
-            fun rotateTo(request: Int, orientation: Int) {
-                scenario.onActivity { it.requestedOrientation = request }
-                compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
-            }
+        compose.withRestoredOrientation {
             fun remove() = compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
                 .performScrollTo().performClick()
             val settings = compose.onNode(hasText(activity.getString(R.string.host_settings)) and hasAnyAncestor(isDialog()))
             val confirmation = compose.onNodeWithText(activity.getString(R.string.remove_registration_message, name))
 
-            rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            compose.rotateTo(scenario, Configuration.ORIENTATION_PORTRAIT)
             compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
-            rotateTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
             settings.assertIsDisplayed()
             compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
@@ -177,7 +171,7 @@ class MainActivityComposeTest {
             val layouts = mutableListOf<TextLayoutResult>()
             confirmation.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertFalse(layouts.single().hasVisualOverflow)
-            rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            compose.rotateTo(scenario, Configuration.ORIENTATION_PORTRAIT)
             compose.onNodeWithText(activity.getString(R.string.remove_registration_title)).assertIsDisplayed()
             confirmation.assertIsDisplayed()
             compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
@@ -294,15 +288,14 @@ class MainActivityComposeTest {
             }
             try {
                 val invitation = PairingInvitation(name, "127.0.0.1", server.listener.localPort, server.fingerprint.hex(), token.hex())
-                compose.withRestoredOrientation(scenario) {
+                compose.withRestoredOrientation {
                     scenario.onActivity {
                         androidx.lifecycle.ViewModelProvider(it)[MacRegistration::class.java].start(invitation)
                     }
                     assertTrue(authenticated.await(8, TimeUnit.SECONDS))
                     val add = compose.onNodeWithText(activity.getString(R.string.add_host))
                     add.assertIsNotEnabled()
-                    scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-                    compose.waitUntil(7_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
                     assertTrue(HostStore(activity).snapshot().hosts.none { it.pairing.deviceID == deviceID.toString() })
                     add.assertIsNotEnabled()
                     val progress = compose.onNodeWithText(activity.getString(R.string.pairing_in_progress))
@@ -332,9 +325,8 @@ class MainActivityComposeTest {
         val scenario = compose.activityRule.scenario
         val before = HostStore(activity).snapshot().hosts.map { it.id }.toSet()
         val invitation = PairingInvitation("Test Mac", "127.0.0.1", 1, "A".repeat(64), "B".repeat(64))
-        compose.withRestoredOrientation(scenario) {
-            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        compose.withRestoredOrientation {
+            compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
             scenario.onActivity {
                 androidx.lifecycle.ViewModelProvider(it)[MacRegistration::class.java].start(invitation)
             }

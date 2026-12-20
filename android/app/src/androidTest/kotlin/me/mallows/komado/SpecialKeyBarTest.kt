@@ -1,7 +1,6 @@
 package me.mallows.komado
 
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -205,7 +204,10 @@ class SpecialKeyBarTest {
         }
     }
 
-    private fun withVideo(landscape: Boolean, verify: (ActivityScenario<VideoActivity>, DataChannel) -> Unit) {
+    private fun withVideo(
+        landscape: Boolean,
+        verify: (ActivityScenario<VideoActivity>, DataChannel) -> Unit,
+    ) = compose.withRestoredOrientation {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UUID.randomUUID()
@@ -242,16 +244,7 @@ class SpecialKeyBarTest {
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-                    scenario.onActivity {
-                        it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    }
-                    compose.waitUntil(10_000) {
-                        var orientationApplied = false
-                        scenario.onActivity {
-                            orientationApplied = it.resources.configuration.orientation == orientation
-                        }
-                        orientationApplied
-                    }
+                    compose.rotateTo(scenario, orientation)
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
                     compose.waitUntil(15_000) { compose.onAllNodes(hasText("Document")).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("Document").performClick()

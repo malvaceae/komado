@@ -1,7 +1,6 @@
 package me.mallows.komado
 
 import android.Manifest
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.ParcelFileDescriptor
 import android.view.View
@@ -28,16 +27,14 @@ class PairingScannerComposeTest {
 
     @Test fun landscapeKeepsCameraBesideTheControls() = checkPreviewAndCancel(landscape = true)
 
-    private fun checkPreviewAndCancel(landscape: Boolean) {
+    private fun checkPreviewAndCancel(landscape: Boolean) = compose.withRestoredOrientation {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val permission = instrumentation.uiAutomation.executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
         ParcelFileDescriptor.AutoCloseInputStream(permission).use { it.readBytes() }
         ActivityScenario.launch(PairingScannerActivity::class.java).use { scenario ->
-            scenario.onActivity {
-                it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
             val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            compose.rotateTo(scenario, orientation)
             val cameraLocation = IntArray(2)
             var cameraWidth = 0
             compose.waitUntil(20_000) {
