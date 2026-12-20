@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -147,6 +148,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         windowQuery = (savedInstanceState?.getString(WINDOW_QUERY) ?: intent.getStringExtra(WINDOW_QUERY)).orEmpty()
         controlMode = intent.getBooleanExtra(CONTROL_MODE, false)
@@ -563,7 +565,6 @@ class VideoActivity : ComponentActivity() {
         } else null
         setContent {
             SelectionTheme {
-                BackHandler { finish() }
                 val failedWindow = target.failedWindow?.let { failed -> picker.windows.firstOrNull { it.isSameWindow(failed) } }
                 val notice = when {
                     retry != null -> target.notice.takeIf {
