@@ -143,15 +143,23 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
 
     func testOpeningAndClosingAnOverflowingMenuOnlyRevisesPointerCoordinates() throws {
         let frame = CGSize(width: 1728, height: 1186)
-        func mapping(height: CGFloat) throws -> CaptureFrameMapping {
+        func mapping(width: CGFloat = 970, height: CGFloat) throws -> CaptureFrameMapping {
             let scale = frame.height / height
             return try XCTUnwrap(CaptureFrameMapping(frameSize: frame, contentRect:
-                CGRect(x: 0, y: 0, width: 970 * scale, height: frame.height), pixelsPerSourcePoint: scale))
+                CGRect(x: 0, y: 0, width: width * scale, height: frame.height), pixelsPerSourcePoint: scale))
         }
         let parent = try mapping(height: 666)
+        let preview = try mapping(width: 971, height: 667)
         let menu = try mapping(height: 745)
         var layout = CaptureLayout()
         layout.update(parent)
+        for next in [preview, parent] {
+            layout.update(next, windowSizeUnchanged: true)
+            layout.update(next)
+            XCTAssertEqual(layout.current, next)
+            XCTAssertNil(layout.pointerLayout)
+            XCTAssertFalse(layout.changed)
+        }
         for (index, next) in [menu, parent, menu, parent].enumerated() {
             layout.update(next, windowSizeUnchanged: true)
             layout.update(next)
@@ -159,7 +167,7 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
             XCTAssertEqual(layout.pointerLayout, PointerLayout(revision: UInt64(index + 2), width: 1728, height: 1186))
             XCTAssertFalse(layout.changed)
         }
-        layout.update(try mapping(height: 800))
+        layout.update(preview)
         XCTAssertTrue(layout.changed)
     }
 

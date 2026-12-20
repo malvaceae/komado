@@ -34,11 +34,13 @@ public struct CaptureFrameMapping: Equatable, Sendable {
                        y: (point.y - content.minY) / content.height)
     }
 
-    public func hasSameCoordinates(as other: Self) -> Bool {
+    public func hasSameCoordinates(as other: Self, windowSizeUnchanged: Bool = false) -> Bool {
         if self == other { return true }
+        // リンク先の表示などが1ポイントだけはみ出しても、映像上の端の移動が1ポイント未満なら操作を続けられる。
+        let tolerance: CGFloat = windowSizeUnchanged ? 1 : 0
         guard frame == other.frame, let size = sourceSize, let previous = other.sourceSize,
-              size.width.rounded() == previous.width.rounded(),
-              size.height.rounded() == previous.height.rounded() else { return false }
+              abs(size.width.rounded() - previous.width.rounded()) <= tolerance,
+              abs(size.height.rounded() - previous.height.rounded()) <= tolerance else { return false }
         // 同じ収録範囲でも、ディスプレイとウインドウの収録では端数の画素を置く側が異なる。
         let dx = max(abs(content.minX - other.content.minX), abs(content.maxX - other.content.maxX))
         let dy = max(abs(content.minY - other.content.minY), abs(content.maxY - other.content.maxY))

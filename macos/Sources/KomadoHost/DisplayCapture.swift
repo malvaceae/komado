@@ -449,9 +449,10 @@ struct CaptureLayout {
                size.height.rounded() != expectedSourceSize.height.rounded() { return false }
         }
         if releaseOnMatch, mapping != nil { expectedSourceSize = nil }
+        if current == mapping { return true }
         current = mapping
         guard let mapping else { return true }
-        let moved = initial.map { !mapping.hasSameCoordinates(as: $0) } ?? false
+        let moved = initial.map { !mapping.hasSameCoordinates(as: $0, windowSizeUnchanged: windowSizeUnchanged) } ?? false
         // メニューやシートの開閉だけでも収録範囲は変わる。親が同じ大きさなら座標だけを更新する。
         if changingCoordinates || (moved && windowSizeUnchanged) {
             changingCoordinates = false
