@@ -83,15 +83,19 @@ private struct HostMenu: View {
         if model.canRetryListening {
             Button("再試行") { Task { await model.start() } }.disabled(model.busy)
         }
-        if model.running || model.restoreListening {
-            if model.connectedDevice != nil {
-                Button("端末を切断") { Task { await model.disconnectDevice() } }
-            }
-            Button("接続の受付をオフにする") { Task { await model.stop() } }
+        Divider()
+        Toggle("接続を受け付ける", isOn: model.listeningBinding)
+            .disabled(model.busy)
+        if model.connectedDevice != nil {
+            Toggle(model.audioSharingTitle, isOn: $model.allowAudioSharing)
+            Toggle("クリップボードを共有", isOn: $model.allowClipboardSharing)
+            Toggle("クリップボードを自動同期", isOn: $model.allowClipboardAutomatic)
+                .disabled(!model.allowClipboardSharing)
+            Button("端末を切断") { Task { await model.disconnectDevice() } }
         }
         Divider()
         OpenSettingsButton()
-        Button("終了") { NSApp.terminate(nil) }
+        Button("Komadoを終了") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
@@ -109,6 +113,20 @@ private struct HostMenuLabel: View {
 }
 
 private extension HostModel {
+    var listeningBinding: Binding<Bool> {
+        Binding(get: { self.running || self.restoreListening }, set: { enabled in
+            Task {
+                if enabled { await self.start() }
+                else { await self.stop() }
+            }
+        })
+    }
+
+    var audioSharingTitle: String {
+        guard sharingScreen else { return "音声を共有" }
+        return sharingApplication || sharingWindow ? "アプリの音声を共有" : "システム音声を共有"
+    }
+
     var connectionStatus: String {
         if connectedDevice != nil { return "端末と接続中" }
         switch listenerState {
@@ -236,14 +254,7 @@ private struct HostView: View {
                         }
                     }
                     Spacer()
-                    Toggle("接続を受け付ける", isOn: Binding(
-                        get: { model.running || model.restoreListening },
-                        set: { enabled in
-                            Task {
-                                if enabled { await model.start() }
-                                else { await model.stop() }
-                            }
-                        }))
+                    Toggle("接続を受け付ける", isOn: model.listeningBinding)
                     .toggleStyle(.switch)
                     .disabled(model.busy)
                 }
@@ -264,7 +275,7 @@ private struct HostView: View {
                     }
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
-                            switchRow(audioSharingTitle, isOn: $model.allowAudioSharing)
+                            switchRow(model.audioSharingTitle, isOn: $model.allowAudioSharing)
                             if model.sharingWindow {
                                 Text("同じアプリのほかのウインドウの音声も含みます。")
                                     .font(.caption).foregroundStyle(.secondary)
@@ -372,11 +383,6 @@ private struct HostView: View {
                 }
             }
         }
-    }
-
-    private var audioSharingTitle: String {
-        guard model.sharingScreen else { return "音声を共有" }
-        return model.sharingApplication || model.sharingWindow ? "アプリの音声を共有" : "システム音声を共有"
     }
 
     private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
