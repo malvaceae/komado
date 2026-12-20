@@ -117,6 +117,19 @@ actor SignalingSession {
         await onClosed()
     }
 
+    private func rejectUnsupportedProtocol() async {
+        guard !closed, let data = try? SignalFrame.encode(SignalMessage.protocolUnsupported(SignalMessage.protocolVersion).encode()) else {
+            await close()
+            return
+        }
+        await withCheckedContinuation { continuation in
+            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                continuation.resume()
+            })
+        }
+        await close()
+    }
+
     private func checkSession() async -> Bool {
         guard !closed else { return false }
         guard await sessionActive() else {
@@ -248,7 +261,11 @@ actor SignalingSession {
                     if complete { await close() } else { receive() }
                     return
                 }
-                let message = try SignalMessage.decode(frame)
+                let message: SignalMessage
+                do { message = try SignalMessage.decode(frame) } catch SignalMessage.MessageError.unsupported {
+                    await rejectUnsupportedProtocol()
+                    return
+                }
                 if let device {
                     guard await checkSession() else { return }
                     if watchingWindows {

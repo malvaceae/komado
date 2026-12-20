@@ -105,14 +105,20 @@ public enum SignalMessage: Equatable, Sendable {
     case resumeDenied
     case offer(String)
     case answer(String)
+    case protocolUnsupported(UInt16)
 
-    public enum MessageError: Error, Equatable { case invalid }
+    public static let protocolVersion: UInt16 = 1
+
+    public enum MessageError: Error, Equatable { case invalid, unsupported }
 
     public static func decode(_ payload: Data) throws -> SignalMessage {
         guard (1...SignalFrame.maximumPayload).contains(payload.count),
               !hasTrailingComma(payload),
-              let fields = (try? JSONSerialization.jsonObject(with: payload)) as? [String],
-              fields.count >= 2, fields[0] == "1" else { throw MessageError.invalid }
+              let values = (try? JSONSerialization.jsonObject(with: payload)) as? [Any],
+              let version = values.first as? String else { throw MessageError.invalid }
+        // 版の異なる相手には、両端の版を問わず同じ形式の応答で更新が必要なことを伝える。
+        if version != "1", parseVersion(version) != nil { throw MessageError.unsupported }
+        guard let fields = values as? [String], fields.count >= 2, version == "1" else { throw MessageError.invalid }
         switch fields[1] {
         case "pair":
             guard fields.count == 5, validName(fields[2]),
@@ -264,8 +270,12 @@ public enum SignalMessage: Equatable, Sendable {
             guard fields.count == 2 else { throw MessageError.invalid }
             return .sessionInactive
         case "session.ended":
-            guard fields.count == 3, let reason = HostSessionEndReason(rawValue: fields[2]) else { throw MessageError.invalid }
+            guard fields.count == 3 else { throw MessageError.invalid }
+            guard let reason = HostSessionEndReason(rawValue: fields[2]) else { throw MessageError.unsupported }
             return .sessionEnded(reason)
+        case "protocol.unsupported":
+            guard fields.count == 3, let version = parseVersion(fields[2]) else { throw MessageError.invalid }
+            return .protocolUnsupported(version)
         case "target.unavailable":
             guard fields.count == 2 else { throw MessageError.invalid }
             return .targetUnavailable
@@ -297,7 +307,7 @@ public enum SignalMessage: Equatable, Sendable {
             guard fields.count == 3, validSDP(fields[2]) else { throw MessageError.invalid }
             return .answer(fields[2])
         default:
-            throw MessageError.invalid
+            throw MessageError.unsupported
         }
     }
 
@@ -393,6 +403,9 @@ public enum SignalMessage: Equatable, Sendable {
         case let .answer(sdp):
             guard Self.validSDP(sdp) else { throw MessageError.invalid }
             fields = ["1", "answer", sdp]
+        case let .protocolUnsupported(version):
+            guard version > 0, version < 1_000 else { throw MessageError.invalid }
+            fields = ["1", "protocol.unsupported", String(version)]
         }
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes])
         guard try Self.decode(data) == self else { throw MessageError.invalid }
@@ -444,6 +457,11 @@ public enum SignalMessage: Equatable, Sendable {
             }
         }
         return false
+    }
+
+    private static func parseVersion(_ string: String) -> UInt16? {
+        guard (1...3).contains(string.utf8.count), string.first != "0", string.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return UInt16(string)
     }
 
     private static func parseUUID(_ string: String) -> UUID? {

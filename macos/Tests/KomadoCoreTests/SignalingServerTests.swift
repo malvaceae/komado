@@ -300,6 +300,53 @@ final class SignalingServerTests: XCTestCase {
         await server.stop()
     }
 
+    func testOtherProtocolVersionReceivesUpdateNotice() async throws {
+        let box = ServerTestBox(), pathReady = expectation(description: "network path")
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            if box.setInterface(path.availableInterfaces.first { $0.type == .wifi || $0.type == .wiredEthernet }) {
+                pathReady.fulfill()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global())
+        defer { monitor.cancel() }
+        await fulfillment(of: [pathReady], timeout: 10)
+        guard let interface = box.getInterface(),
+              let address = try ListenerAccess.addresses(on: interface).first(where: { if case .ipv4 = $0 { return true }; return false }) else {
+            throw XCTSkip("No active local IPv4 interface")
+        }
+        let registry = try makePairingStore()
+        let identity = try XCTUnwrap(registry.open(createIfMissing: false))
+        let server = try SignalingServer.create(identity: identity,
+            bindings: [ListenerBinding(scope: .localLink, interface: interface, address: address)],
+            port: .any, pairing: PairingCoordinator(registry: registry, now: { .zero }),
+            authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }),
+            sessionActive: { box.sessionActive }) { event in
+                if case let .listenersChanged(_, endpoints, _) = event { box.setEndpoints(endpoints) }
+            }
+        try await server.start()
+        do {
+            try await waitForEndpoints(box, count: 1)
+            let port = try XCTUnwrap(box.getEndpoints().first?.port).asPort()
+            for payload in [#"["2","hello",{"client":2}]"#, #"["1","future.message"]"#] {
+                let peer = ServerTestPeer(host: address, port: port, fingerprint: identity.fingerprintSHA256)
+                defer { peer.connection.cancel() }
+                try await peer.start()
+                try await peer.sendRaw(try SignalFrame.encode(Data(payload.utf8)))
+                let reply = try await peer.receive()
+                XCTAssertEqual(reply, .protocolUnsupported(SignalMessage.protocolVersion))
+                do {
+                    _ = try await peer.receive()
+                    XCTFail("The connection stayed open after the update notice")
+                } catch {}
+            }
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
     func testThirdUnauthenticatedConnectionFromTheSameSourceIsRefused() async throws {
         let box = ServerTestBox(), pathReady = expectation(description: "network path")
         let monitor = NWPathMonitor()

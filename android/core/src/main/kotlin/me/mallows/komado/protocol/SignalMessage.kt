@@ -72,13 +72,24 @@ sealed interface SignalMessage {
     data object ResumeDenied : SignalMessage
     data class Offer(val sdp: String) : SignalMessage
     data class Answer(val sdp: String) : SignalMessage
+    data class ProtocolUnsupported(val version: Int) : SignalMessage
+
+    companion object {
+        const val PROTOCOL_VERSION = 1
+    }
 }
 
 object SignalMessageCodec {
     class MessageException : Exception("Invalid signaling message")
+    // 版の異なる相手から届いた、または相手が新しい版で追加した値を含むメッセージ。
+    class UnsupportedMessageException : Exception("Unsupported signaling message")
 
     fun decode(payload: ByteArray): SignalMessage {
-        val fields = MessageFields.decode(payload, null, 2..258, SignalFrame.MAXIMUM_PAYLOAD) ?: throw MessageException()
+        val fields = MessageFields.decode(payload, null, 2..258, SignalFrame.MAXIMUM_PAYLOAD) ?: run {
+            val version = MessageFields.version(payload, SignalFrame.MAXIMUM_PAYLOAD)
+            if (version != null && version != "1" && parseVersion(version) != null) throw UnsupportedMessageException()
+            throw MessageException()
+        }
         try {
             return when (fields[1]) {
                 "pair" -> {
@@ -246,8 +257,12 @@ object SignalMessageCodec {
                 }
                 "session.ended" -> {
                     if (fields.size != 3) throw MessageException()
-                    val reason = HostSessionEndReason.entries.firstOrNull { it.wireName == fields[2] } ?: throw MessageException()
+                    val reason = HostSessionEndReason.entries.firstOrNull { it.wireName == fields[2] } ?: throw UnsupportedMessageException()
                     SignalMessage.SessionEnded(reason)
+                }
+                "protocol.unsupported" -> {
+                    if (fields.size != 3) throw MessageException()
+                    SignalMessage.ProtocolUnsupported(parseVersion(fields[2]) ?: throw MessageException())
                 }
                 "target.unavailable" -> {
                     if (fields.size != 2) throw MessageException()
@@ -289,12 +304,17 @@ object SignalMessageCodec {
                     if (fields.size != 3 || !validSDP(fields[2])) throw MessageException()
                     SignalMessage.Answer(fields[2])
                 }
-                else -> throw MessageException()
+                else -> throw UnsupportedMessageException()
             }
+        } catch (error: UnsupportedMessageException) {
+            throw error
         } catch (_: Exception) {
             throw MessageException()
         }
     }
+
+    private fun parseVersion(value: String): Int? =
+        MessageFields.integer(value, 1L..999L)?.toInt()
 
     fun encode(message: SignalMessage): ByteArray {
         fun b64(data: ByteArray) = Base64.getEncoder().encodeToString(data)
@@ -381,6 +401,10 @@ object SignalMessageCodec {
             is SignalMessage.Answer -> {
                 if (!validSDP(message.sdp)) throw MessageException()
                 listOf("1", "answer", message.sdp)
+            }
+            is SignalMessage.ProtocolUnsupported -> {
+                if (message.version !in 1..999) throw MessageException()
+                listOf("1", "protocol.unsupported", message.version.toString())
             }
         }
         return MessageFields.encode(fields).also { decode(it) }

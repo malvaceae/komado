@@ -16,7 +16,16 @@ final class SignalMessageTests: XCTestCase {
             XCTAssertEqual(try SignalMessage.decode(message.encode()), message)
         }
         for (index, value) in invalid.enumerated() {
-            XCTAssertThrowsError(try SignalMessage.decode(Data(value.utf8)), "Invalid fixture \(index)")
+            XCTAssertThrowsError(try SignalMessage.decode(Data(value.utf8)), "Invalid fixture \(index)") {
+                XCTAssertEqual($0 as? SignalMessage.MessageError, .invalid, "Invalid fixture \(index)")
+            }
+        }
+        let unsupported = try XCTUnwrap(fixture["unsupported"])
+        XCTAssertFalse(unsupported.isEmpty)
+        for (index, value) in unsupported.enumerated() {
+            XCTAssertThrowsError(try SignalMessage.decode(Data(value.utf8)), "Unsupported fixture \(index)") {
+                XCTAssertEqual($0 as? SignalMessage.MessageError, .unsupported, "Unsupported fixture \(index)")
+            }
         }
     }
 

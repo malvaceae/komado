@@ -23,6 +23,13 @@ class SignalMessageTest {
                 SignalMessageCodec.decode(invalid[i].asString.toByteArray(Charsets.UTF_8))
             }
         }
+        val unsupported = fixture.getAsJsonArray("unsupported")
+        assertTrue(unsupported.size() > 0)
+        for (i in 0 until unsupported.size()) {
+            assertThrows("Unsupported fixture $i", SignalMessageCodec.UnsupportedMessageException::class.java) {
+                SignalMessageCodec.decode(unsupported[i].asString.toByteArray(Charsets.UTF_8))
+            }
+        }
     }
 
     @Test fun rejectsInvalidValuesAtEncodingAndMalformedBytes() {

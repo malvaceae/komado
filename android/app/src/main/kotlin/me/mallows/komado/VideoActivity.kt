@@ -32,6 +32,7 @@ import androidx.compose.ui.keepScreenOn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.network.DeviceAuthenticationRejected
+import me.mallows.komado.network.HostProtocolMismatchException
 import me.mallows.komado.network.HostCatalogUnavailableException
 import me.mallows.komado.network.HostPermissionException
 import me.mallows.komado.network.HostSessionEndedException
@@ -1112,6 +1113,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun failureStatus(error: Throwable, fallback: Int): Int = when (error) {
         is HostSessionInactiveException -> R.string.mac_session_inactive
+        is HostProtocolMismatchException -> if (error.macNeedsUpdate) R.string.mac_update_required else R.string.android_update_required
         is HostSessionEndedException -> when (error.reason) {
             HostSessionEndReason.HOST_STOPPED -> R.string.mac_sharing_stopped
             HostSessionEndReason.CAPTURE_FAILED -> R.string.mac_capture_failed
@@ -1138,7 +1140,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
         val reason = (error as? HostSessionEndedException)?.reason
-        val stoppedByHost = reason == HostSessionEndReason.HOST_STOPPED
+        val stoppedByHost = reason == HostSessionEndReason.HOST_STOPPED || error is HostProtocolMismatchException
         if (error is HostPermissionException || error is HostSessionInactiveException ||
             reason == HostSessionEndReason.CAPTURE_FAILED || reason == HostSessionEndReason.DISPLAY_SLEEP) {
             recoveryTarget = targetState?.resumableSelection
@@ -1357,7 +1359,8 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun connectionAttemptFailed(error: Exception) {
-        if (error is HostSessionEndedException || error is HostPermissionException || error is HostSessionInactiveException) {
+        if (error is HostSessionEndedException || error is HostPermissionException || error is HostSessionInactiveException ||
+            error is HostProtocolMismatchException) {
             stopAfterFailure(error)
             return
         }

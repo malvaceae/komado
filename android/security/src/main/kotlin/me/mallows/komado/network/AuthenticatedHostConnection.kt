@@ -39,6 +39,7 @@ class HostSessionInactiveException : IOException("Host user session is inactive"
 class HostPermissionException(val permission: HostPermission) : IOException("Permission required on host")
 class HostSessionEndedException(val reason: HostSessionEndReason) : IOException("Host ended the session")
 class HostCatalogUnavailableException : IOException("The host could not retrieve capture sources")
+class HostProtocolMismatchException(val macNeedsUpdate: Boolean) : IOException("The host uses another protocol version")
 
 class AuthenticatedHostConnection private constructor(
     private val socket: SSLSocket,
@@ -746,7 +747,13 @@ class AuthenticatedHostConnection private constructor(
             if (idle) socket.soTimeout = HANDSHAKE_TIMEOUT_SECONDS.toInt() * 1000
             val payload = try { SignalFrame.read(socket.inputStream, first) }
             finally { if (idle && !socket.isClosed) socket.soTimeout = 0 }
-            return SignalMessageCodec.decode(payload).also {
+            val message = try { SignalMessageCodec.decode(payload) } catch (_: SignalMessageCodec.UnsupportedMessageException) {
+                throw HostProtocolMismatchException(macNeedsUpdate = false)
+            }
+            return message.also {
+                if (it is SignalMessage.ProtocolUnsupported) {
+                    throw HostProtocolMismatchException(macNeedsUpdate = it.version <= SignalMessage.PROTOCOL_VERSION)
+                }
                 if (it is SignalMessage.PermissionRequired) throw HostPermissionException(it.permission)
                 if (it == SignalMessage.SessionInactive) throw HostSessionInactiveException()
                 if (it is SignalMessage.SessionEnded) throw HostSessionEndedException(it.reason)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.mallows.komado.network.DeviceAuthenticationRejected
+import me.mallows.komado.network.HostProtocolMismatchException
 import me.mallows.komado.network.PairingConnectionUnavailable
 import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.security.DeviceSigningKey
@@ -22,6 +23,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
     enum class State {
         CONFIRM_REPLACEMENT, REGISTERING, UNCONFIRMED, REGISTERED, ALREADY_REGISTERED,
         NETWORK_PERMISSION_REQUIRED, CONNECTION_UNAVAILABLE, VERIFICATION_FAILED, FAILED,
+        MAC_UPDATE_REQUIRED, ANDROID_UPDATE_REQUIRED,
         REMOVING, REMOVED, REMOVE_FAILED
     }
 
@@ -94,6 +96,8 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
             true
         } catch (_: DeviceAuthenticationRejected) {
             false
+        } catch (error: HostProtocolMismatchException) {
+            return error.updateState
         } catch (error: Exception) {
             return when {
                 error.isConnectionFailure() -> connectionUnavailable()
@@ -103,6 +107,9 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         val result = complete(host, accepted)
         return if (result == State.UNCONFIRMED) State.VERIFICATION_FAILED else result
     }
+
+    private val HostProtocolMismatchException.updateState
+        get() = if (macNeedsUpdate) State.MAC_UPDATE_REQUIRED else State.ANDROID_UPDATE_REQUIRED
 
     private fun connectionUnavailable() =
         if (app.needsLocalNetworkPermission()) State.NETWORK_PERMISSION_REQUIRED else State.CONNECTION_UNAVAILABLE
@@ -182,6 +189,8 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
             return complete(staged ?: return State.FAILED, accepted = false)
         } catch (_: PairingConnectionUnavailable) {
             return connectionUnavailable()
+        } catch (error: HostProtocolMismatchException) {
+            return if (staged != null) State.UNCONFIRMED else error.updateState
         } catch (_: Exception) {
             return if (staged != null) State.UNCONFIRMED else State.FAILED
         } finally {

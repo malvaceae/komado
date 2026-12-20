@@ -281,11 +281,14 @@ class MainActivity : ComponentActivity() {
         }
         if (registrationState == MacRegistration.State.NETWORK_PERMISSION_REQUIRED ||
             registrationState == MacRegistration.State.CONNECTION_UNAVAILABLE ||
-            registrationState == MacRegistration.State.VERIFICATION_FAILED || registrationState == MacRegistration.State.FAILED) {
+            registrationState == MacRegistration.State.VERIFICATION_FAILED || registrationState == MacRegistration.State.FAILED ||
+            registrationState == MacRegistration.State.MAC_UPDATE_REQUIRED || registrationState == MacRegistration.State.ANDROID_UPDATE_REQUIRED) {
             val (message, actionLabel) = when (registrationState) {
                 MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> R.string.pairing_network_failed_message to R.string.open_app_settings
                 MacRegistration.State.CONNECTION_UNAVAILABLE -> R.string.pairing_connection_unavailable to R.string.retry_connection
                 MacRegistration.State.VERIFICATION_FAILED -> R.string.verification_failed to R.string.retry_connection
+                MacRegistration.State.MAC_UPDATE_REQUIRED -> R.string.mac_update_required to R.string.close_dialog
+                MacRegistration.State.ANDROID_UPDATE_REQUIRED -> R.string.android_update_required to R.string.close_dialog
                 else -> R.string.pair_failed to R.string.scan_title
             }
             AlertDialog(
@@ -296,6 +299,7 @@ class MainActivity : ComponentActivity() {
                     when (registrationState) {
                         MacRegistration.State.NETWORK_PERMISSION_REQUIRED -> pairingSettings.launch(appSettingsIntent())
                         MacRegistration.State.CONNECTION_UNAVAILABLE, MacRegistration.State.VERIFICATION_FAILED -> registration.retry()
+                        MacRegistration.State.MAC_UPDATE_REQUIRED, MacRegistration.State.ANDROID_UPDATE_REQUIRED -> registration.acknowledgeResult()
                         else -> {
                             registration.acknowledgeResult()
                             openScanner(network.replacingHostId)
@@ -304,7 +308,9 @@ class MainActivity : ComponentActivity() {
                 }) {
                     Text(stringResource(actionLabel))
                 } },
-                dismissButton = { TextButton(onClick = registration::acknowledgeResult) { Text(stringResource(R.string.cancel)) } },
+                dismissButton = if (actionLabel == R.string.close_dialog) null else {
+                    { TextButton(onClick = registration::acknowledgeResult) { Text(stringResource(R.string.cancel)) } }
+                },
                 modifier = dialogModifier,
                 properties = dialogProperties,
             )

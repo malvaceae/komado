@@ -20,6 +20,7 @@ import me.mallows.komado.protocol.TestHost
 import me.mallows.komado.protocol.PointerClick
 import me.mallows.komado.protocol.ApplicationInfo
 import me.mallows.komado.protocol.HostSessionEndReason
+import me.mallows.komado.protocol.SignalFrame
 import me.mallows.komado.protocol.SignalMessage
 import me.mallows.komado.security.DeviceSigningKey
 import org.junit.Assert.assertEquals
@@ -92,6 +93,49 @@ class VideoActivityConnectionFailureTest {
                 }
             } finally {
                 disconnect.countDown()
+                executor.shutdownNow()
+                store.remove(host)
+                key.delete()
+            }
+        }
+    }
+
+    @Test fun olderMacAsksToUpdateTheMac() = showsUpdateInstructions(SignalMessage.ProtocolUnsupported(1), R.string.mac_update_required)
+
+    @Test fun newerMacAsksToUpdateThisDevice() = showsUpdateInstructions(SignalMessage.ProtocolUnsupported(2), R.string.android_update_required)
+
+    @Test fun unknownMessageFromMacAsksToUpdateThisDevice() =
+        showsUpdateInstructions(null, R.string.android_update_required)
+
+    private fun showsUpdateInstructions(reply: SignalMessage?, message: Int) {
+        val executor = Executors.newSingleThreadExecutor()
+        TestTlsServer().use { server ->
+            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
+            val key = DeviceSigningKey(host.pairing.keyAlias)
+            key.getOrCreatePublicKeyDER()
+            assertTrue(store.add(host))
+            try {
+                val result = executor.submit {
+                    (server.listener.accept() as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        assertTrue(receiveSignal(socket) is SignalMessage.Authenticate)
+                        if (reply != null) sendSignal(socket, reply)
+                        else {
+                            socket.outputStream.write(SignalFrame.encode("""["1","future.message"]""".toByteArray()))
+                            socket.outputStream.flush()
+                        }
+                        socket.inputStream.read()
+                    }
+                }
+                ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use {
+                    val failure = hasText(context.getString(message))
+                    compose.waitUntil(15_000) { compose.onAllNodes(failure).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(failure).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.return_to_macs)).assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.retry_connection)).assertDoesNotExist()
+                    result.get(15, TimeUnit.SECONDS)
+                }
+            } finally {
                 executor.shutdownNow()
                 store.remove(host)
                 key.delete()

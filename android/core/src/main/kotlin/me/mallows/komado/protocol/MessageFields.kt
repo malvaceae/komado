@@ -38,6 +38,18 @@ internal object MessageFields {
         } catch (_: Exception) { null }
     }
 
+    // 版の異なる相手のメッセージは形式が違っても、先頭の版だけは読めるようにする。
+    fun version(data: ByteArray, limit: Int): String? {
+        if (data.size !in 1..limit) return null
+        return try {
+            JsonReader(StringReader(data.decodeToString(throwOnInvalidSequence = true))).use { reader ->
+                reader.strictness = Strictness.STRICT
+                reader.beginArray()
+                if (reader.hasNext() && reader.peek() == JsonToken.STRING) reader.nextString() else null
+            }
+        } catch (_: Exception) { null }
+    }
+
     fun sequence(value: String): Long? = integer(value, 1..MAX_CONTROL_SEQUENCE)
 
     fun integer(value: String, range: LongRange): Long? {
