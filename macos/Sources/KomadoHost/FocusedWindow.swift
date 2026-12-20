@@ -191,7 +191,7 @@ enum FocusedWindow {
         guard let owner, let window = windowOwningSheet(owner),
               role(of: window) == kAXWindowRole as String, processID(of: window) == pid,
               let bounds = bounds(of: window) else { return nil }
-        if let parent = popupOwner(of: window, processID: pid) { return parent }
+        if let parent = popupOwner(of: window, processID: pid, isMenu: isMenu) { return parent }
         let current = element(kAXFocusedWindowAttribute, of: application)
         // Finderはメニューの表示中にフォーカス中のウインドウの参照を外す。
         if menuOwner == nil || current != nil {
@@ -202,17 +202,20 @@ enum FocusedWindow {
         return (bounds, window)
     }
 
-    static func popupOwner(of popup: AXUIElement, processID pid: Int32) -> (bounds: CGRect, element: AXUIElement)? {
+    static func popupOwner(of popup: AXUIElement, processID pid: Int32, isMenu: Bool = false) -> (bounds: CGRect, element: AXUIElement)? {
         guard WindowOverlay.identify(popup) == .popup, processID(of: popup) == pid,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         let application = AXUIElementCreateApplication(pid)
         guard let main = element(kAXMainWindowAttribute, of: application), main != popup, processID(of: main) == pid,
               let frame = bounds(of: main), let popupFrame = bounds(of: popup), frame.intersects(popupFrame),
               let focused = element(kAXFocusedWindowAttribute, of: application) else { return nil }
-        // 翻訳などはポップアップにフォーカスが移るが、入力候補では元の欄に残る。
+        // メニューや入力候補を開いたときは、元のウインドウにフォーカスが残る。
         if focused != popup {
-            guard focused == main, let field = focusedTextInput(in: main),
-                  let inputBounds = bounds(of: field), popupFrame.intersects(inputBounds) else { return nil }
+            guard focused == main else { return nil }
+            if !isMenu {
+                guard let field = focusedTextInput(in: main), let inputBounds = bounds(of: field),
+                      popupFrame.intersects(inputBounds) else { return nil }
+            }
         }
         return (frame, main)
     }

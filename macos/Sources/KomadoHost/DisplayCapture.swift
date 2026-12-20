@@ -440,7 +440,7 @@ struct CaptureLayout {
 
     mutating func finishCropUpdate() { releaseOnMatch = true }
 
-    @discardableResult mutating func update(_ mapping: CaptureFrameMapping?) -> Bool {
+    @discardableResult mutating func update(_ mapping: CaptureFrameMapping?, windowSizeUnchanged: Bool = false) -> Bool {
         if let expectedFrameSize, let mapping, mapping.frameSize != expectedFrameSize { return false }
         if let expectedSourceSize, let mapping, let size = mapping.sourceSize {
             guard mapping.sourceSizeMatches(expectedSourceSize) else { return false }
@@ -452,14 +452,16 @@ struct CaptureLayout {
         if releaseOnMatch, mapping != nil { expectedSourceSize = nil }
         current = mapping
         guard let mapping else { return true }
-        if changingCoordinates {
+        let moved = initial.map { !mapping.hasSameCoordinates(as: $0) } ?? false
+        // メニューやシートの開閉だけでも収録範囲は変わる。親が同じ大きさなら座標だけを更新する。
+        if changingCoordinates || (moved && windowSizeUnchanged) {
             changingCoordinates = false
             pointerLayout = PointerLayout(revision: (pointerLayout?.revision ?? 1) + 1,
                                           width: Int(mapping.frameSize.width), height: Int(mapping.frameSize.height))
             initial = mapping
-        } else if let initial {
-            if !mapping.hasSameCoordinates(as: initial) { changed = true }
-        } else {
+        } else if moved {
+            changed = true
+        } else if initial == nil {
             initial = mapping
         }
         return true
@@ -564,17 +566,23 @@ private final class DisplayFrameBridge: NSObject, SCStreamOutput, SCStreamDelega
         let scale = attachments.first?[.contentScale] as? CGFloat
         let newMapping = Self.frameMapping(attachments: attachments.first!, image: image,
                                            contentScale: mappedWindow == nil ? nil : scale)
-        if let mappedWindow, let newMapping, !newMapping.sourceSizeMatches(mappedWindow.bounds.size),
+        var windowSizeUnchanged = false
+        if let mappedWindow, let newMapping,
            lock.withLock({ layout.current != newMapping && !layout.changed }),
-           mappedWindow.extendsToInputIndicator(newMapping, previous: inputIndicatorMapping) {
-            inputIndicatorMapping = newMapping
-            return
+           let current = ControlWindowSnapshot.window(withID: mappedWindow.id),
+           current.processID == mappedWindow.processID, current.bounds.size == mappedWindow.bounds.size {
+            if !newMapping.sourceSizeMatches(current.bounds.size),
+               current.extendsToInputIndicator(newMapping, previous: inputIndicatorMapping) {
+                inputIndicatorMapping = newMapping
+                return
+            }
+            windowSizeUnchanged = true
         }
         inputIndicatorMapping = nil
         let layoutChanged = lock.withLock {
             guard active else { return false }
             let changed = layout.current != newMapping || contentScale != scale
-            guard layout.update(newMapping) else { return false }
+            guard layout.update(newMapping, windowSizeUnchanged: windowSizeUnchanged) else { return false }
             contentScale = scale
             deliver(LKRTCCVPixelBuffer(pixelBuffer: image), at: timestamp)
             return changed
