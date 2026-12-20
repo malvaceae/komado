@@ -397,6 +397,7 @@ class VideoActivity : ComponentActivity() {
         val request = targetState?.takeIf { it.phase == TargetPhase.STOPPING } ?: return
         media?.close()
         media = null
+        remote.connectionInterrupted = false
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return }
         targetState = request.copy(phase = TargetPhase.OPENING, refreshingWindow = false)
         remote.windowSelected = request.target is Selection.Window
@@ -1039,8 +1040,15 @@ class VideoActivity : ComponentActivity() {
                             }
                             return switching
                         }
+                        override fun onTransportInterrupted(interrupted: Boolean) {
+                            if (!isCurrent(established) || media !== owner || switching) return
+                            remote.connectionInterrupted = interrupted
+                            if (interrupted) viewport?.cancelGesture()
+                            updateControlAvailability()
+                        }
                         override fun onTransportFailure() {
                             if (!isCurrent(established) || media !== owner || switching) return
+                            remote.connectionInterrupted = false
                             captureRevision = null
                             viewport?.cancelGesture()
                             updateControlAvailability()
@@ -1194,6 +1202,7 @@ class VideoActivity : ComponentActivity() {
         pendingCaptureTarget = null
         runCatching { media?.close() }
         media = null
+        remote.connectionInterrupted = false
         runCatching { established?.close() }
         try { renderer?.reset() } catch (_: Exception) { stopSession(failed = true); return false }
         firstFrameDeadline = FirstFrameDeadline(mainHandler) { firstFrameTimedOut() }
@@ -1374,7 +1383,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun updateControlAvailability() {
-        val available = active && firstFrameShown && captureRevision != null
+        val available = active && firstFrameShown && captureRevision != null && !remote.connectionInterrupted
         remote.available = available && !switching
         if (!remote.available) {
             keyboard?.cancelPendingKeys()
@@ -1573,6 +1582,7 @@ class VideoActivity : ComponentActivity() {
         remote.trackpadSettings = null
         runCatching { media?.close() }
         media = null
+        remote.connectionInterrupted = false
         captureRevision = null
         viewport?.onVideoHover = null
         clipboard.close()

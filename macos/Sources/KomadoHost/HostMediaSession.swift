@@ -246,6 +246,9 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     private var closed = false
     private let control = ControlInputGate()
     private var onChannelOpen: (@Sendable () -> Void)?
+    private var disconnectTimeout: DispatchWorkItem?
+    // 回線の切り替えや電波の弱まりで一時的に途切れても、この時間内に戻れば共有を続ける。
+    static let reconnectGrace: DispatchTimeInterval = .seconds(5)
 
     init(route: MediaSessionGate, onControl: (@Sendable (ControlInput) -> Void)?,
          onFailure: @escaping @Sendable (HostMediaSession.Failure) -> Void) {
@@ -271,7 +274,13 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     }
 
     func close() {
-        let first = lock.withLock { if closed { return false }; closed = true; return true }
+        let first = lock.withLock {
+            if closed { return false }
+            closed = true
+            disconnectTimeout?.cancel()
+            disconnectTimeout = nil
+            return true
+        }
         if first { control.close(); route.close(); continuation.finish() }
     }
 
@@ -319,13 +328,27 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
         if newState == .complete { continuation.yield(()) }
     }
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
-        if newState == .failed || newState == .disconnected {
-            fail(.connection)
-        }
+        if newState == .failed { fail(.connection) }
     }
     @objc(peerConnection:didChangeConnectionState:)
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCPeerConnectionState) {
-        if newState == .connected { route.connected() }
-        else if newState == .failed || newState == .disconnected { fail(.connection) }
+        switch newState {
+        case .connected:
+            lock.withLock {
+                disconnectTimeout?.cancel()
+                disconnectTimeout = nil
+            }
+            route.connected()
+        case .disconnected:
+            let timeout = DispatchWorkItem { [weak self] in self?.fail(.connection) }
+            let scheduled = lock.withLock {
+                guard !closed, disconnectTimeout == nil else { return false }
+                disconnectTimeout = timeout
+                return true
+            }
+            if scheduled { DispatchQueue.global().asyncAfter(deadline: .now() + Self.reconnectGrace, execute: timeout) }
+        case .failed, .closed: fail(.connection)
+        default: break
+        }
     }
 }

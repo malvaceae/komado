@@ -45,6 +45,7 @@ import java.util.ArrayDeque
 private const val MAX_PENDING_TEXT_BYTES = 4 * MAX_COMMITTED_TEXT_BYTES
 // WebRTCのバッファが空でも回線上には未着の移動が残る。60Hzで約130ミリ秒分まで先に送る。
 private const val MAX_IN_FLIGHT_DRAG_MOVES = 8
+internal const val RECONNECT_GRACE_MILLIS = 5_000L
 
 internal class AndroidMediaSession(
     context: Context,
@@ -60,6 +61,7 @@ internal class AndroidMediaSession(
         fun onFailure()
         fun onCaptureStartTimeout(): Boolean = false
         fun onTransportFailure() = onFailure()
+        fun onTransportInterrupted(interrupted: Boolean) = Unit
         fun onTextDeliveryUnconfirmed() = Unit
         fun onTextRejected(partial: Boolean) = Unit
         fun onPreviewConfirmed(sequence: Long) = Unit
@@ -77,6 +79,8 @@ internal class AndroidMediaSession(
     private var state = State.IDLE
     private var localSet = false
     private var connected = false
+    private var interrupted = false
+    private val reconnectTimeout = Runnable { fail(transport = true) }
     private var remoteTrack: VideoTrack? = null
     private var remoteAudio: AudioTrack? = null
     private var trackShown = false
@@ -244,7 +248,7 @@ internal class AndroidMediaSession(
 
     fun isTransportClosing(): Boolean {
         checkMainThread()
-        return state == State.CLOSED || channel?.isClosingOrClosed() == true
+        return state == State.CLOSED || interrupted || channel?.isClosingOrClosed() == true
     }
 
     private fun DataChannel.isClosingOrClosed(): Boolean = when (state()) {
@@ -363,7 +367,7 @@ internal class AndroidMediaSession(
     private fun inputChannel(input: ControlInput): DataChannel? {
         val revision = if (input is PointerInput) pointerLayout?.revision ?: captureRevision else captureRevision
         if (state != State.ANSWER_READY || captureEnded || revision != input.captureRevision ||
-            input.sequence <= lastSentSequence || !connected) return null
+            input.sequence <= lastSentSequence || !connected || interrupted) return null
         return channel?.takeIf { it.state() == DataChannel.State.OPEN }
     }
 
@@ -408,6 +412,7 @@ internal class AndroidMediaSession(
         if (state == State.CLOSED) return
         state = State.CLOSED
         handler.removeCallbacks(timeout)
+        handler.removeCallbacks(reconnectTimeout)
         clearPendingMoves()
         clearPendingClipboard()
         clearPendingText()
@@ -448,13 +453,31 @@ internal class AndroidMediaSession(
     }
     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = postIfOpen { answerIfReady() }
     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-        if (state == PeerConnection.IceConnectionState.FAILED || state == PeerConnection.IceConnectionState.DISCONNECTED) postIfOpen { fail(transport = true) }
+        if (state == PeerConnection.IceConnectionState.FAILED) postIfOpen { fail(transport = true) }
     }
     override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-        if (state == PeerConnection.PeerConnectionState.CONNECTED) postIfOpen {
-            connected = true
-            showTrackIfReady()
-        } else if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.DISCONNECTED) postIfOpen { fail(transport = true) }
+        when (state) {
+            PeerConnection.PeerConnectionState.CONNECTED -> postIfOpen {
+                connected = true
+                if (interrupted) {
+                    interrupted = false
+                    handler.removeCallbacks(reconnectTimeout)
+                    listener.onTransportInterrupted(false)
+                }
+                showTrackIfReady()
+            }
+            // 回線の切り替えなどで一時的に途切れても、数秒で戻れば同じ共有を続ける。
+            // 戻るまでの操作は遅れて届くと意図と違う位置に作用するため送らない。
+            PeerConnection.PeerConnectionState.DISCONNECTED -> postIfOpen {
+                if (interrupted) return@postIfOpen
+                interrupted = true
+                clearPendingMoves()
+                handler.postDelayed(reconnectTimeout, RECONNECT_GRACE_MILLIS)
+                listener.onTransportInterrupted(true)
+            }
+            PeerConnection.PeerConnectionState.FAILED -> postIfOpen { fail(transport = true) }
+            else -> Unit
+        }
     }
     override fun onDataChannel(dataChannel: DataChannel) {
         handler.post {

@@ -211,9 +211,13 @@ class AndroidMediaSessionTest {
         exchangeDescriptionsAndGeneratedVideo(closeLocally = true)
     }
 
+    @Test fun temporaryDisconnectionStopsInputUntilRecovery() {
+        exchangeDescriptionsAndGeneratedVideo(interruptTransport = true)
+    }
+
     private fun exchangeDescriptionsAndGeneratedVideo(sendWrongConfirmation: Boolean = true, duplicateCapture: Boolean = false,
                                                        closeControlChannel: Boolean = false, closeLocally: Boolean = false,
-                                                       closeBeforeText: Boolean = false) {
+                                                       closeBeforeText: Boolean = false, interruptTransport: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val egl = EglBase.create()
         val factory = MediaFactory.create(instrumentation.targetContext, egl.eglBaseContext)
@@ -286,6 +290,7 @@ class AndroidMediaSessionTest {
         val transportFailed = CountDownLatch(1)
         val textUnconfirmed = CountDownLatch(1)
         val textRejected = LinkedBlockingQueue<Boolean>()
+        val interruptions = LinkedBlockingQueue<Boolean>()
         val sink = VideoSink { frames.countDown() }
         var attached: VideoTrack? = null
         var receiver: AndroidMediaSession? = null
@@ -325,6 +330,7 @@ class AndroidMediaSessionTest {
                         remoteVideo.completeExceptionally(IllegalStateException("Media session failed"))
                     }
                     override fun onTransportFailure() { transportFailed.countDown() }
+                    override fun onTransportInterrupted(interrupted: Boolean) { interruptions.add(interrupted) }
                     override fun onTextDeliveryUnconfirmed() { textUnconfirmed.countDown() }
                 }, egl.eglBaseContext)
                 assertTrue(!receiver.sendPointer(PointerClick(1, 1, 500_000, 500_000, PointerClick.Button.LEFT)))
@@ -536,6 +542,31 @@ class AndroidMediaSessionTest {
                 }
             }
             source.capturerObserver.onCapturerStopped()
+            if (interruptTransport) {
+                val first = KeyboardKey(21, 1, SpecialKey.ESCAPE, 0)
+                instrumentation.runOnMainSync {
+                    val session = requireNotNull(receiver)
+                    session.onConnectionChange(PeerConnection.PeerConnectionState.DISCONNECTED)
+                }
+                assertEquals(true, interruptions.poll(5, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync {
+                    val session = requireNotNull(receiver)
+                    assertTrue("Input must wait for the connection to recover", !session.sendKey(first))
+                    assertTrue(session.isTransportClosing())
+                    session.onConnectionChange(PeerConnection.PeerConnectionState.CONNECTED)
+                }
+                assertEquals(false, interruptions.poll(5, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync { assertTrue(requireNotNull(receiver).sendKey(first)) }
+                assertTrue("A recovered connection must not fail", !transportFailed.await(RECONNECT_GRACE_MILLIS + 500, TimeUnit.MILLISECONDS))
+                val started = SystemClock.elapsedRealtime()
+                instrumentation.runOnMainSync {
+                    requireNotNull(receiver).onConnectionChange(PeerConnection.PeerConnectionState.DISCONNECTED)
+                }
+                assertTrue("A lasting disconnection must fail", transportFailed.await(RECONNECT_GRACE_MILLIS + 5_000, TimeUnit.MILLISECONDS))
+                assertTrue(SystemClock.elapsedRealtime() - started >= RECONNECT_GRACE_MILLIS - 100)
+                assertTrue("Transport failure should be distinct", !failed.await(500, TimeUnit.MILLISECONDS))
+                return
+            }
             if (closeBeforeText) {
                 channel.close()
                 assertTrue("Channel closure should request reconnect", transportFailed.await(5, TimeUnit.SECONDS))

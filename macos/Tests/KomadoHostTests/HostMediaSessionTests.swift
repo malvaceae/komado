@@ -72,6 +72,35 @@ final class HostMediaSessionTests: XCTestCase {
         XCTAssertFalse(forwarded)
     }
 
+    func testTemporaryDisconnectionRecoversWithoutFailure() throws {
+        let route = MediaSessionGate()
+        let failures = InputCount()
+        let delegate = HostPeerDelegate(route: route, onControl: nil) { _ in failures.increment() }
+        let factory = MediaFactory.create()
+        let peer = try XCTUnwrap(factory.peerConnection(with: LKRTCConfiguration(),
+            constraints: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: delegate))
+        defer { peer.close(); delegate.close() }
+        delegate.peerConnection(peer, didChange: LKRTCPeerConnectionState.connected)
+        delegate.peerConnection(peer, didChange: LKRTCIceConnectionState.disconnected)
+        delegate.peerConnection(peer, didChange: LKRTCPeerConnectionState.disconnected)
+        delegate.peerConnection(peer, didChange: LKRTCPeerConnectionState.connected)
+        Thread.sleep(forTimeInterval: 6)
+        XCTAssertEqual(failures.value, 0)
+        XCTAssertTrue(route.isAllowed)
+
+        let failed = expectation(description: "Disconnection outlasting the grace period")
+        let waiting = HostPeerDelegate(route: MediaSessionGate(), onControl: nil) { reason in
+            XCTAssertEqual(reason, .connection)
+            failed.fulfill()
+        }
+        defer { waiting.close() }
+        waiting.peerConnection(peer, didChange: LKRTCPeerConnectionState.connected)
+        let started = Date()
+        waiting.peerConnection(peer, didChange: LKRTCPeerConnectionState.disconnected)
+        wait(for: [failed], timeout: 10)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 4.5)
+    }
+
     func testControlChannelClosureStopsSessionOnce() throws {
         let route = MediaSessionGate()
         route.connected()
