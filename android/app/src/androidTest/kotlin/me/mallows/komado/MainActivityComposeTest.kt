@@ -98,36 +98,37 @@ class MainActivityComposeTest {
             compose.onNodeWithText(activity.getString(R.string.registration_details, host.displayAddress, host.registrationCode))
                 .performScrollTo().assertIsDisplayed()
         }
-        compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
         val removed = hosts.last()
         val label = activity.getString(R.string.host_with_registration, name, removed.displayAddress, removed.registrationCode)
-        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, label)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(activity.getString(R.string.host_actions, label)).performScrollTo().performClick()
+        compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
         compose.onNodeWithText(activity.getString(R.string.remove_registration_message, label)).assertIsDisplayed()
         compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
         compose.activityRule.scenario.recreate()
-        val remaining = hasText(name) and hasAnyAncestor(isDialog())
-        compose.waitUntil(5_000) { compose.onAllNodes(remaining).fetchSemanticsNodes().size == 1 }
-        compose.onNode(remaining).performScrollTo().assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(name).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(activity.getString(R.string.home_actions)).assertDoesNotExist()
         assertEquals(listOf(hosts.first()), store.snapshot().hosts.filter { it.id in createdHosts })
     }
 
     @Test fun removingTheLastMacReturnsToAddMac() {
         val activity = compose.activity
         val store = HostStore(activity)
-        val settings = compose.onNodeWithContentDescription(activity.getString(R.string.host_settings))
-        settings.assertDoesNotExist()
+        val homeActions = compose.onNodeWithContentDescription(activity.getString(R.string.home_actions))
+        homeActions.assertDoesNotExist()
         val host = Host(UUID.randomUUID().toString(), "Mac", "mac.local", pairing =
             Pairing(UUID.randomUUID().toString(), "AB".repeat(32), Pairing.newKeyAlias()))
         assertTrue(store.add(host))
         createdHosts.add(host.id)
         compose.activityRule.scenario.recreate()
-        settings.performClick()
-        compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, host.name)).performClick()
+        homeActions.assertDoesNotExist()
+        compose.onNodeWithContentDescription(activity.getString(R.string.host_actions, host.name)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
         compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
         val empty = hasText(activity.getString(R.string.empty_hosts))
         compose.waitUntil(5_000) { compose.onAllNodes(empty).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(activity.getString(R.string.close_dialog)).assertDoesNotExist()
-        settings.assertDoesNotExist()
+        homeActions.assertDoesNotExist()
         compose.onNodeWithText(activity.getString(R.string.add_host)).assertIsDisplayed().assertIsEnabled()
     }
 
@@ -153,20 +154,26 @@ class MainActivityComposeTest {
         otherKey.getOrCreatePublicKeyDER()
         scenario.recreate()
         compose.withRestoredOrientation {
-            fun remove() = compose.onNodeWithContentDescription(activity.getString(R.string.remove_named_registration, name))
+            fun openMenu() = compose.onNodeWithContentDescription(activity.getString(R.string.host_actions, name))
                 .performScrollTo().performClick()
-            val settings = compose.onNode(hasText(activity.getString(R.string.host_settings)) and hasAnyAncestor(isDialog()))
+            fun remove() {
+                openMenu()
+                compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
+            }
+            val details = compose.onNode(hasText(name) and hasAnyAncestor(isDialog()))
             val confirmation = compose.onNodeWithText(activity.getString(R.string.remove_registration_message, name))
 
             compose.rotateTo(scenario, Configuration.ORIENTATION_PORTRAIT)
-            compose.onNodeWithContentDescription(activity.getString(R.string.host_settings)).performClick()
+            openMenu()
+            compose.onNodeWithText(activity.getString(R.string.host_details)).performClick()
             compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
-            settings.assertIsDisplayed()
-            compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+            details.assertIsDisplayed()
             compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
             val formatted = DateUtils.formatDateTime(activity, at,
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
             compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.close_dialog)).performClick()
+            details.assertDoesNotExist()
             remove()
             val layouts = mutableListOf<TextLayoutResult>()
             confirmation.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -175,23 +182,21 @@ class MainActivityComposeTest {
             compose.onNodeWithText(activity.getString(R.string.remove_registration_title)).assertIsDisplayed()
             confirmation.assertIsDisplayed()
             compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
-            settings.assertIsDisplayed()
+            confirmation.assertDoesNotExist()
             assertTrue(store.snapshot().hosts.contains(host))
 
             remove()
             confirmation.assertIsDisplayed()
             val command = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK")
             ParcelFileDescriptor.AutoCloseInputStream(command).use { it.readBytes() }
-            settings.assertIsDisplayed()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_registration_message, name))).fetchSemanticsNodes().isEmpty() }
             assertTrue(store.snapshot().hosts.contains(host))
 
             remove()
             assertTrue(store.recordConnection(host, HostEndpoint("fd00::2", 48366), at + 60_000))
             compose.onNodeWithText(activity.getString(R.string.remove_registration)).performClick()
-            settings.assertIsDisplayed()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithText(activity.getString(R.string.close_dialog)).performClick()
-            settings.assertDoesNotExist()
+            compose.onNode(isDialog()).assertDoesNotExist()
         }
         assertEquals(listOf(other), store.snapshot().hosts.filter { it.id in createdHosts })
         compose.waitUntil(5_000) { runCatching { key.signChallenge(ByteArray(32)) }.exceptionOrNull() is KeyStoreException }

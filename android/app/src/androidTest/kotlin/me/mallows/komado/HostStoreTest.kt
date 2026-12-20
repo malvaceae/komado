@@ -63,15 +63,18 @@ class HostStoreTest {
         assertEquals(confirmation, HomeDialog.restore(confirmation.save(), store.snapshot()))
         val replacement = host.copy(pairing = Pairing(UUID.randomUUID().toString(), "CD".repeat(32), Pairing.newKeyAlias()))
         assertTrue(store.stageRegistration(replacement, host))
-        assertEquals(HomeDialog.Manage, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        assertEquals(null, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        val details = HomeDialog.Details(host)
+        assertEquals(details, HomeDialog.restore(details.save(), store.snapshot()))
         assertTrue(store.finishRegistration(replacement, true))
-        assertEquals(HomeDialog.Manage, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        assertEquals(null, HomeDialog.restore(confirmation.save(), store.snapshot()))
+        assertEquals(null, HomeDialog.restore(details.save(), store.snapshot()))
         val invalid = HomeDialog.RemoveInvalid(false)
         val damaged = HomeDialog.RemoveInvalid(true)
         assertEquals(invalid, HomeDialog.restore(invalid.save(), HostRecords.decode("[{}]")))
         assertEquals(damaged, HomeDialog.restore(damaged.save(), HostRecords.decode("[")))
-        assertEquals(HomeDialog.Manage, HomeDialog.restore(invalid.save(), HostRecords.decode("[")))
-        assertEquals(HomeDialog.Manage, HomeDialog.restore(damaged.save(), store.snapshot()))
+        assertEquals(null, HomeDialog.restore(invalid.save(), HostRecords.decode("[")))
+        assertEquals(null, HomeDialog.restore(damaged.save(), store.snapshot()))
     }
 
     @Test fun addsOnlyPairedHostsAndRejectsDuplicates() {

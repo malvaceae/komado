@@ -4,12 +4,13 @@
     <string name="empty_hosts">Macが登録されていません。</string>
     <string name="registered_hosts">登録済み</string>
     <string name="host_count">%1$d台</string>
-    <string name="host_settings">接続先の設定</string>
+    <string name="home_actions">その他の操作</string>
+    <string name="host_actions">%1$sのその他の操作</string>
+    <string name="host_details">詳細</string>
     <string name="last_connected">最終接続：%1$s</string>
     <string name="host_with_registration">%1$s (%2$s・%3$s)</string>
     <string name="registration_details">%1$s・%2$s</string>
     <string name="device_code">端末ID %1$s</string>
-    <string name="remove_named_registration">%1$sの登録を解除</string>
     <string name="remove_registration">登録を解除</string>
     <string name="replace_registration_title">Macの登録を置き換えますか？</string>
     <string name="replace_registration_message">登録済みのMacと確認情報が異なります。別のMacのQRコードを読み取った可能性があります。\n\n登録済み\n%1$s\n%2$s\n\n読み取ったMac\n%3$s\n%4$s\n\n置き換えると、元の登録では接続できなくなります。</string>

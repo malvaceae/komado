@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,7 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,13 +40,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -58,7 +57,7 @@ class MainActivity : ComponentActivity() {
     private var records by mutableStateOf<HostRecords?>(null)
     private val hosts get() = records?.hosts.orEmpty()
     private val readable get() = records != null
-    private val canManageHosts get() = hosts.isNotEmpty() || records?.hasInvalidEntries == true
+    private val hasInvalidEntries get() = records?.hasInvalidEntries == true
     private val busy get() = registration.busy
     private var dialog by mutableStateOf<HomeDialog?>(null)
     private val messages = ScreenMessages(lifecycleScope)
@@ -155,7 +154,12 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         records = runCatching { store.snapshot() }.getOrNull()
-        if (dialog == HomeDialog.Manage && !canManageHosts) dialog = null
+        dialog = when (val current = dialog) {
+            is HomeDialog.Details -> hosts.firstOrNull { it.id == current.host.id }?.let { HomeDialog.Details(it) }
+            is HomeDialog.Delete -> current.takeIf { hosts.any { it.id == current.host.id } }
+            is HomeDialog.RemoveInvalid -> current.takeIf { hasInvalidEntries }
+            else -> current
+        }
     }
 
     @Composable
@@ -166,9 +170,18 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 8.dp else 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.hosts), style = MaterialTheme.typography.headlineMedium)
-                    if (canManageHosts) {
-                        IconButton(onClick = { dialog = HomeDialog.Manage }, enabled = !busy) {
-                            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.host_settings))
+                    if (hasInvalidEntries) {
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { expanded = true }, enabled = !busy) {
+                                Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.home_actions))
+                            }
+                            DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.remove_invalid_hosts)) }, onClick = {
+                                    expanded = false
+                                    dialog = HomeDialog.RemoveInvalid(records?.damagedFile == true)
+                                })
+                            }
                         }
                     }
                 }
@@ -215,7 +228,9 @@ class MainActivity : ComponentActivity() {
                         item {
                             Text(stringResource(if (records?.damagedFile == true) R.string.storage_damaged else R.string.registration_damaged),
                                 color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { dialog = HomeDialog.Manage }, enabled = !busy) { Text(stringResource(R.string.host_settings)) }
+                            TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(records?.damagedFile == true) }, enabled = !busy) {
+                                Text(stringResource(R.string.remove_invalid_hosts), color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     } else if (!readable || (hosts.isEmpty() && !busy && unfinished == null)) {
                         item {
@@ -236,13 +251,14 @@ class MainActivity : ComponentActivity() {
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                     }
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(host.name, style = MaterialTheme.typography.titleMedium)
                                     val detail = if (isDuplicate(host)) stringResource(R.string.registration_details,
                                         host.displayAddress, host.registrationCode) else stringResource(R.string.paired)
                                     Text(detail,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                                 }
+                                HostMenu(host)
                             }
                         }
                     }
@@ -251,6 +267,28 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 0.dp, bottom = 16.dp)) {
                     Text(stringResource(R.string.add_host))
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun HostMenu(host: Host) {
+        var expanded by remember(host.id) { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { expanded = true }, enabled = !busy) {
+                Icon(painterResource(R.drawable.ic_more),
+                    contentDescription = stringResource(R.string.host_actions, registrationLabel(host)))
+            }
+            DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.host_details)) }, onClick = {
+                    expanded = false
+                    dialog = HomeDialog.Details(host)
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.remove_registration)) },
+                    enabled = records?.pending?.id != host.id, onClick = {
+                        expanded = false
+                        dialog = HomeDialog.Delete(host)
+                    })
             }
         }
     }
@@ -326,37 +364,19 @@ class MainActivity : ComponentActivity() {
         val current = dialog ?: return
         val scroll = rememberScrollState()
         when (current) {
-            HomeDialog.Manage -> AlertDialog(
+            is HomeDialog.Details -> AlertDialog(
                 onDismissRequest = { dialog = null },
-                title = { Text(stringResource(R.string.host_settings)) },
+                title = { Text(current.host.name) },
                 text = {
-                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(scroll)) {
-                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        val entries = records
-                        if (entries?.hasInvalidEntries == true) {
-                            Text(stringResource(if (entries.damagedFile) R.string.storage_damaged else R.string.registration_damaged))
-                            TextButton(onClick = { dialog = HomeDialog.RemoveInvalid(entries.damagedFile) }, enabled = !busy) {
-                                Text(stringResource(R.string.remove_invalid_hosts), color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        hosts.forEachIndexed { index, host ->
-                            if (index > 0) HorizontalDivider()
-                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                Text(host.name, style = MaterialTheme.typography.titleMedium)
-                                Text(host.displayAddress, style = MaterialTheme.typography.bodyMedium)
-                                Text(stringResource(R.string.device_code, host.registrationCode), style = MaterialTheme.typography.bodySmall)
-                                host.lastConnectedAt?.let { at ->
-                                    val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
-                                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
-                                    Text(stringResource(R.string.last_connected, dateTime), style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                val removeLabel = stringResource(R.string.remove_named_registration, registrationLabel(host))
-                                TextButton(onClick = { dialog = HomeDialog.Delete(host) }, enabled = !busy && records?.pending?.id != host.id,
-                                    modifier = Modifier.align(Alignment.End).semantics { contentDescription = removeLabel }) {
-                                    Text(stringResource(R.string.remove_registration))
-                                }
-                            }
+                    val host = current.host
+                    Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(host.displayAddress, style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.device_code, host.registrationCode), style = MaterialTheme.typography.bodyMedium)
+                        host.lastConnectedAt?.let { at ->
+                            val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
+                                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
+                            Text(stringResource(R.string.last_connected, dateTime), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -383,7 +403,7 @@ class MainActivity : ComponentActivity() {
                 properties = dialogProperties,
             )
             is HomeDialog.RemoveInvalid -> AlertDialog(
-                onDismissRequest = { dialog = HomeDialog.Manage },
+                onDismissRequest = { dialog = null },
                 title = { Text(stringResource(R.string.remove_invalid_hosts)) },
                 text = {
                     Text(stringResource(if (current.damagedFile) R.string.reset_hosts_message else R.string.remove_invalid_hosts_message),
@@ -392,16 +412,16 @@ class MainActivity : ComponentActivity() {
                 confirmButton = {
                     TextButton(onClick = {
                         registration.removeInvalid(current.damagedFile)
-                        dialog = HomeDialog.Manage
+                        dialog = null
                     }) { Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
                 modifier = dialogModifier,
                 properties = dialogProperties,
             )
             is HomeDialog.Delete -> {
                 AlertDialog(
-                    onDismissRequest = { dialog = HomeDialog.Manage },
+                    onDismissRequest = { dialog = null },
                     title = { Text(stringResource(R.string.remove_registration_title)) },
                     text = {
                         Text(
@@ -412,12 +432,12 @@ class MainActivity : ComponentActivity() {
                     confirmButton = {
                         TextButton(onClick = {
                             registration.remove(current.host)
-                            dialog = HomeDialog.Manage
+                            dialog = null
                         }) {
                             Text(stringResource(R.string.remove_registration), color = MaterialTheme.colorScheme.error)
                         }
                     },
-                    dismissButton = { TextButton(onClick = { dialog = HomeDialog.Manage }) { Text(stringResource(R.string.cancel)) } },
+                    dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
                     modifier = dialogModifier,
                     properties = dialogProperties,
                 )
