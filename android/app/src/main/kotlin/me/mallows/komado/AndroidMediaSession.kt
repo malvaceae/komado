@@ -406,6 +406,7 @@ internal class AndroidMediaSession(
 
     private fun fail(transport: Boolean = false) {
         if (state == State.CLOSED) return
+        Diagnostics.failure(if (transport) "映像の通信が失敗" else "映像の共有が失敗")
         val textUnconfirmed = pendingText.isNotEmpty()
         close()
         if (textUnconfirmed) listener.onTextDeliveryUnconfirmed()
@@ -462,9 +463,11 @@ internal class AndroidMediaSession(
     }
     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = postIfOpen { answerIfReady() }
     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+        Diagnostics.event("ICEの状態: $state")
         if (state == PeerConnection.IceConnectionState.FAILED) postIfOpen { fail(transport = true) }
     }
     override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+        Diagnostics.event("映像の接続状態: $state")
         when (state) {
             PeerConnection.PeerConnectionState.CONNECTED -> postIfOpen {
                 connected = true

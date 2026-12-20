@@ -258,13 +258,16 @@ public actor SignalingServer {
         guard !stopped, let slot = listeners[id] else { return }
         switch slot.listener.state {
         case .ready:
+            Diagnostics.signaling.notice("待ち受けを開始: \(slot.interfaceName, privacy: .public)")
             listeners[id]?.ready = true
             publishListeners()
-        case .failed:
+        case let .failed(error):
+            Diagnostics.signaling.error("待ち受けが失敗: \(slot.interfaceName, privacy: .public) \(Diagnostics.describe(error), privacy: .public)")
             slot.listener.cancel()
             listeners.removeValue(forKey: id)
             publishListeners(failed: listeners.isEmpty)
-        case .waiting:
+        case let .waiting(error):
+            Diagnostics.signaling.notice("待ち受けが待機中: \(slot.interfaceName, privacy: .public) \(Diagnostics.describe(error), privacy: .public)")
             if slot.ready {
                 listeners[id]?.ready = false
                 publishListeners()
@@ -297,10 +300,18 @@ public actor SignalingServer {
 
     private func accept(_ connection: NWConnection, listenerID: UUID) async {
         guard started && !stopped && listeners[listenerID] != nil && !removing && authenticatedID == nil,
-              sessions.count < Self.pendingCapacity else { connection.cancel(); return }
+              sessions.count < Self.pendingCapacity else {
+            Diagnostics.signaling.notice("接続を拒否: 受付不可")
+            connection.cancel()
+            return
+        }
         let source = ConnectionRateLimit.source(of: connection.endpoint)
         guard sessions.values.filter({ $0.source == source }).count < Self.pendingPerSource,
-              limiter.admit(source, at: startedAt.duration(to: clock.now)) else { connection.cancel(); return }
+              limiter.admit(source, at: startedAt.duration(to: clock.now)) else {
+            Diagnostics.signaling.notice("接続を拒否: 試行制限")
+            connection.cancel()
+            return
+        }
         let id = UUID()
         let handshake = ServerHandshake(sessionID: id, source: source, pairing: pairing, authentication: authentication)
         let session = SignalingSession(connection: connection, handshake: handshake, queue: queue,

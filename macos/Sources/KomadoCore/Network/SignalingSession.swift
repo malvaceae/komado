@@ -88,14 +88,20 @@ actor SignalingSession {
         // 認証前の接続が枠を長く占めないよう、TLSと署名の往復に足りる時間で打ち切る。
         timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            await self?.close()
+            await self?.close(reason: .timeout)
         }
         connection.start(queue: queue)
     }
 
-    func close(notifying notice: SignalMessage? = nil) async {
+    enum CloseReason: String {
+        case host, timeout, connectionFailed, receiveFailed, sendFailed, peerClosed, invalidMessage, unsupportedProtocol
+        case authenticationRejected, sessionInactive, permissionRequired, catalogFailed
+    }
+
+    func close(notifying notice: SignalMessage? = nil, reason: CloseReason = .host) async {
         guard !closed else { return }
         closed = true
+        Diagnostics.signaling.notice("接続を終了: \(reason.rawValue, privacy: .public) 認証済み=\(self.device != nil, privacy: .public)")
         timeout?.cancel()
         timeout = nil
         windowReconciliation?.cancel()
@@ -114,7 +120,7 @@ actor SignalingSession {
 
     private func rejectUnsupportedProtocol() async {
         if !closed { await sendFinal(.protocolUnsupported(SignalMessage.protocolVersion)) }
-        await close()
+        await close(reason: .unsupportedProtocol)
     }
 
     // 受信を止めた端末には送信が完了しないため、期限を過ぎたら通知を諦めて切断する。
@@ -135,7 +141,7 @@ actor SignalingSession {
     private func checkSession() async -> Bool {
         guard !closed else { return false }
         guard await sessionActive() else {
-            await close(notifying: .sessionInactive)
+            await close(notifying: .sessionInactive, reason: .sessionInactive)
             return false
         }
         return !closed
@@ -152,10 +158,10 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            await self?.close()
+            await self?.close(reason: .timeout)
         }
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -168,7 +174,7 @@ actor SignalingSession {
         if message == .captureChanged, controlledWindow != nil { canRefreshWindow = true }
         let encoded = try SignalFrame.encode(message.encode())
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -195,7 +201,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -210,7 +216,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -228,7 +234,7 @@ actor SignalingSession {
         timeout?.cancel()
         timeout = nil
         connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -238,8 +244,11 @@ actor SignalingSession {
         case .ready where !ready:
             ready = true
             receive()
-        case .failed, .cancelled:
-            await close()
+        case let .failed(error):
+            Diagnostics.signaling.error("接続が失敗: \(Diagnostics.describe(error), privacy: .public)")
+            await close(reason: .connectionFailed)
+        case .cancelled:
+            await close(reason: .connectionFailed)
         default: break
         }
     }
@@ -254,13 +263,13 @@ actor SignalingSession {
 
     private func received(data: Data?, complete: Bool, error: NWError?) async {
         guard !closed else { return }
-        guard error == nil else { await close(); return }
+        guard error == nil else { await close(reason: .receiveFailed); return }
         if let data, !data.isEmpty {
             do {
                 let frames = try decoder.append(data)
-                guard frames.count <= 1 else { await close(); return }
+                guard frames.count <= 1 else { await close(reason: .invalidMessage); return }
                 guard let frame = frames.first else {
-                    if complete { await close() } else { receive() }
+                    if complete { await close(reason: .peerClosed) } else { receive() }
                     return
                 }
                 let message: SignalMessage
@@ -278,10 +287,10 @@ actor SignalingSession {
                             receive()
                             return
                         case .listWindows, .stopWatchingWindows: break
-                        default: await close(); return
+                        default: await close(reason: .invalidMessage); return
                         }
                     }
-                    if resumeChecked && !resuming { await close(); return }
+                    if resumeChecked && !resuming { await close(reason: .invalidMessage); return }
                     if message == .resumeCheck && mediaState == .idle && !resumeChecked {
                         resumeChecked = true
                         resuming = await canResume(device)
@@ -299,10 +308,10 @@ actor SignalingSession {
                             timeout?.cancel()
                             timeout = Task { [weak self] in
                                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                                await self?.close()
+                                await self?.close(reason: .timeout)
                             }
                             await onMediaStopRequested(device)
-                        default: await close(); return
+                        default: await close(reason: .invalidMessage); return
                         }
                         if !closed { receive() }
                         return
@@ -321,17 +330,17 @@ actor SignalingSession {
                             nextApplicationOffset = 0
                             sentApplicationCount = 0
                         }
-                        guard nextApplicationOffset == offset else { await close(); return }
+                        guard nextApplicationOffset == offset else { await close(reason: .invalidMessage); return }
                         let snapshot: [ApplicationSelection]
                         if let current = applicationSnapshot { snapshot = current }
                         else {
-                            guard offset == 0 else { await close(); return }
+                            guard offset == 0 else { await close(reason: .invalidMessage); return }
                             snapshot = try await ApplicationCatalog.all()
                             guard !closed, mediaState == .idle || mediaState == .complete else { return }
                             applicationSnapshot = snapshot
                         }
                         let start = Int(offset), end = min(Int(offset) + 32, snapshot.count)
-                        guard start <= end else { await close(); return }
+                        guard start <= end else { await close(reason: .invalidMessage); return }
                         let next = end < snapshot.count ? UInt16(end) : 0
                         nextApplicationOffset = next == 0 ? nil : next
                         sentApplicationCount = end
@@ -341,7 +350,7 @@ actor SignalingSession {
                     }
                     if case let .applicationIcon(id) = message, mediaState == .idle || mediaState == .complete {
                         guard let snapshot = applicationSnapshot,
-                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         let icon = await ApplicationCatalog.icon(processID: Int32(id), bundleIdentifier: selected.bundleIdentifier)
                         guard !closed, mediaState == .idle || mediaState == .complete else { return }
                         try await sendCatalogResponse(.applicationIconResult(id, icon))
@@ -353,17 +362,17 @@ actor SignalingSession {
                             nextLaunchableOffset = 0
                             sentLaunchableCount = 0
                         }
-                        guard nextLaunchableOffset == offset else { await close(); return }
+                        guard nextLaunchableOffset == offset else { await close(reason: .invalidMessage); return }
                         let snapshot: [LaunchableApplication]
                         if let current = launchableSnapshot { snapshot = current }
                         else {
-                            guard offset == 0 else { await close(); return }
+                            guard offset == 0 else { await close(reason: .invalidMessage); return }
                             snapshot = try await LaunchableApplicationCatalog.all()
                             guard !closed, mediaState == .idle else { return }
                             launchableSnapshot = snapshot
                         }
                         let start = Int(offset), end = min(Int(offset) + 32, snapshot.count)
-                        guard start <= end else { await close(); return }
+                        guard start <= end else { await close(reason: .invalidMessage); return }
                         let next = end < snapshot.count ? UInt16(end) : 0
                         nextLaunchableOffset = next == 0 ? nil : next
                         sentLaunchableCount = end
@@ -373,7 +382,7 @@ actor SignalingSession {
                     }
                     if case let .launchableApplicationIcon(id) = message, mediaState == .idle {
                         guard let snapshot = launchableSnapshot,
-                              let selected = snapshot.prefix(sentLaunchableCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentLaunchableCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         let icon = await LaunchableApplicationCatalog.icon(selected)
                         guard !closed, mediaState == .idle else { return }
                         try await sendCatalogResponse(.launchableApplicationIconResult(id, icon))
@@ -381,12 +390,12 @@ actor SignalingSession {
                     }
                     if case let .launchApplication(id) = message, mediaState == .idle {
                         guard let snapshot = launchableSnapshot,
-                              let selected = snapshot.prefix(sentLaunchableCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentLaunchableCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         mediaState = .launching
                         launchingID = id
                         timeout = Task { [weak self] in
                             do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                            await self?.close()
+                            await self?.close(reason: .timeout)
                         }
                         receive()
                         await onLaunchApplication(device, id, selected.url)
@@ -449,17 +458,17 @@ actor SignalingSession {
                             nextWindowOffset = 0
                             sentWindowCount = 0
                         }
-                        guard nextWindowOffset == offset else { await close(); return }
+                        guard nextWindowOffset == offset else { await close(reason: .invalidMessage); return }
                         let snapshot: [WindowSelection]
                         if let current = windowSnapshot { snapshot = current }
                         else {
-                            guard offset == 0 else { await close(); return }
+                            guard offset == 0 else { await close(reason: .invalidMessage); return }
                             snapshot = try await WindowCatalog.all()
                             guard !closed, mediaState == .idle else { return }
                             windowSnapshot = snapshot
                         }
                         let start = Int(offset), end = min(Int(offset) + 32, snapshot.count)
-                        guard start <= end else { await close(); return }
+                        guard start <= end else { await close(reason: .invalidMessage); return }
                         let next = end < snapshot.count ? UInt16(end) : 0
                         nextWindowOffset = next == 0 ? nil : next
                         sentWindowCount = end
@@ -469,13 +478,13 @@ actor SignalingSession {
                         return
                     }
                     if case let .windowAction(id, action) = message, mediaState == .idle {
-                        guard !watchingWindows else { await close(); return }
+                        guard !watchingWindows else { await close(reason: .invalidMessage); return }
                         guard let snapshot = windowSnapshot,
-                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         let exists: Bool
                         do { exists = try await WindowCatalog.matches(selected) }
                         catch is ShareableContentQuery.Failure { exists = false }
-                        guard !closed, mediaState == .idle else { await close(); return }
+                        guard !closed, mediaState == .idle else { await close(reason: .invalidMessage); return }
                         mediaState = .windowAction
                         windowActionID = id
                         receive()
@@ -485,26 +494,26 @@ actor SignalingSession {
                         }
                         timeout = Task { [weak self] in
                             do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                            await self?.close()
+                            await self?.close(reason: .timeout)
                         }
                         await onWindowAction(device, selected, action)
                         return
                     }
-                    guard !watchingWindows else { await close(); return }
+                    guard !watchingWindows else { await close(reason: .invalidMessage); return }
                     let target: MediaTarget?
                     switch message {
                     case .refreshWindow:
-                        guard mediaState == .complete, canRefreshWindow, let controlledWindow else { await close(); return }
+                        guard mediaState == .complete, canRefreshWindow, let controlledWindow else { await close(reason: .invalidMessage); return }
                         target = .windowControl(controlledWindow)
                     case .startMedia: target = .mainDisplay
                     case .startControl: target = .mainDisplayControl
                     case let .startDisplayControl(id), let .startDisplay(id):
-                        guard mediaState == .idle, displaySnapshot?.contains(where: { $0.id == id }) == true else { await close(); return }
+                        guard mediaState == .idle, displaySnapshot?.contains(where: { $0.id == id }) == true else { await close(reason: .invalidMessage); return }
                         guard try await DisplayCatalog.active().contains(where: { $0.id == id }) else { try await sendCatalogResponse(.targetUnavailable); return }
                         if case .startDisplayControl = message { target = .displayControl(id) } else { target = .display(id) }
                     case let .startApplication(id), let .startApplicationControl(id):
                         guard mediaState == .idle, let snapshot = applicationSnapshot,
-                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         guard try await ApplicationCatalog.matches(selected) else { try await sendCatalogResponse(.targetUnavailable); return }
                         if case .startApplicationControl = message {
                             target = .applicationControl(info: selected.info, bundleIdentifier: selected.bundleIdentifier)
@@ -513,7 +522,7 @@ actor SignalingSession {
                         }
                     case let .startWindowControl(id, _), let .startWindow(id):
                         guard mediaState == .idle, let snapshot = windowSnapshot,
-                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(); return }
+                              let selected = snapshot.prefix(sentWindowCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
                         guard try await WindowCatalog.matches(selected) else { try await sendCatalogResponse(.targetUnavailable); return }
                         if case let .startWindowControl(_, size) = message {
                             target = .windowControl(selected, size: size)
@@ -525,7 +534,7 @@ actor SignalingSession {
                     guard !closed else { return }
                     if let target, mediaState == .idle || message == .refreshWindow {
                         if resuming && message != .refreshWindow {
-                            guard await canResume(device) else { await close(); return }
+                            guard await canResume(device) else { await close(reason: .invalidMessage); return }
                             guard !closed, mediaState == .idle else { return }
                         }
                         if case let .windowControl(selection, _) = target {
@@ -534,13 +543,13 @@ actor SignalingSession {
                         mediaState = message == .refreshWindow ? .refreshingWindow : .preparingOffer
                         timeout = Task { [weak self] in
                             do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                            await self?.close()
+                            await self?.close(reason: .timeout)
                         }
                         await onMediaRequested(device, target, resuming)
                         if !closed { receive() }
                         return
                     }
-                    guard case let .answer(sdp) = message, mediaState == .awaitingAnswer else { await close(); return }
+                    guard case let .answer(sdp) = message, mediaState == .awaitingAnswer else { await close(reason: .invalidMessage); return }
                     mediaState = .complete
                     timeout?.cancel()
                     timeout = nil
@@ -550,24 +559,24 @@ actor SignalingSession {
                 }
                 let response = await handshake.receive(message)
                 guard !closed else { return }
-                guard let response else { await close(); return }
+                guard let response else { await close(reason: .authenticationRejected); return }
                 if case .accepted = response {
-                    guard await claimAuthentication(), !closed else { await close(); return }
+                    guard await claimAuthentication(), !closed else { await close(reason: .authenticationRejected); return }
                 }
                 let encoded = try SignalFrame.encode(response.encode())
                 connection.send(content: encoded, completion: .contentProcessed { [weak self] error in
                     Task { await self?.sent(response: response, error: error) }
                 })
-            } catch let permission as HostPermission { await close(notifying: .permissionRequired(permission)) }
+            } catch let permission as HostPermission { await close(notifying: .permissionRequired(permission), reason: .permissionRequired) }
             catch is ShareableContentQuery.Failure, is DisplayCatalog.CatalogError,
                   is WindowCatalog.CatalogError, is LaunchableApplicationCatalog.CatalogError {
                 do { try await sendCatalogResponse(.catalogUnavailable) }
-                catch { await close() }
+                catch { await close(reason: .sendFailed) }
             }
-            catch { await close() }
+            catch { await close(reason: .invalidMessage) }
         } else if complete {
             _ = try? decoder.finish()
-            await close()
+            await close(reason: .peerClosed)
         } else { receive() }
     }
 
@@ -581,7 +590,7 @@ actor SignalingSession {
 
     private func sentCatalog(error: NWError?) async {
         guard !closed else { return }
-        guard error == nil else { await close(); return }
+        guard error == nil else { await close(reason: .sendFailed); return }
         receive()
     }
 
@@ -603,7 +612,7 @@ actor SignalingSession {
                 let error: NWError? = await withCheckedContinuation { continuation in
                     connection.send(content: frame, completion: .contentProcessed { continuation.resume(returning: $0) })
                 }
-                if error != nil { await close(); return }
+                if error != nil { await close(reason: .sendFailed); return }
             }
         }
     }
@@ -624,10 +633,10 @@ actor SignalingSession {
     private func checkWindowWatch() async {
         // 仮想回線や中継機器が端末との切断後もTCP接続を維持することがある。
         guard !closed, watchingWindows, ContinuousClock.now >= windowWatchDeadline else { return }
-        guard !awaitingWindowPong else { await close(); return }
+        guard !awaitingWindowPong else { await close(reason: .timeout); return }
         awaitingWindowPong = true
         windowWatchDeadline = .now + .seconds(20)
-        do { try sendWindowEvent(.windowPing) } catch { await close() }
+        do { try sendWindowEvent(.windowPing) } catch { await close(reason: .sendFailed) }
     }
 
     private func notifyWindowsChanged() async throws {
@@ -638,7 +647,7 @@ actor SignalingSession {
     private func sendWindowEvent(_ event: SignalMessage) throws {
         let message = try SignalFrame.encode(event.encode())
         connection.send(content: message, completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { await self?.close() } }
+            if error != nil { Task { await self?.close(reason: .sendFailed) } }
         })
     }
 
@@ -663,19 +672,21 @@ actor SignalingSession {
         } catch {
             guard !closed, windowWatchID == watchID,
                   !(error is ShareableContentQuery.Failure), !(error is WindowCatalog.CatalogError) else { return }
-            if let permission = error as? HostPermission { await close(notifying: .permissionRequired(permission)) }
-            else { await close() }
+            if let permission = error as? HostPermission { await close(notifying: .permissionRequired(permission), reason: .permissionRequired) }
+            else { await close(reason: .catalogFailed) }
         }
     }
 
     private func sent(response: SignalMessage, error: NWError?) async {
         guard !closed else { return }
-        guard error == nil, response != .rejected else { await close(); return }
+        guard error == nil else { await close(reason: .sendFailed); return }
+        guard response != .rejected else { await close(reason: .authenticationRejected); return }
         if case .accepted = response {
             timeout?.cancel()
             timeout = nil
-            guard let authenticated = await handshake.authenticatedSession(), !closed else { await close(); return }
+            guard let authenticated = await handshake.authenticatedSession(), !closed else { await close(reason: .authenticationRejected); return }
             device = authenticated.device
+            Diagnostics.signaling.notice("端末を認証")
             await onAuthenticated(authenticated.device, authenticated.sharingID)
             guard await checkSession() else { return }
         }

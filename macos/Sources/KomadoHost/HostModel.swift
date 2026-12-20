@@ -41,6 +41,19 @@ final class HostModel: ObservableObject {
             self == .accessRequired || self == .keychainUnavailable || self == .identityInvalid
         }
 
+        var diagnosticName: String {
+            switch self {
+            case .stopped: "stopped"
+            case .starting: "starting"
+            case .waitingForNetwork: "waitingForNetwork"
+            case .keychainUnavailable: "keychainUnavailable"
+            case .identityInvalid: "identityInvalid"
+            case .failed: "failed"
+            case let .ready(endpoints): "ready(\(endpoints.count))"
+            case .accessRequired: "accessRequired"
+            }
+        }
+
         mutating func update(endpoints: [PairingEndpoint], failed: Bool) {
             guard self != .waitingForNetwork, self != .stopped, !needsUserAction else { return }
             if !endpoints.isEmpty { self = .ready(endpoints) }
@@ -49,7 +62,12 @@ final class HostModel: ObservableObject {
     }
 
     @Published private(set) var listenerState: ListenerState = .stopped {
-        didSet { updateWaitingSleepActivity() }
+        didSet {
+            if oldValue.diagnosticName != listenerState.diagnosticName {
+                Diagnostics.host.notice("待ち受けの状態: \(self.listenerState.diagnosticName, privacy: .public)")
+            }
+            updateWaitingSleepActivity()
+        }
     }
     @Published private(set) var restoreListening: Bool
     @Published private(set) var busy = false
@@ -63,7 +81,13 @@ final class HostModel: ObservableObject {
     var canRetryListening: Bool {
         restoreListening && listenerState == .failed
     }
-    @Published private(set) var connectedDevice: PairedDevice?
+    @Published private(set) var connectedDevice: PairedDevice? {
+        didSet {
+            if (oldValue == nil) != (connectedDevice == nil) {
+                Diagnostics.host.notice("端末の接続: \(self.connectedDevice != nil, privacy: .public)")
+            }
+        }
+    }
     @Published private(set) var sharingScreen = false
     @Published private(set) var sharingWindow = false
     @Published private(set) var sharingApplication = false
@@ -72,7 +96,11 @@ final class HostModel: ObservableObject {
     @Published private(set) var networkReady = false
     @Published private(set) var invitation: String?
     @Published private(set) var pairingSession: UUID?
-    @Published private(set) var error: HostError?
+    @Published private(set) var error: HostError? {
+        didSet {
+            if let error, error != oldValue { Diagnostics.host.error("エラーを表示: \(String(describing: error), privacy: .public)") }
+        }
+    }
     @Published private(set) var screenPermission = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityPermission: Bool
     @Published var allowClipboardSharing = false {
@@ -346,6 +374,7 @@ final class HostModel: ObservableObject {
             server = newServer
             try await newServer.start()
         } catch {
+            Diagnostics.host.error("待ち受けを開始できない: \(Diagnostics.describe(error), privacy: .public)")
             server = nil
             if listenerState == .starting { listenerState = .failed }
         }
@@ -578,6 +607,7 @@ final class HostModel: ObservableObject {
             audioSource = pausedSharing.audio
             allowAudioSharing = audioSource != nil
         case let .mediaRequested(id, device, target, resuming):
+            Diagnostics.media.notice("共有を要求: \(target.diagnosticKind, privacy: .public) 再開=\(resuming, privacy: .public)")
             pausedSharing = nil
             let preparation = UUID()
             mediaPreparationID = preparation
@@ -963,6 +993,7 @@ final class HostModel: ObservableObject {
                 }
             } catch {
                 let reason = DisplayCapture.StopReason(error: error)
+                Diagnostics.media.error("収録が停止: \(String(describing: reason), privacy: .public) \(Diagnostics.describe(error), privacy: .public)")
                 switch reason {
                 case .sourceUnavailable:
                     await self?.invalidateCapture(id: id, notifying: .targetUnavailable)
@@ -1591,6 +1622,22 @@ private extension PointerInput.Action {
         switch self {
         case .move, .drag(.move), .drag(.end): true
         case .click, .scroll, .drag(.begin): false
+        }
+    }
+}
+
+private extension MediaTarget {
+    // 名前やバンドルIDを含めず、対象の種類だけを記録する。
+    var diagnosticKind: String {
+        switch self {
+        case .mainDisplay: "mainDisplay"
+        case .mainDisplayControl: "mainDisplayControl"
+        case .display: "display"
+        case .displayControl: "displayControl"
+        case .application: "application"
+        case .applicationControl: "applicationControl"
+        case .window: "window"
+        case .windowControl: "windowControl"
         }
     }
 }

@@ -99,6 +99,7 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
         } catch (error: HostProtocolMismatchException) {
             return error.updateState
         } catch (error: Exception) {
+            Diagnostics.failure("登録を確認できない", error)
             return when {
                 error.isConnectionFailure() -> connectionUnavailable()
                 else -> State.VERIFICATION_FAILED
@@ -186,12 +187,16 @@ internal class MacRegistration(private val app: Application) : AndroidViewModel(
             }
             return complete(checkNotNull(staged), accepted = true)
         } catch (_: DeviceAuthenticationRejected) {
+            Diagnostics.failure("Macが登録を拒否")
             return complete(staged ?: return State.FAILED, accepted = false)
-        } catch (_: PairingConnectionUnavailable) {
+        } catch (error: PairingConnectionUnavailable) {
+            Diagnostics.failure("登録先のMacに接続できない", error)
             return connectionUnavailable()
         } catch (error: HostProtocolMismatchException) {
+            Diagnostics.failure("通信仕様の版が異なる")
             return if (staged != null) State.UNCONFIRMED else error.updateState
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Diagnostics.failure("登録できない", error)
             return if (staged != null) State.UNCONFIRMED else State.FAILED
         } finally {
             token.fill(0)

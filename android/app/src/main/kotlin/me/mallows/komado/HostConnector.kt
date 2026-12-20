@@ -89,6 +89,7 @@ internal class HostConnector(private val context: Context) : Closeable {
             try {
                 return connect(endpoint)
             } catch (error: IOException) {
+                Diagnostics.failure(if (endpoint.discovered) "探索したアドレスに接続できない" else "登録したアドレスに接続できない", error)
                 if (!error.canTryAnotherAddress()) throw error
                 // 登録した証明書と違うのは別の機器なので、Macのリセットではなく接続できなかったものとして扱う。
                 val effective = if (endpoint.discovered && error.isHostCertificateRejected()) {

@@ -86,13 +86,18 @@ final class HostMediaSession {
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 guard let self, self.pendingRevision != nil else { return }
                 self.close()
+                Diagnostics.media.error("映像の開始を端末が確認しない")
                 self.onFailure(.connection)
             }
         }
     }
 
     private func channelOpened() {
-        do { try sendCaptureIfReady() } catch { close(); onFailure(.media) }
+        do { try sendCaptureIfReady() } catch {
+            Diagnostics.media.error("収録の開始を通知できない")
+            close()
+            onFailure(.media)
+        }
     }
 
     private func sendCaptureIfReady() throws {
@@ -294,8 +299,9 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
     func enableControl(revision: UInt64) -> Bool { control.enable(revision: revision) }
     func advancePointer(to revision: UInt64) -> Bool { control.advancePointer(to: revision) }
 
-    private func fail(_ reason: HostMediaSession.Failure) {
+    private func fail(_ reason: HostMediaSession.Failure, cause: StaticString) {
         guard route.failIfActive() else { return }
+        Diagnostics.media.error("共有が失敗: \(String(describing: reason), privacy: .public) \(cause.description, privacy: .public)")
         control.close()
         continuation.finish()
         onFailure(reason)
@@ -306,16 +312,16 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
             let callback = lock.withLock { closed ? nil : onChannelOpen }
             callback?()
         } else if dataChannel.readyState == .closing || dataChannel.readyState == .closed {
-            fail(.connection)
+            fail(.connection, cause: "制御チャンネルが閉じた")
         }
     }
 
     func dataChannel(_ dataChannel: LKRTCDataChannel, didReceiveMessageWith buffer: LKRTCDataBuffer) {
         controlDeliveryLock.withLock {
-            guard route.isAllowed else { fail(.media); return }
-            guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(.media); return }
+            guard route.isAllowed else { fail(.media, cause: "操作が許可されていない"); return }
+            guard let input = control.accept(buffer.data, binary: buffer.isBinary) else { fail(.media, cause: "不正な操作データ"); return }
             let callback = lock.withLock { closed ? nil : onControl }
-            guard let callback, callback(input) else { fail(.media); return }
+            guard let callback, callback(input) else { fail(.media, cause: "操作の待ち行列があふれた"); return }
         }
     }
 
@@ -330,7 +336,8 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
         if newState == .complete { continuation.yield(()) }
     }
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
-        if newState == .failed { fail(.connection) }
+        Diagnostics.media.notice("ICEの状態: \(newState.rawValue, privacy: .public)")
+        if newState == .failed { fail(.connection, cause: "ICEが失敗") }
     }
     @objc(peerConnection:didChangeConnectionState:)
     func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCPeerConnectionState) {
@@ -342,14 +349,14 @@ final class HostPeerDelegate: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataCh
             }
             route.connected()
         case .disconnected:
-            let timeout = DispatchWorkItem { [weak self] in self?.fail(.connection) }
+            let timeout = DispatchWorkItem { [weak self] in self?.fail(.connection, cause: "切断から復帰しない") }
             let scheduled = lock.withLock {
                 guard !closed, disconnectTimeout == nil else { return false }
                 disconnectTimeout = timeout
                 return true
             }
             if scheduled { DispatchQueue.global().asyncAfter(deadline: .now() + Self.reconnectGrace, execute: timeout) }
-        case .failed, .closed: fail(.connection)
+        case .failed, .closed: fail(.connection, cause: "ピア接続が終了")
         default: break
         }
     }

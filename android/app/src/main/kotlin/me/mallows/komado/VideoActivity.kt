@@ -1131,6 +1131,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun signalingFailed(established: AuthenticatedHostConnection, error: Throwable, fallback: Int? = null) {
+        Diagnostics.failure("共有中の通信が失敗", error)
         if (error is HostCatalogUnavailableException) {
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
@@ -1160,6 +1161,7 @@ class VideoActivity : ComponentActivity() {
 
     private fun firstFrameTimedOut() {
         if (!active || switching || firstFrameShown) return
+        Diagnostics.failure("最初の映像が届かない")
         if (synchronized(lock) { connection != null } && media != null) {
             beginTargetSwitch(Picker.Windows(R.string.first_frame_unavailable))
         } else {
@@ -1169,6 +1171,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun connectionLost(established: AuthenticatedHostConnection) {
+        Diagnostics.event("Macとの接続が切れた")
         runOnUiThread {
             if (!isCurrent(established)) return@runOnUiThread
             val current = targetState
@@ -1363,6 +1366,7 @@ class VideoActivity : ComponentActivity() {
     }
 
     private fun connectionAttemptFailed(error: Exception) {
+        Diagnostics.failure("Macに接続できない", error)
         if (error is HostSessionEndedException || error is HostPermissionException || error is HostSessionInactiveException ||
             error is HostProtocolMismatchException) {
             stopAfterFailure(error)
