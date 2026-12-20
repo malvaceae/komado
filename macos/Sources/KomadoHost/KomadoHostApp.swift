@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import KomadoCore
 import SwiftUI
+import SystemConfiguration
 
 @main
 struct KomadoHostApp: App {
@@ -317,14 +318,26 @@ private struct HostView: View {
                 if !model.screenPermission || !model.accessibilityPermission {
                     Text("システム設定の「プライバシーとセキュリティ」でKomadoを許可できます。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("システム設定を開く") {
-                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
-                            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+                    if !model.screenPermission {
+                        Text("画面収録を許可しても「未許可」のままなら、Komadoを終了して開き直してください。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        if !model.screenPermission {
+                            Button("画面収録の設定を開く") { Self.openPrivacySettings("Privacy_ScreenCapture") }
+                        }
+                        if !model.accessibilityPermission {
+                            Button("アクセシビリティの設定を開く") { Self.openPrivacySettings("Privacy_Accessibility") }
                         }
                     }
                 }
             }
         }
+    }
+
+    private static func openPrivacySettings(_ anchor: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func permissionRow(_ title: String, symbol: String, description: String, allowed: Bool, action: @escaping () -> Void) -> some View {
@@ -417,7 +430,8 @@ private struct HostView: View {
             } else if !model.ready {
                 Text(model.connectionDetail)
                     .foregroundStyle(.secondary)
-            } else if let invitation = model.invitation, let image = pairingImage(invitation: invitation) {
+            } else if let invitation = model.invitation, let fingerprint = model.fingerprint,
+                      let endpoint = model.pairingEndpoints.first(where: { $0.id == selectedEndpoint }) ?? model.pairingEndpoints.first {
                 Text("接続する端末のKomadoでQRコードを読み取ってください。")
                 Picker("接続先", selection: Binding(
                     get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
@@ -425,8 +439,7 @@ private struct HostView: View {
                 )) {
                     ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
                 }
-                Image(decorative: image, scale: 1)
-                    .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+                PairingQRCodeImage(invitation: invitation, endpoint: endpoint, fingerprint: fingerprint)
                     .frame(width: 256, height: 256)
                 Text("QRコードの有効期限は2分です。信頼できる端末で読み取ってください。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -454,15 +467,38 @@ private struct HostView: View {
         .frame(minWidth: 340)
     }
 
-    private func pairingImage(invitation: String) -> CGImage? {
-        guard let endpoint = model.pairingEndpoints.first(where: { $0.id == selectedEndpoint }) ?? model.pairingEndpoints.first,
-              let fingerprint = model.fingerprint else { return nil }
-        let systemName = Host.current().localizedName ?? ""
-        let usableName = !systemName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && systemName.utf8.count <= 256 &&
-            systemName.unicodeScalars.allSatisfy { !($0.value <= 0x1F || (0x7F...0x9F).contains($0.value)) }
-        let payload = PairingInvitation(name: usableName ? systemName : "Mac", host: endpoint.address, port: endpoint.port,
-            fingerprint: fingerprint.replacingOccurrences(of: ":", with: ""), token: invitation)
-        guard let data = try? payload.encode() else { return nil }
+}
+
+private struct PairingQRCodeImage: View {
+    let invitation: String
+    let endpoint: PairingEndpoint
+    let fingerprint: String
+    @State private var image: (key: String, value: CGImage?)?
+
+    private var key: String { "\(invitation)|\(endpoint.id)|\(fingerprint)" }
+
+    var body: some View {
+        Group {
+            if let image, image.key == key, let value = image.value {
+                Image(decorative: value, scale: 1)
+                    .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+            } else if image?.key == key {
+                Text("QRコードを作成できませんでした。")
+            } else {
+                ProgressView()
+            }
+        }
+        // 画面の更新のたびに作り直さず、招待と接続先が変わったときだけ作る。
+        .task(id: key) { image = (key, Self.render(invitation: invitation, endpoint: endpoint, fingerprint: fingerprint)) }
+    }
+
+    private static func render(invitation: String, endpoint: PairingEndpoint, fingerprint: String) -> CGImage? {
+        let computerName = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? ""
+        func encode(_ name: String) -> Data? {
+            try? PairingInvitation(name: name, host: endpoint.address, port: endpoint.port,
+                                   fingerprint: fingerprint.replacingOccurrences(of: ":", with: ""), token: invitation).encode()
+        }
+        guard let data = encode(computerName) ?? encode("Mac") else { return nil }
         return PairingQRCode.image(for: data)
     }
 }
