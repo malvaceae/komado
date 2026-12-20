@@ -16,6 +16,7 @@ import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.util.Date
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,26 @@ class HostCertificateTrustManagerTest {
             exchange(cert, key, HostCertificateTrustManager(fingerprint))
         }
         assertArrayEquals(original, MessageDigest.getInstance("SHA-256").digest(cert.encoded))
+    }
+
+    @Test fun acceptsPinnedCertificateOutsideItsValidityPeriod() {
+        val day = TimeUnit.DAYS.toMillis(1)
+        val now = System.currentTimeMillis()
+        for ((start, end) in listOf(now - 10 * day to now - day, now + day to now + 10 * day)) {
+            store.deleteEntry(alias)
+            val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            generator.initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
+                .setCertificateSubject(X500Principal("CN=Komado test"))
+                .setCertificateNotBefore(Date(start))
+                .setCertificateNotAfter(Date(end))
+                .build())
+            generator.generateKeyPair()
+            val cert = store.getCertificate(alias) as X509Certificate
+            val key = store.getKey(alias, null) as PrivateKey
+            val fingerprint = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            assertEquals(7, exchange(cert, key, HostCertificateTrustManager(fingerprint)))
+        }
     }
 
     @Test fun rejectsInvalidPinLength() {

@@ -18,13 +18,13 @@ struct HostCredentials: Codable, Sendable {
         privateKey = key.rawRepresentation
         let signingKey = Certificate.PrivateKey(key)
         let name = try DistinguishedName { CommonName("Komado host") }
-        let now = Date()
+        // 端末は証明書を指紋で照合するため、期限で接続を止めない。RFC 5280の期限なしの値を使う。
         let certificate = try Certificate(
             version: .v3,
             serialNumber: .init(),
             publicKey: signingKey.publicKey,
-            notValidBefore: now.addingTimeInterval(-300),
-            notValidAfter: now.addingTimeInterval(365 * 5 * 24 * 60 * 60),
+            notValidBefore: Self.unboundedValidity.lowerBound,
+            notValidAfter: Self.unboundedValidity.upperBound,
             issuer: name,
             subject: name,
             signatureAlgorithm: .ecdsaWithSHA256,
@@ -39,6 +39,14 @@ struct HostCredentials: Codable, Sendable {
         certificateDER = SecCertificateCopyData(secCertificate) as Data
     }
 
+    static let unboundedValidity: ClosedRange<Date> = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let start = calendar.date(from: DateComponents(year: 2000, month: 1, day: 1))!
+        let end = calendar.date(from: DateComponents(year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59))!
+        return start...end
+    }()
+
     func makeIdentity() throws -> HostTLSIdentity {
         let attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
@@ -48,7 +56,6 @@ struct HostCredentials: Codable, Sendable {
               let signingKey = SecKeyCreateWithData(key.x963Representation as CFData, attributes as CFDictionary, nil),
               let secCertificate = SecCertificateCreateWithData(nil, certificateDER as CFData),
               let certificate = try? Certificate(secCertificate),
-              certificate.notValidBefore <= Date(), certificate.notValidAfter > Date(),
               certificate.issuer == certificate.subject,
               certificate.publicKey == Certificate.PublicKey(key.publicKey),
               certificate.publicKey.isValidSignature(certificate.signature, for: certificate),

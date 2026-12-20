@@ -7,6 +7,7 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.X509TrustManager
 
 // 照合する証明書の指紋は接続前にMacのQRコードから取得する。
+// 指紋が一致すれば同じ証明書なので、端末の時計がずれていても接続できるよう有効期間は確認しない。
 class HostCertificateTrustManager(expectedFingerprintSha256: ByteArray) : X509TrustManager {
     private val fingerprint = expectedFingerprintSha256.copyOf()
 
@@ -24,7 +25,6 @@ class HostCertificateTrustManager(expectedFingerprintSha256: ByteArray) : X509Tr
             if (!MessageDigest.isEqual(fingerprint, actualFingerprint)) {
                 throw CertificateException("Host certificate fingerprint mismatch")
             }
-            certificate.checkValidity()
             if (certificate.basicConstraints != -1 || certificate.issuerX500Principal != certificate.subjectX500Principal) {
                 throw CertificateException("Expected a self-signed host certificate")
             }

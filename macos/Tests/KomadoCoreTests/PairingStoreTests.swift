@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import X509
 import XCTest
 @testable import KomadoCore
 
@@ -94,6 +95,14 @@ final class PairingStoreTests: XCTestCase {
             }
         }
         XCTAssertTrue(store.devices.isEmpty)
+    }
+
+    func testHostCertificateDoesNotExpire() throws {
+        let identity = try HostCredentials().makeIdentity()
+        let certificate = try Certificate(derEncoded: Array(identity.certificateDER))
+        XCTAssertEqual(certificate.notValidBefore, HostCredentials.unboundedValidity.lowerBound)
+        XCTAssertEqual(certificate.notValidAfter, HostCredentials.unboundedValidity.upperBound)
+        XCTAssertEqual(Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: certificate.notValidAfter).year, 9999)
     }
 
     func testMismatchedCertificateIsNeverReplacedAutomatically() throws {

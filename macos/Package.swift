@@ -16,7 +16,7 @@ let package = Package(
         .target(name: "KomadoCore", dependencies: [.product(name: "X509", package: "swift-certificates")]),
         .executableTarget(name: "KomadoHost", dependencies: ["KomadoCore", .product(name: "LiveKitWebRTC", package: "webrtc-xcframework")],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
-        .testTarget(name: "KomadoCoreTests", dependencies: ["KomadoCore"]),
+        .testTarget(name: "KomadoCoreTests", dependencies: ["KomadoCore", .product(name: "X509", package: "swift-certificates")]),
         .testTarget(name: "KomadoHostTests", dependencies: ["KomadoHost", "KomadoCore"]),
     ]
 )
