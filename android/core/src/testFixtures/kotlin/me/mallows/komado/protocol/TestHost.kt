@@ -26,9 +26,10 @@ object TestHost {
                 fields[6].asLong.takeIf { it != 0L }, fields[7].asLong.takeIf { it != 0L })
             "keyboard.preview" -> KeyboardPreview(sequence, revision, fields[4].asLong, fields[5].asLong.takeIf { it != 0L })
             "pointer.click" -> PointerClick(sequence, revision, fields[4].asInt, fields[5].asInt,
-                PointerClick.Button.valueOf(fields[6].asString.uppercase()), if (fields.size() == 8) fields[7].asInt else 1)
+                PointerClick.Button.valueOf(fields[6].asString.uppercase()), if (fields.size() >= 8) fields[7].asInt else 1,
+                if (fields.size() == 9) fields[8].asInt else 0)
             "pointer.drag" -> PointerDrag(sequence, revision, fields[4].asInt, fields[5].asInt,
-                PointerDrag.Phase.valueOf(fields[6].asString.uppercase()))
+                PointerDrag.Phase.valueOf(fields[6].asString.uppercase()), if (fields.size() == 8) fields[7].asInt else 0)
             "pointer.move" -> PointerMove(sequence, revision, fields[4].asInt, fields[5].asInt)
             "pointer.scroll" -> PointerScroll(sequence, revision, fields[4].asInt, fields[5].asInt, fields[6].asInt, fields[7].asInt)
             "clipboard.get" -> clipboard(ClipboardOperation.Get)

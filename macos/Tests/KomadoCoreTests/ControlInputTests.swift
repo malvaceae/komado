@@ -41,6 +41,20 @@ final class ControlInputTests: XCTestCase {
         }
     }
 
+    func testPointerModifiers() throws {
+        func decode(_ fields: [String]) throws -> PointerInput? {
+            guard case let .pointer(input) = ControlInput.decode(try JSONSerialization.data(withJSONObject: fields)) else { return nil }
+            return input
+        }
+        XCTAssertEqual(try decode(["1", "pointer.click", "1", "2", "3", "4", "left", "1", "9"]),
+                       PointerInput(sequence: 1, captureRevision: 2, x: 3, y: 4, action: .click(.left), modifiers: 9))
+        XCTAssertEqual(try decode(["1", "pointer.click", "1", "2", "3", "4", "left", "2", "15"]),
+                       PointerInput(sequence: 1, captureRevision: 2, x: 3, y: 4, action: .click(.left, count: 2), modifiers: 15))
+        XCTAssertEqual(try decode(["1", "pointer.drag", "1", "2", "3", "4", "move", "2"]),
+                       PointerInput(sequence: 1, captureRevision: 2, x: 3, y: 4, action: .drag(.move), modifiers: 2))
+        XCTAssertEqual(try decode(["1", "pointer.click", "1", "2", "3", "4", "middle"])?.modifiers, 0)
+    }
+
     func testPointerMove() throws {
         try check("pointer-move", limit: 1024) {
             if case let .pointer(input) = $0, case .move = input.action { return true }

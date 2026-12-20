@@ -51,8 +51,11 @@ final class PointerDispatcher {
         let input = event.input
         let point = event.point
         guard accepts(input), trusted(), let source = CGEventSource(stateID: .privateState) else { return false }
+        let flags = CGEventFlags(modifiers: input.modifiers)
         func mouse(_ type: CGEventType, _ button: CGMouseButton = .left) -> CGEvent? {
-            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+            event?.flags = flags
+            return event
         }
         switch input.action {
         case let .click(button, count):
@@ -83,9 +86,11 @@ final class PointerDispatcher {
         case .drag(.move):
             guard let move = mouse(.leftMouseDragged) else { return false }
             drag?.release.location = point
+            drag?.release.flags = flags
             post(move)
         case .drag(.end):
             drag?.release.location = point
+            drag?.release.flags = flags
             cancel()
         }
         sequence = input.sequence

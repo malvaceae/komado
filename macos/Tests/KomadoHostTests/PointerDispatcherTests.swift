@@ -43,6 +43,28 @@ final class PointerDispatcherTests: XCTestCase {
         XCTAssertTrue(events.allSatisfy { $0.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty })
     }
 
+    @MainActor func testClicksAndDragsCarryTheHeldModifiers() throws {
+        let geometry = try XCTUnwrap(CaptureGeometry(revision: 1, bounds: CGRect(x: 0, y: 0, width: 100, height: 100)))
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: geometry.bounds.size,
+                                                        contentRect: CGRect(origin: .zero, size: geometry.bounds.size)))
+        var events: [CGEvent] = []
+        let dispatcher = PointerDispatcher(trusted: { true }, post: { events.append($0) })
+        let keys: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+        func send(_ sequence: UInt64, _ action: PointerInput.Action, _ modifiers: UInt8) -> Bool {
+            dispatcher.dispatch(PointerInput(sequence: sequence, captureRevision: 1, x: 500_000, y: 500_000,
+                                             action: action, modifiers: modifiers), geometry: geometry, mapping: mapping)
+        }
+        XCTAssertTrue(send(1, .click(.left), 9))
+        XCTAssertTrue(send(2, .drag(.begin), 2))
+        XCTAssertTrue(send(3, .drag(.move), 2))
+        XCTAssertTrue(send(4, .drag(.end), 4))
+        XCTAssertTrue(send(5, .click(.right), 0))
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                                            .rightMouseDown, .rightMouseUp])
+        XCTAssertEqual(events.map { $0.flags.intersection(keys) },
+                       [[.maskCommand, .maskShift], [.maskCommand, .maskShift], .maskAlternate, .maskAlternate, .maskControl, [], []])
+    }
+
     @MainActor
     func testDispatchesCompleteClickAndRejectsReplayOrUnsafeState() throws {
         let geometry = try XCTUnwrap(CaptureGeometry(revision: 3, bounds: CGRect(x: 100, y: 200, width: 200, height: 100)))

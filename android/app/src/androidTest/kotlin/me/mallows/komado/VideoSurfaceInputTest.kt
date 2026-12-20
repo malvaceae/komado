@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.doubleClick
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -667,6 +669,29 @@ class VideoSurfaceInputTest {
             val config = ViewConfiguration.get(InstrumentationRegistry.getInstrumentation().targetContext)
             assertEquals(-config.scaledVerticalScrollFactor, scrolls.single().y, 1f)
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun heldKeyboardModifiersAccompanyMouseClicksAndDrags() = withSurface { viewport ->
+        val modifiers = mutableListOf<Int>()
+        compose.runOnIdle {
+            viewport.onMouseClick = { _, _, _ -> modifiers.add(viewport.heldModifiers) }
+            viewport.onVideoTap = { _, _ -> modifiers.add(viewport.heldModifiers) }
+            viewport.onVideoDrag = { _, _, _ -> modifiers.add(viewport.heldModifiers); true }
+        }
+        compose.onNodeWithContentDescription(label).performMultiModalInput {
+            key { keyDown(Key.MetaLeft); keyDown(Key.ShiftLeft) }
+            mouse { moveTo(center); press(MouseButton.Primary); release(MouseButton.Primary) }
+            key { keyUp(Key.ShiftLeft) }
+            mouse {
+                press(MouseButton.Primary)
+                moveTo(center + Offset(120f, 20f))
+                release(MouseButton.Primary)
+            }
+            key { keyUp(Key.MetaLeft) }
+            mouse { rightClick(center) }
+        }
+        compose.runOnIdle { assertEquals(listOf(9, 1, 1, 1, 0), modifiers) }
     }
 
     @Test fun trackpadCursorFollowsAnExternalMouseDragAndItsEndpoint() = withSurface { viewport ->

@@ -23,7 +23,7 @@ public enum ControlInput: Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) -> ControlInput? {
-        guard let fields = ControlFields.decode(data, count: 4...8, limit: ClipboardCodec.maximumMessageBytes),
+        guard let fields = ControlFields.decode(data, count: 4...9, limit: ClipboardCodec.maximumMessageBytes),
               let sequence = ControlFields.sequence(fields[2]),
               let revision = ControlFields.sequence(fields[3]) else { return nil }
         switch fields[1] {
@@ -49,8 +49,9 @@ public enum ControlInput: Equatable, Sendable {
             guard data.count <= 1024, fields.count >= 6,
                   let x = ControlFields.integer(fields[4], max: 1_000_000),
                   let y = ControlFields.integer(fields[5], max: 1_000_000),
-                  let action = PointerInput.action(fields) else { return nil }
-            return .pointer(PointerInput(sequence: sequence, captureRevision: revision, x: UInt32(x), y: UInt32(y), action: action))
+                  let (action, modifiers) = PointerInput.action(fields) else { return nil }
+            return .pointer(PointerInput(sequence: sequence, captureRevision: revision, x: UInt32(x), y: UInt32(y),
+                                         action: action, modifiers: modifiers))
         default:
             guard let operation = ClipboardRequest.operation(fields) else { return nil }
             return .clipboard(ClipboardRequest(sequence: sequence, captureRevision: revision, operation: operation))

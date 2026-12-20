@@ -1535,7 +1535,7 @@ class VideoActivity : ComponentActivity() {
                 phase == PointerDrag.Phase.BEGIN && keyboard?.finishComposition() == false) false else {
                 val location = viewport?.mapTap(x, y, revision, tapMapper)
                 if (location == null) false else {
-                    val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase)
+                    val drag = PointerDrag(location.sequence, location.captureRevision, location.x, location.y, phase, pointerModifiers())
                     val sent = media?.sendPointer(drag) == true
                     if (!sent) controlSendFailed()
                     sent
@@ -1543,6 +1543,9 @@ class VideoActivity : ComponentActivity() {
             }
         }
     }
+
+    // 画面の修飾キーは文字入力と同じく選んでいる間だけ、クリックやドラッグにも重ねる。
+    private fun pointerModifiers() = (keyboard?.modifiers ?: 0) or (viewport?.heldModifiers ?: 0)
 
     private fun pointerRevision(): Long? {
         val revision = captureRevision ?: return null
@@ -1555,7 +1558,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || !remote.controlMode || !firstFrameShown) return false
         val revision = pointerRevision() ?: return false
         if (keyboard?.finishComposition() == false) return false
-        val click = viewport?.mapTap(x, y, revision, tapMapper, button, count) ?: return false
+        val click = viewport?.mapTap(x, y, revision, tapMapper, button, count)?.copy(modifiers = pointerModifiers()) ?: return false
         val sent = media?.sendPointer(click) == true
         if (sent && button == PointerClick.Button.LEFT) keyboard?.expectFocus(click.sequence)
         if (!sent) controlSendFailed()

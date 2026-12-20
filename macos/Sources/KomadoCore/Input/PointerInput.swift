@@ -17,6 +17,17 @@ public struct PointerInput: Equatable, Sendable {
     public let x: UInt32
     public let y: UInt32
     public let action: Action
+    // キーボードと同じく ⌘ 1、⌥ 2、Control 4、Shift 8 のビットで表す。クリックとドラッグだけが持つ。
+    public let modifiers: UInt8
+
+    public init(sequence: UInt64, captureRevision: UInt64, x: UInt32, y: UInt32, action: Action, modifiers: UInt8 = 0) {
+        self.sequence = sequence
+        self.captureRevision = captureRevision
+        self.x = x
+        self.y = y
+        self.action = action
+        self.modifiers = modifiers
+    }
 
     public var dragAcknowledgement: Data? {
         guard action == .drag(.move) else { return nil }
@@ -28,23 +39,31 @@ public struct PointerInput: Equatable, Sendable {
         return geometry.point(x: normalized.x, y: normalized.y, captureRevision: captureRevision)
     }
 
-    static func action(_ fields: [String]) -> Action? {
+    static func action(_ fields: [String]) -> (Action, modifiers: UInt8)? {
         switch (fields[1], fields.count) {
-        case ("pointer.click", 7):
+        case ("pointer.click", 7...9):
             guard let button = Button(rawValue: fields[6]) else { return nil }
-            return .click(button)
-        case ("pointer.click", 8) where fields[6] == "left" && fields[7] == "2":
-            return .click(.left, count: 2)
+            let count: UInt8 = fields.count == 7 ? 1 : fields[7] == "2" ? 2 : fields[7] == "1" && fields.count == 9 ? 1 : 0
+            guard count > 0, count == 1 || button == .left,
+                  let modifiers = fields.count == 9 ? modifiers(fields[8]) : 0 else { return nil }
+            return (.click(button, count: count), modifiers)
         case ("pointer.scroll", 8):
             guard let horizontal = delta(fields[6]), let vertical = delta(fields[7]),
                   horizontal != 0 || vertical != 0 else { return nil }
-            return .scroll(horizontal: horizontal, vertical: vertical)
-        case ("pointer.drag", 7):
-            guard let phase = Phase(rawValue: fields[6]) else { return nil }
-            return .drag(phase)
-        case ("pointer.move", 6): return .move
+            return (.scroll(horizontal: horizontal, vertical: vertical), 0)
+        case ("pointer.drag", 7...8):
+            guard let phase = Phase(rawValue: fields[6]),
+                  let modifiers = fields.count == 8 ? modifiers(fields[7]) : 0 else { return nil }
+            return (.drag(phase), modifiers)
+        case ("pointer.move", 6): return (.move, 0)
         default: return nil
         }
+    }
+
+    // 押していない場合は項目自体を省くため、0は受け付けない。
+    private static func modifiers(_ text: String) -> UInt8? {
+        guard let value = ControlFields.integer(text, max: 15), value > 0 else { return nil }
+        return UInt8(value)
     }
 
     private static func delta(_ text: String) -> Int32? {

@@ -13,8 +13,12 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.unit.IntSize
 import me.mallows.komado.input.NormalizedPoint
@@ -231,8 +235,15 @@ internal class VideoViewportState(context: Context) {
     private var scrollRemainder = Offset.Zero
     private var mouseButton: PointerClick.Button? = null
 
+    // 外付けキーボードで押している修飾キー。⌘ 1、⌥ 2、Control 4、Shift 8 のビットで表す。
+    var heldModifiers = 0
+        private set
+
     fun handle(event: PointerEvent) {
         val first = event.changes.firstOrNull() ?: return
+        val keys = event.keyboardModifiers
+        heldModifiers = (if (keys.isMetaPressed) 1 else 0) or (if (keys.isAltPressed) 2 else 0) or
+            (if (keys.isCtrlPressed) 4 else 0) or (if (keys.isShiftPressed) 8 else 0)
         if (first.type == PointerType.Mouse) {
             if (primary != null || twoFingerMode != TwoFingerMode.NONE) {
                 if (event.type != PointerEventType.Press && event.type != PointerEventType.Scroll) return

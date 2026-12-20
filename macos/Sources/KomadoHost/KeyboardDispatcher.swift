@@ -25,10 +25,7 @@ final class KeyboardDispatcher {
         case .keypadenter: [.maskNumericPad]
         default: []
         }
-        if input.modifiers & 1 != 0 { flags.insert(.maskCommand) }
-        if input.modifiers & 2 != 0 { flags.insert(.maskAlternate) }
-        if input.modifiers & 4 != 0 { flags.insert(.maskControl) }
-        if input.modifiers & 8 != 0 { flags.insert(.maskShift) }
+        flags.formUnion(CGEventFlags(modifiers: input.modifiers))
         return sendPair(sequence: input.sequence, code: Self.keyCode(input.key), flags: flags, post: post ?? self.post)
     }
 
@@ -201,5 +198,15 @@ enum KeyboardTextBatch {
         else if allowed, let field { self = .sending(input.composition, window: window, field: field) }
         else { self = .discarding }
         return allowed
+    }
+}
+
+extension CGEventFlags {
+    init(modifiers: UInt8) {
+        self = []
+        if modifiers & 1 != 0 { insert(.maskCommand) }
+        if modifiers & 2 != 0 { insert(.maskAlternate) }
+        if modifiers & 4 != 0 { insert(.maskControl) }
+        if modifiers & 8 != 0 { insert(.maskShift) }
     }
 }

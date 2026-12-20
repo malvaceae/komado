@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:pointer-click:v1",
   "title": "Komado pointer click v1",
-  "description": "Use the revision of the displayed pointer.layout, initially the one from capture.ready. Sequence and revision are limited to 9007199254740991 by the implementations.",
+  "description": "Use the revision of the displayed pointer.layout, initially the one from capture.ready. Sequence and revision are limited to 9007199254740991 by the implementations. The click count is present as 2 for a left double click, or as 1 or 2 when modifiers follow. Modifiers are present only while held, as a bit mask: Command 1, Option 2, Control 4, Shift 8.",
   "type": "array",
   "prefixItems": [
     { "const": "1" },
@@ -12,11 +12,20 @@
     { "type": "string", "pattern": "^(0|[1-9][0-9]{0,5}|1000000)$", "maxLength": 7, "not": { "pattern": "[^0-9]" } },
     { "type": "string", "pattern": "^(0|[1-9][0-9]{0,5}|1000000)$", "maxLength": 7, "not": { "pattern": "[^0-9]" } },
     { "enum": ["left", "right", "middle"] },
-    { "const": "2" }
+    { "enum": ["1", "2"] },
+    { "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"] }
   ],
   "minItems": 7,
-  "maxItems": 8,
-  "if": { "minItems": 8 },
-  "then": { "prefixItems": [{}, {}, {}, {}, {}, {}, { "const": "left" }] },
+  "maxItems": 9,
+  "allOf": [
+    {
+      "if": { "minItems": 8, "maxItems": 8 },
+      "then": { "prefixItems": [{}, {}, {}, {}, {}, {}, {}, { "const": "2" }] }
+    },
+    {
+      "if": { "minItems": 8, "prefixItems": [{}, {}, {}, {}, {}, {}, {}, { "const": "2" }] },
+      "then": { "prefixItems": [{}, {}, {}, {}, {}, {}, { "const": "left" }] }
+    }
+  ],
   "items": false
 }
