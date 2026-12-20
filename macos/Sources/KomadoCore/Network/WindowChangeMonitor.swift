@@ -137,7 +137,7 @@ public final class WindowChangeMonitor {
         let app = AXUIElementCreateApplication(pid)
         let names = focusOnly
             ? [kAXFocusedUIElementChangedNotification, kAXFocusedWindowChangedNotification]
-            : [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification,
+            : [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification, kAXFocusedWindowChangedNotification,
                kAXTitleChangedNotification, kAXWindowResizedNotification, kAXWindowMovedNotification,
                kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
                kAXApplicationHiddenNotification, kAXApplicationShownNotification]

@@ -142,13 +142,13 @@ final class ApplicationInteractionTests: DesktopTestCase {
         let normalized = CGPoint(x: (point.x - parent.frame.minX) / parent.frame.width,
                                  y: (point.y - parent.frame.minY) / parent.frame.height)
         for _ in 0..<50 {
-            if capture.inputCandidateID == candidate.windowID, let pixel = output.pixel(at: normalized), pixel[1] > 180 { break }
+            if capture.attachedPanel?.window.id == candidate.windowID, let pixel = output.pixel(at: normalized), pixel[1] > 180 { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         try input.check()
         let listed = try await WindowCatalog.all().filter { $0.processID == pid }
         XCTAssertEqual(Set(listed.map(\.info.id)), [parent.windowID, dialog.windowID])
-        XCTAssertEqual(capture.inputCandidateID, candidate.windowID)
+        XCTAssertEqual(capture.attachedPanel?.window.id, candidate.windowID)
         XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[1], 180)
         let mapping = try XCTUnwrap(capture.frameMapping)
         XCTAssertTrue(mapping.sourceSizeMatches(parent.frame.size), "\(mapping) for \(parent.frame)")
@@ -160,12 +160,13 @@ final class ApplicationInteractionTests: DesktopTestCase {
         XCTAssertTrue(current.extendsToInputIndicator(transient))
         XCTAssertFalse(current.extendsToInputIndicator(mapping))
         let safety = WindowControlSafety(target: current, accessibilityElement: element)
-        let surface = ControlSurface.window(safety, current, try XCTUnwrap(ControlWindowSnapshot.onScreen()))
-        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: mapping), .covered)
-        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: mapping, inputCandidateID: capture.inputCandidateID), .allowed)
+        let windows = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+        let surface = ControlSurface.window(safety, current, windows, panel: capture.attachedPanel)
+        XCTAssertEqual(ControlSurface.window(safety, current, windows).access(at: point, for: .click(.left), mapping: mapping), .covered)
+        XCTAssertEqual(surface.access(at: point, for: .click(.left), mapping: mapping), .allowed)
         let other = CGPoint(x: dialog.frame.midX, y: dialog.frame.midY)
         XCTAssertEqual(ControlWindowSnapshot.at(other)?.id, dialog.windowID)
-        XCTAssertEqual(surface.access(at: other, for: .click(.left), mapping: mapping, inputCandidateID: capture.inputCandidateID), .covered)
+        XCTAssertEqual(surface.access(at: other, for: .click(.left), mapping: mapping), .covered)
         let unrelated = try XCTUnwrap(WindowActions.element(for: popup, among: owned))
         XCTAssertEqual(WindowOverlay.identify(unrelated), .popup)
         XCTAssertNil(FocusedWindow.popupOwner(of: unrelated, processID: pid))
@@ -174,12 +175,12 @@ final class ApplicationInteractionTests: DesktopTestCase {
             let revision = capture.pointerRevision + 1
             try NSStringFromPoint(origin).write(to: move, atomically: true, encoding: .utf8)
             for _ in 0..<50 {
-                if capture.pointerRevision >= revision, capture.inputPanel?.window.bounds.minX == origin.x,
+                if capture.pointerRevision >= revision, capture.attachedPanel?.window.bounds.minX == origin.x,
                    capture.frameMapping != nil { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
             try input.check()
-            let panel = try XCTUnwrap(capture.inputPanel)
+            let panel = try XCTUnwrap(capture.attachedPanel)
             let expanded = try XCTUnwrap(capture.frameMapping)
             XCTAssertEqual(panel.window.bounds.minX, origin.x)
             XCTAssertFalse(parent.frame.contains(panel.window.bounds))
@@ -197,15 +198,15 @@ final class ApplicationInteractionTests: DesktopTestCase {
             }
             XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: location))[1], 180)
             let visible = try XCTUnwrap(ControlWindowSnapshot.onScreen())
-            let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: expanded, windows: visible, inputPanel: panel))
+            let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: expanded, windows: visible, attachedPanel: panel))
             let geometry = try XCTUnwrap(CaptureGeometry(revision: capture.pointerRevision, bounds: bounds))
             let click = PointerInput(sequence: revision, captureRevision: revision, x: UInt32((location.x * 1_000_000).rounded()),
                                      y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
             let mapped = try XCTUnwrap(click.point(in: geometry, mapping: expanded))
             XCTAssertEqual(mapped.x, center.x, accuracy: 1)
             XCTAssertEqual(mapped.y, center.y, accuracy: 1)
-            XCTAssertEqual(ControlSurface.window(safety, current, visible).access(at: mapped, for: .click(.left), mapping: expanded,
-                                                                                inputCandidateID: capture.inputCandidateID), .allowed)
+            XCTAssertEqual(ControlSurface.window(safety, current, visible, panel: panel)
+                .access(at: mapped, for: .click(.left), mapping: expanded), .allowed)
         }
         try await checkCandidate(at: NSPoint(x: 207, y: 140))
         for _ in 0..<2 {
@@ -216,10 +217,10 @@ final class ApplicationInteractionTests: DesktopTestCase {
         }
         try Data().write(to: close)
         for _ in 0..<50 {
-            if capture.inputCandidateID == nil, capture.frameMapping != nil, let pixel = output.pixel(at: normalized), pixel[2] > 180 { break }
+            if capture.attachedPanel == nil, capture.frameMapping != nil, let pixel = output.pixel(at: normalized), pixel[2] > 180 { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertNil(capture.inputCandidateID)
+        XCTAssertNil(capture.attachedPanel)
         XCTAssertGreaterThan(try XCTUnwrap(output.pixel(at: normalized))[2], 180)
         XCTAssertTrue(try XCTUnwrap(capture.frameMapping).hasSameCoordinates(as: mapping))
         XCTAssertEqual(capture.pointerRevision, 7)
@@ -391,19 +392,54 @@ final class ApplicationInteractionTests: DesktopTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(dialogVisible, "The dialog must appear in the application video")
-        let dialogX = UInt32((dialogSample.x * 1_000_000).rounded())
-        let dialogY = UInt32((dialogSample.y * 1_000_000).rounded())
+        try await capture.stop()
+
+        let contentWithDialog = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false)
+        let listed = try await WindowCatalog.shareableWindows(for: parent.processID, among: contentWithDialog.windows)
+        XCTAssertEqual(listed.map(\.windowID), [parent.id])
+        let owner = try XCTUnwrap(listed.first)
+        let element = try XCTUnwrap(WindowActions.element(for: owner, among: contentWithDialog.windows))
+        let windowRoute = MediaSessionGate()
+        windowRoute.connected()
+        let selected = try await DisplayCapture.start(window: owner, displays: contentWithDialog.displays, element: element,
+                                                      source: source, route: windowRoute) { _ in }
+        defer { Task { try? await selected.stop() } }
+        for _ in 0..<50 {
+            if selected.hasFrame, selected.attachedPanel != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let panel = try XCTUnwrap(selected.attachedPanel)
+        let selectedMapping = try XCTUnwrap(selected.frameMapping)
+        let safety = WindowControlSafety(target: parent, accessibilityElement: element)
+        let visible = try XCTUnwrap(ControlWindowSnapshot.onScreen())
+        let shared = ControlSurface.window(safety, parent, visible, panel: panel)
+        XCTAssertEqual(shared.access(at: dialogPoint, for: .click(.left), mapping: selectedMapping), .allowed)
+        let keyTarget = try XCTUnwrap(shared.keyboardTarget(isKey: true, bounds: parent.bounds))
+        XCTAssertEqual(keyTarget.element, FocusedWindow.snapshot()?.element)
+        XCTAssertNil(ControlSurface.window(safety, parent, visible).keyboardTarget(isKey: true, bounds: parent.bounds))
+        let crop = try XCTUnwrap(safety.captureBounds(for: parent, mapping: selectedMapping, windows: visible, attachedPanel: panel))
+        let location = CGPoint(x: (dialogPoint.x - crop.minX) / crop.width, y: (dialogPoint.y - crop.minY) / crop.height)
+        let pixel = try XCTUnwrap(output.pixel(at: location))
+        XCTAssertGreaterThan(pixel[0], 40)
+        XCTAssertGreaterThan(pixel[1], 40)
+        let dialogX = UInt32((location.x * 1_000_000).rounded())
+        let dialogY = UInt32((location.y * 1_000_000).rounded())
+        let selectedGeometry = try XCTUnwrap(CaptureGeometry(revision: selected.pointerRevision, bounds: crop))
         try input.check()
         guard FocusedWindow.processID(at: dialogPoint) == helper.processIdentifier else { return XCTFail("Dialog lost focus") }
-        XCTAssertTrue(dispatcher.dispatch(PointerInput(sequence: 2, captureRevision: 1, x: dialogX, y: dialogY, action: .click(.left)),
-                                       geometry: geometry, mapping: mapping))
+        let click = PointerInput(sequence: 2, captureRevision: selected.pointerRevision, x: dialogX, y: dialogY, action: .click(.left))
+        XCTAssertTrue(dispatcher.dispatch(click, geometry: selectedGeometry, mapping: selectedMapping))
         input.didClick()
         for _ in 0..<50 {
-            if FileManager.default.fileExists(atPath: dialogSelectedFile.path) { break }
+            if FileManager.default.fileExists(atPath: dialogSelectedFile.path),
+               selected.attachedPanel == nil, selected.frameMapping?.sourceSizeMatches(parent.bounds.size) == true { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: dialogSelectedFile.path), "Dialog button should receive the click")
-        try await capture.stop()
+        XCTAssertNil(selected.attachedPanel)
+        XCTAssertTrue(try XCTUnwrap(selected.frameMapping).sourceSizeMatches(parent.bounds.size))
+        XCTAssertFalse(selected.needsNewWindowMapping)
+        try await selected.stop()
     }
 
     private func findButton(in element: AXUIElement, title: String, depth: Int) -> AXUIElement? {

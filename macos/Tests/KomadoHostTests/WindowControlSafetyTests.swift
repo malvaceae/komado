@@ -44,16 +44,29 @@ final class WindowControlSafetyTests: XCTestCase {
         let parent = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 100, y: 100, width: 620, height: 360))
         let list = ControlWindowSnapshot(id: 2, processID: 10, bounds: CGRect(x: 80, y: 466, width: 180, height: 140))
         let area = parent.bounds.union(list.bounds)
-        let panel = FocusedWindow.InputPanel(window: list, captureBounds: area)
+        let panel = FocusedWindow.Panel(window: list, bounds: list.bounds, captureBounds: area)
         let safety = WindowControlSafety(target: parent)
         for scale in [CGFloat(1), nil] {
             let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: area.size, contentRect: CGRect(origin: .zero, size: area.size),
                                                            pixelsPerSourcePoint: scale))
-            XCTAssertEqual(safety.captureBounds(for: parent, mapping: mapping, windows: [parent, list], inputPanel: panel), area)
-            XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent], inputPanel: panel))
+            XCTAssertEqual(safety.captureBounds(for: parent, mapping: mapping, windows: [parent, list], attachedPanel: panel), area)
+            XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent], attachedPanel: panel))
             let moved = ControlWindowSnapshot(id: parent.id, processID: parent.processID, bounds: parent.bounds.offsetBy(dx: 20, dy: 0))
-            XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved, list], inputPanel: panel))
+            XCTAssertNil(safety.captureBounds(for: moved, mapping: mapping, windows: [moved, list], attachedPanel: panel))
         }
+    }
+
+    @MainActor func testDialogOutsideWindowUsesItsContentBoundsWithoutTheShadow() throws {
+        let parent = ControlWindowSnapshot(id: 1, processID: 10, bounds: CGRect(x: 15, y: 80, width: 550, height: 600))
+        let dialog = CGRect(x: 590, y: 178, width: 260, height: 219)
+        let visible = ControlWindowSnapshot(id: 2, processID: 10, bounds: dialog.insetBy(dx: -75, dy: -75))
+        let area = parent.bounds.union(dialog)
+        let panel = FocusedWindow.Panel(window: visible, bounds: dialog, captureBounds: area)
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: area.size, contentRect: CGRect(origin: .zero, size: area.size),
+                                                        pixelsPerSourcePoint: 1))
+        let safety = WindowControlSafety(target: parent)
+        XCTAssertEqual(safety.captureBounds(for: parent, mapping: mapping, windows: [parent, visible], attachedPanel: panel), area)
+        XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent], attachedPanel: panel))
     }
 
     func testApplicationFollowsTheChosenWindowAndMovesWhenTheDisplayEmpties() {

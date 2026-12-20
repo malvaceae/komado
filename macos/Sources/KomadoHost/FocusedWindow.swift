@@ -227,22 +227,34 @@ enum FocusedWindow {
         return field
     }
 
-    struct InputPanel: Equatable {
+    struct Panel: Equatable {
         let window: ControlWindowSnapshot
+        let bounds: CGRect
         let captureBounds: CGRect
     }
 
-    static func inputCandidates(for window: AXUIElement, target: ControlWindowSnapshot) -> InputPanel? {
+    static func attachedPanel(for window: AXUIElement, target: ControlWindowSnapshot) -> Panel? {
         let pid = target.processID
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let panels = ControlWindowSnapshot.onScreen(whereLayer: { $0 > CGWindowLevelForKey(.normalWindow) })?
-                .filter({ $0.processID == pid && $0.id != target.id }),
-              !panels.isEmpty else { return nil }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         let application = AXUIElementCreateApplication(pid)
-        guard element(kAXFocusedWindowAttribute, of: application) == window,
-              bounds(of: window) == target.bounds, let field = focusedTextInput(in: window),
+        guard let focused = element(kAXFocusedWindowAttribute, of: application),
+              bounds(of: window) == target.bounds else { return nil }
+        if focused != window {
+            guard element(kAXMainWindowAttribute, of: application) == window,
+                  WindowOverlay.identify(focused) == .modalDialog,
+                  let frame = bounds(of: focused) else { return nil }
+            // ダイアログ本体が非表示として登録され、影を含む別のウインドウに描かれる場合がある。
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            guard let hit = element(at: center), hit == focused || element(kAXWindowAttribute, of: hit) == focused,
+                  let panel = ControlWindowSnapshot.at(center), panel.processID == pid, panel.id != target.id,
+                  panel.bounds.contains(frame) else { return nil }
+            return Panel(window: panel, bounds: frame, captureBounds: target.bounds.union(frame))
+        }
+        guard let panels = ControlWindowSnapshot.onScreen(whereLayer: { $0 > CGWindowLevelForKey(.normalWindow) })?
+                .filter({ $0.processID == pid && $0.id != target.id }),
+              !panels.isEmpty, let field = focusedTextInput(in: window),
               let input = bounds(of: field), let windows = accessibleWindows(of: application) else { return nil }
-        var indicator: InputPanel?
+        var indicator: Panel?
         for candidate in windows where candidate != window {
             guard let frame = bounds(of: candidate), let panel = panels.first(where: { $0.bounds == frame }),
                   panels.last(where: { $0.bounds == frame }) == panel else { continue }
@@ -250,10 +262,10 @@ enum FocusedWindow {
             case .inputCandidates:
                 // 下端の入力欄では、変換候補がウインドウの外に出ることがある。
                 guard frame.intersects(target.bounds) || (frame.minX < input.maxX && frame.maxX > input.minX) else { continue }
-                return InputPanel(window: panel, captureBounds: target.bounds.union(frame))
+                return Panel(window: panel, bounds: frame, captureBounds: target.bounds.union(frame))
             case .inputIndicator:
                 if !target.bounds.contains(frame), input.intersects(frame) {
-                    indicator = InputPanel(window: panel, captureBounds: target.bounds)
+                    indicator = Panel(window: panel, bounds: frame, captureBounds: target.bounds)
                 }
             default: continue
             }

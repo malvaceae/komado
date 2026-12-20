@@ -4,20 +4,19 @@ import KomadoCore
 
 @MainActor
 enum ControlSurface {
-    case window(WindowControlSafety, ControlWindowSnapshot, [ControlWindowSnapshot])
+    case window(WindowControlSafety, ControlWindowSnapshot, [ControlWindowSnapshot], panel: FocusedWindow.Panel? = nil)
     case application(ApplicationControlSafety)
     case desktop
 
     enum PointerAccess { case allowed, covered, denied }
 
-    func access(at point: CGPoint, for action: PointerInput.Action, mapping: CaptureFrameMapping,
-                inputCandidateID: CGWindowID? = nil) -> PointerAccess {
+    func access(at point: CGPoint, for action: PointerInput.Action, mapping: CaptureFrameMapping) -> PointerAccess {
         switch self {
-        case let .window(window, current, windows):
+        case let .window(window, current, windows, panel):
             let hit = ControlWindowSnapshot.at(point)
             if window.permits(point: point, hit: hit, windows: windows) { return .allowed }
-            if let hit, hit.id == inputCandidateID, let element = window.accessibilityElement,
-               FocusedWindow.inputCandidates(for: element, target: current)?.window == hit { return .allowed }
+            if let hit, let panel, hit == panel.window, panel.bounds.contains(point), let element = window.accessibilityElement,
+               FocusedWindow.attachedPanel(for: element, target: current) == panel { return .allowed }
             if mapping.sourceSize != nil, hit?.processID == current.processID,
                let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID),
                window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
@@ -64,9 +63,14 @@ enum ControlSurface {
         guard let focus = FocusedWindow.snapshot(resolveAttachedSheet: resolveSheet, resolveMenu: isKey) else { return nil }
         var sheetOwner: AXUIElement?
         switch self {
-        case let .window(window, _, windows):
+        case let .window(window, current, windows, panel):
             if !window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
                                             focusedElement: focus.element, windows: windows) {
+                if let panel, panel.window.processID == focus.processID, panel.bounds == focus.bounds,
+                   let element = window.accessibilityElement,
+                   FocusedWindow.attachedPanel(for: element, target: current) == panel {
+                    return KeyboardTarget(element: focus.element, resolvedSheet: false, sheetOwner: nil)
+                }
                 guard isKey, let owner = FocusedWindow.popupOwner(of: focus.element, processID: focus.processID),
                       window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: owner.bounds,
                                                   focusedElement: owner.element, windows: windows) else { return nil }

@@ -1220,11 +1220,11 @@ final class HostModel: ObservableObject {
             }
             let bounds: CGRect?
             if let mapping {
-                bounds = window.captureBounds(for: current, mapping: mapping, windows: windows, inputPanel: capture.inputPanel)
+                bounds = window.captureBounds(for: current, mapping: mapping, windows: windows, attachedPanel: capture.attachedPanel)
             } else { bounds = current.bounds }
             let revision = action == nil ? 1 : capture.pointerRevision
             guard let bounds, let geometry = CaptureGeometry(revision: revision, bounds: bounds) else { return nil }
-            return (.window(window, current, windows), geometry)
+            return (.window(window, current, windows, panel: capture.attachedPanel), geometry)
         }
         guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
               CGDisplayBounds(display.id) == display.bounds, CGDisplayRotation(display.id) == display.rotation,
@@ -1389,7 +1389,7 @@ final class HostModel: ObservableObject {
             }
             return nil
         }
-        let access = surface.access(at: event.point, for: pointer.action, mapping: mapping, inputCandidateID: capture.inputCandidateID)
+        let access = surface.access(at: event.point, for: pointer.action, mapping: mapping)
         guard access == .allowed, pointer.captureRevision == capture.pointerRevision,
               capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()

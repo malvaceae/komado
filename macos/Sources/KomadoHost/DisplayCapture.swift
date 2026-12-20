@@ -83,8 +83,7 @@ final class DisplayCapture {
     private var audioOutputAdded = false
     private var windowWatch: Task<Void, Never>?
     private var usingFullscreenDisplay = false
-    private(set) var inputPanel: FocusedWindow.InputPanel?
-    var inputCandidateID: CGWindowID? { inputPanel?.window.id }
+    private(set) var attachedPanel: FocusedWindow.Panel?
     var pointerLayout: PointerLayout? { bridge.pointerLayout }
     var pointerRevision: UInt64 { pointerLayout?.revision ?? 1 }
     var hasFrame: Bool { bridge.activeLayout != nil }
@@ -126,10 +125,10 @@ final class DisplayCapture {
             ControlWindowSnapshot(id: window.windowID, processID: $0.processID, bounds: window.frame)
         }
         let panel = window.isOnScreen ? target.flatMap { snapshot in
-            element.flatMap { FocusedWindow.inputCandidates(for: $0, target: snapshot) }
+            element.flatMap { FocusedWindow.attachedPanel(for: $0, target: snapshot) }
         } : nil
         let visible = window.isOnScreen ? display : nil
-        let selection = await windowFilter(window, fullscreen: visible, checkCandidates: panel != nil,
+        let selection = await windowFilter(window, fullscreen: visible, checkPanel: panel != nil,
                                            element: element, target: target)
         let frame = display?.frame ?? selection.panel?.captureBounds ?? window.frame
         let scale = displayScale(for: frame) ?? 1
@@ -138,22 +137,22 @@ final class DisplayCapture {
                                      windowResolution: (scale, limits.maximumMacroblocks), target: target, crop: selection.crop,
                                      onLayoutChanged: onLayoutChanged, onStopped: onStopped)
         result.usingFullscreenDisplay = visible != nil
-        result.inputPanel = selection.panel
+        result.attachedPanel = selection.panel
         result.watchWindow(window, display: display, element: element, onTitleChanged: onTitleChanged)
         return result
     }
 
-    private static func windowFilter(_ window: SCWindow, fullscreen: SCDisplay?, checkCandidates: Bool,
+    private static func windowFilter(_ window: SCWindow, fullscreen: SCDisplay?, checkPanel: Bool,
                                      element: AXUIElement?, target: ControlWindowSnapshot?) async
-        -> (filter: SCContentFilter, crop: CGRect, panel: FocusedWindow.InputPanel?) {
-        if checkCandidates, let element, let target,
+        -> (filter: SCContentFilter, crop: CGRect, panel: FocusedWindow.Panel?) {
+        if checkPanel, let element, let target,
            let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true),
-           let panel = FocusedWindow.inputCandidates(for: element, target: target),
+           let panel = FocusedWindow.attachedPanel(for: element, target: target),
            let extra = content.windows.first(where: {
                $0.windowID == panel.window.id && $0.owningApplication?.processID == panel.window.processID && $0.frame == panel.window.bounds
            }),
            let display = fullscreen ?? content.displays.first(where: { $0.frame.contains(panel.captureBounds) }) {
-            // 変換候補は子ウインドウに含まれない。親と候補だけを選び、他のウインドウは収録しない。
+            // 変換候補や確認ダイアログは子ウインドウに含まれないことがある。親と照合したものだけを追加する。
             let crop = fullscreen == nil ? panel.captureBounds.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY) : .zero
             return (SCContentFilter(display: display, including: [window, extra]), crop, panel)
         }
@@ -214,20 +213,20 @@ final class DisplayCapture {
         } else if bounds.size != window.frame.size {
             bridge.setExpectedSourceSize(nil)
         }
-        let panel = state.isOnScreen ? element.flatMap { FocusedWindow.inputCandidates(for: $0, target: state.window) } : nil
-        guard !Task.isCancelled, visible != usingFullscreenDisplay || panel != inputPanel else { return }
-        // 移動中はAXとウインドウ一覧の位置が一時的にずれる。消えたように見える候補も収録対象の取得後に照合する。
-        let checkCandidates = state.isOnScreen && (panel != nil || inputPanel != nil)
-        let selection = await Self.windowFilter(window, fullscreen: visible ? display : nil, checkCandidates: checkCandidates,
+        let panel = state.isOnScreen ? element.flatMap { FocusedWindow.attachedPanel(for: $0, target: state.window) } : nil
+        guard !Task.isCancelled, visible != usingFullscreenDisplay || panel != attachedPanel else { return }
+        // 移動中はAXとウインドウ一覧の位置が一時的にずれるため、収録対象の取得後にもう一度照合する。
+        let checkPanel = state.isOnScreen && (panel != nil || attachedPanel != nil)
+        let selection = await Self.windowFilter(window, fullscreen: visible ? display : nil, checkPanel: checkPanel,
                                                 element: element, target: state.window)
-        guard !Task.isCancelled, visible != usingFullscreenDisplay || selection.panel != inputPanel else { return }
+        guard !Task.isCancelled, visible != usingFullscreenDisplay || selection.panel != attachedPanel else { return }
         // 範囲とフィルタは一度に更新できないため、途中の寸法を新しいタップ座標として扱わない。
         let changingCrop = selection.crop != configuration.sourceRect
         if changingCrop, let windowResolution {
             let frame = selection.panel?.captureBounds ?? bounds
             let size = try Self.windowDimensions(frame: frame, scale: windowResolution.scale,
                                                  maximumMacroblocks: windowResolution.maximumMacroblocks)
-            bridge.beginCropUpdate(from: inputPanel?.captureBounds ?? bounds, to: frame,
+            bridge.beginCropUpdate(from: attachedPanel?.captureBounds ?? bounds, to: frame,
                                    frameSize: CGSize(width: size.width, height: size.height))
             Self.configureFrame(configuration, size: size, crop: selection.crop)
             try await updateConfiguration()
@@ -236,7 +235,7 @@ final class DisplayCapture {
             stream.updateContentFilter(selection.filter, completionHandler: $0)
         }
         usingFullscreenDisplay = visible
-        inputPanel = selection.panel
+        attachedPanel = selection.panel
         if changingCrop { bridge.finishCropUpdate() }
         if visible {
             bridge.setExpectedSourceSize(nil)

@@ -114,12 +114,12 @@ struct WindowControlSafety {
 
     @MainActor
     func captureBounds(for current: ControlWindowSnapshot, mapping: CaptureFrameMapping,
-                       windows: [ControlWindowSnapshot], inputPanel: FocusedWindow.InputPanel? = nil) -> CGRect? {
-        if let inputPanel, inputPanel.captureBounds != current.bounds,
-           mapping.sourceSize == nil || mapping.sourceSizeMatches(inputPanel.captureBounds.size) {
-            guard inputPanel.window.processID == current.processID, windows.contains(inputPanel.window),
-                  current.bounds.union(inputPanel.window.bounds) == inputPanel.captureBounds else { return nil }
-            return CGRect(origin: inputPanel.captureBounds.origin, size: mapping.sourceSize ?? inputPanel.captureBounds.size)
+                       windows: [ControlWindowSnapshot], attachedPanel: FocusedWindow.Panel? = nil) -> CGRect? {
+        if let attachedPanel, attachedPanel.captureBounds != current.bounds,
+           mapping.sourceSize == nil || mapping.sourceSizeMatches(attachedPanel.captureBounds.size) {
+            guard attachedPanel.window.processID == current.processID, windows.contains(attachedPanel.window),
+                  current.bounds.union(attachedPanel.bounds) == attachedPanel.captureBounds else { return nil }
+            return CGRect(origin: attachedPanel.captureBounds.origin, size: mapping.sourceSize ?? attachedPanel.captureBounds.size)
         }
         guard let size = mapping.sourceSize else { return current.bounds }
         var bounds = current.bounds

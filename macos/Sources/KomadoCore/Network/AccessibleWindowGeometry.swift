@@ -39,19 +39,26 @@ public func accessibleWindows(of application: AXUIElement) -> [AXUIElement]? {
 }
 
 public enum WindowOverlay: Sendable {
-    case popup, inputCandidates, inputIndicator
+    case popup, modalDialog, inputCandidates, inputIndicator
 
     public static func identify(_ window: AXUIElement) -> Self? {
         guard let values = attributes([kAXSubroleAttribute, kAXMainAttribute, kAXModalAttribute, kAXCloseButtonAttribute],
                                       of: window),
               let subrole = values[0] as? String,
               subrole == kAXUnknownSubrole as String || subrole == kAXDialogSubrole as String,
-              values[1] as? Bool == false, values[2] as? Bool == false,
+              values[1] as? Bool == false, let modal = values[2] as? Bool,
               CFGetTypeID(values[3]) != AXUIElementGetTypeID() else { return nil }
         // 非アクティブな通常ウインドウもAXMainはfalseなので、メインになれるかも調べる。
         var settable: DarwinBoolean = false
         guard AXUIElementIsAttributeSettable(window, kAXMainAttribute as CFString, &settable) == .success,
               !settable.boolValue else { return nil }
+        if modal {
+            var pid: pid_t = 0
+            guard subrole == kAXDialogSubrole as String, AXUIElementGetPid(window, &pid) == .success,
+                  let main = attributes([kAXMainWindowAttribute], of: AXUIElementCreateApplication(pid))?.first,
+                  CFGetTypeID(main) == AXUIElementGetTypeID(), !CFEqual(main, window) else { return nil }
+            return .modalDialog
+        }
         if subrole == kAXUnknownSubrole as String { return .popup }
         guard let contents = attributes([kAXTitleAttribute, kAXChildrenAttribute], of: window),
               (contents[0] as? String)?.isEmpty == true,
