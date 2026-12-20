@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import me.mallows.komado.protocol.ClipboardOperation
 import me.mallows.komado.protocol.ClipboardResult
 
@@ -13,6 +12,7 @@ internal class ClipboardSharing(
     private val activity: Activity,
     private val screen: RemoteScreenState,
     private val send: (ClipboardOperation) -> Boolean,
+    private val message: (Int) -> Unit,
 ) {
     private val manager by lazy { activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     private val handler = Handler(Looper.getMainLooper())
@@ -226,5 +226,4 @@ internal class ClipboardSharing(
     }
 
     private fun remoteClip(text: String) = ClipboardContent.remote(text, activity.getString(R.string.clipboard_label))
-    private fun message(resource: Int) = Toast.makeText(activity, resource, Toast.LENGTH_SHORT).show()
 }

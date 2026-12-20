@@ -59,7 +59,7 @@ import me.mallows.komado.protocol.ApplicationInfo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConnectingScreen(hostName: String, status: Int, onBack: () -> Unit) {
-    Scaffold(topBar = {
+    Scaffold(snackbarHost = { ScreenMessageHost() }, topBar = {
         TopAppBar(title = { Text(hostName) }, navigationIcon = {
             IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
@@ -104,7 +104,7 @@ internal fun ApplicationSelectionScreen(
             onDesktop = onDesktop.takeIf { condensed && !launchable })
     }
     val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
-    Scaffold(topBar = {
+    Scaffold(snackbarHost = { ScreenMessageHost() }, topBar = {
         if (!condensed) TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
             navigationIcon = {
                 IconButton(onClick = onBack) {

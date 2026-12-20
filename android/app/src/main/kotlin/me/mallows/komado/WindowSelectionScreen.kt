@@ -83,7 +83,7 @@ internal fun WindowSelectionScreen(
     val visible = windows.filter {
         it.title.contains(query.trim(), ignoreCase = true) || it.application.contains(query.trim(), ignoreCase = true)
     }
-    Scaffold(topBar = {
+    Scaffold(snackbarHost = { ScreenMessageHost() }, topBar = {
         if (!inlineActions) TopAppBar(title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(hostName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)

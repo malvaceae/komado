@@ -12,7 +12,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.HapticFeedbackConstants
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
@@ -24,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -110,7 +110,8 @@ class VideoActivity : ComponentActivity() {
     private var keyboard: RemoteKeyboardView? = null
     private val trackpadSettings by lazy { TrackpadSettings(applicationContext) }
     private var trackpadSelected = false
-    private val clipboard = ClipboardSharing(this, remote, ::sendClipboard)
+    private val messages = ScreenMessages(lifecycleScope)
+    private val clipboard = ClipboardSharing(this, remote, ::sendClipboard) { messages.show(getString(it)) }
     private val manualClipboardPending get() = media?.pendingClipboardAction?.automatic == false
 
     private var recoveryTarget: Selection? = null
@@ -256,8 +257,8 @@ class VideoActivity : ComponentActivity() {
         if (controlMode) {
             keyboard = RemoteKeyboardView(this, sendKey = ::sendRemoteKey, sendText = ::sendCommittedText,
                 requestPreview = ::requestKeyboardPreview,
-                onTextRejected = { Toast.makeText(this, R.string.text_rejected, Toast.LENGTH_LONG).show() },
-                onTextTooLarge = { Toast.makeText(this, R.string.text_input_too_large, Toast.LENGTH_SHORT).show() })
+                onTextRejected = { messages.show(getString(R.string.text_rejected), long = true) },
+                onTextTooLarge = { messages.show(getString(R.string.text_input_too_large)) })
         }
     }
 
@@ -353,7 +354,7 @@ class VideoActivity : ComponentActivity() {
             (captureRefresh && (remote.choosingTarget || remote.displayPicker != null || streamingApplicationPicker != null))) {
             if (captureRefresh) mainHandler.postDelayed(refreshCapture, 500)
             else if (target is Selection.Window) mainHandler.postDelayed(resizeForLayout, 500)
-            else Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
+            else messages.show(getString(R.string.switch_waiting_input))
             return
         }
         mainHandler.removeCallbacks(refreshCapture)
@@ -606,7 +607,7 @@ class VideoActivity : ComponentActivity() {
                                     picker.loading = false
                                     result.onSuccess { (success, updated) ->
                                         picker.windows = updated
-                                        Toast.makeText(this, if (success) R.string.window_action_sent else R.string.window_action_failed, Toast.LENGTH_SHORT).show()
+                                        messages.show(getString(if (success) R.string.window_action_sent else R.string.window_action_failed))
                                         watchWindows(established, picker)
                                     }.onFailure {
                                         if (it is HostCatalogUnavailableException) chooseWindows(established, null, target)
@@ -692,7 +693,7 @@ class VideoActivity : ComponentActivity() {
                                 }
                                 runOnUiThread {
                                     if (isCurrent(established) && applicationPicker === picker && !picker.cancelled.get()) {
-                                        Toast.makeText(this, if (success) R.string.launch_succeeded else R.string.launch_failed, Toast.LENGTH_LONG).show()
+                                        messages.show(getString(if (success) R.string.launch_succeeded else R.string.launch_failed), long = true)
                                         if (success) {
                                             when (launchParent) {
                                                 is Picker.Windows -> windowQuery = ""
@@ -843,7 +844,7 @@ class VideoActivity : ComponentActivity() {
             automaticClipboard = clipboard::setAutomatic,
             resizeWindow = { enabled ->
                 if (manualClipboardPending || media?.hasUnconfirmedText() != false) {
-                    Toast.makeText(this, R.string.switch_waiting_input, Toast.LENGTH_SHORT).show()
+                    messages.show(getString(R.string.switch_waiting_input))
                 } else {
                     remote.resizeWindow = enabled
                     (selected as? Selection.Window)?.let(::beginTargetSwitch)
@@ -908,7 +909,7 @@ class VideoActivity : ComponentActivity() {
     private fun SelectionTheme(content: @Composable () -> Unit) {
         val dark = isSystemInDarkTheme()
         SideEffect { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark }
-        KomadoTheme(content)
+        CompositionLocalProvider(LocalScreenMessages provides messages) { KomadoTheme(content) }
     }
 
     private fun canControl(selection: Selection) =
@@ -1084,7 +1085,7 @@ class VideoActivity : ComponentActivity() {
                         override fun onTextRejected(partial: Boolean) {
                             if (!isCurrent(established) || media !== owner) return
                             val message = if (partial) R.string.text_partially_rejected else R.string.text_rejected
-                            Toast.makeText(this@VideoActivity, message, Toast.LENGTH_LONG).show()
+                            messages.show(getString(message), long = true)
                         }
                         override fun onInputBlocked(input: InputBlocked) {
                             if (!isCurrent(established) || media !== owner || switching || !firstFrameShown) return
@@ -1092,7 +1093,7 @@ class VideoActivity : ComponentActivity() {
                                 InputBlocked.POINTER_CLICK -> R.string.pointer_click_blocked
                                 InputBlocked.KEYBOARD_KEY -> R.string.keyboard_key_blocked
                             }
-                            Toast.makeText(this@VideoActivity, message, Toast.LENGTH_SHORT).show()
+                            messages.show(getString(message))
                         }
                         override fun onClipboardResponse(action: ClipboardAction, response: ClipboardResponse) {
                             if (!isCurrent(established) || media !== owner || switching) return
@@ -1442,7 +1443,7 @@ class VideoActivity : ComponentActivity() {
             AndroidMediaSession.TextSubmission.BUSY -> R.string.text_input_busy
             AndroidMediaSession.TextSubmission.UNAVAILABLE -> R.string.text_input_unavailable
         }
-        if (active) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        if (active) messages.show(getString(message))
         return false
     }
 

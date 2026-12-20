@@ -212,6 +212,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
         // 映像や操作ボタンのクリックでComposeが入力欄の外と判定してフォーカスを外すのを防ぐ。
         if (keyboard != null) AndroidView(factory = { keyboard }, modifier = Modifier.matchParentSize())
         Scaffold(modifier = Modifier.background(MaterialTheme.colorScheme.surface).imePadding(),
+            snackbarHost = { ScreenMessageHost() },
             contentWindowInsets = if (state.fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             containerColor = if (state.fullscreen) Color.Black else MaterialTheme.colorScheme.background,
             topBar = {

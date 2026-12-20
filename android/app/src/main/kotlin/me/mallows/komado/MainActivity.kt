@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.text.format.DateUtils
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private val canManageHosts get() = hosts.isNotEmpty() || records?.hasInvalidEntries == true
     private val busy get() = registration.busy
     private var dialog by mutableStateOf<HomeDialog?>(null)
+    private val messages = ScreenMessages(lifecycleScope)
     private lateinit var network: HomeNetworkPermission
     private val connection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(VideoActivity.HOST_ID)
@@ -100,7 +102,12 @@ class MainActivity : ComponentActivity() {
         dialog = HomeDialog.restore(savedInstanceState?.getBundle(HOME_DIALOG), records)
         setContent {
             KomadoTheme {
-                HostHome()
+                CompositionLocalProvider(LocalScreenMessages provides messages) {
+                    Box(Modifier.fillMaxSize()) {
+                        HostHome()
+                        ScreenMessageHost(Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+                    }
+                }
                 HomeDialogs()
                 val result = registration.state
                 LaunchedEffect(result) {
@@ -429,7 +436,7 @@ class MainActivity : ComponentActivity() {
             .putExtra(VideoActivity.CHOOSE_APPLICATION, true).putExtra(VideoActivity.CONTROL_MODE, true))
     }
 
-    private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun toast(message: Int) = messages.show(getString(message), long = true)
 
     private companion object {
         const val HOME_DIALOG = "homeDialog"
