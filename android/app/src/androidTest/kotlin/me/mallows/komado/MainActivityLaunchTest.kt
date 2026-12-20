@@ -16,10 +16,14 @@ class MainActivityLaunchTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val launch = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-            scenario.onActivity { assertTrue(it.moveTaskToBack(true)) }
-            compose.waitUntil(5_000) { scenario.state == Lifecycle.State.CREATED }
+            lateinit var lifecycle: Lifecycle
+            scenario.onActivity {
+                lifecycle = it.lifecycle
+                assertTrue(it.moveTaskToBack(true))
+            }
+            compose.waitUntil(5_000) { lifecycle.currentStateFlow.value == Lifecycle.State.CREATED }
             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
-            compose.waitUntil(5_000) { scenario.state == Lifecycle.State.RESUMED }
+            compose.waitUntil(5_000) { lifecycle.currentStateFlow.value == Lifecycle.State.RESUMED }
         }
     }
 }
