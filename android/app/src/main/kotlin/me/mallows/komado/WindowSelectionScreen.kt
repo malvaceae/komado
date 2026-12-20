@@ -219,7 +219,7 @@ internal fun duplicateWindowNumbers(windows: List<WindowInfo>): Map<Long, Int> =
 
 @Composable
 private fun WindowActions(window: WindowInfo, label: String, enabled: Boolean, compact: Boolean, onAction: (WindowAction) -> Unit) {
-    var expanded by remember(window.applicationId, window.title) { mutableStateOf(false) }
+    var expanded by remember(window.id, window.applicationId) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled, modifier = if (compact) Modifier.size(32.dp) else Modifier) {
             Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title, window.application, label))

@@ -394,7 +394,7 @@ class ApplicationWindowSelectionTest {
         }
     }
 
-    @Test fun windowActionRefreshesTheDirectList() {
+    @Test fun windowActionSurvivesTitleChangeAndRefreshesTheList() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val hostId = UUID.randomUUID().toString()
         val deviceId = UUID.randomUUID()
@@ -403,9 +403,11 @@ class ApplicationWindowSelectionTest {
         val server = TestTlsServer()
         val executor = Executors.newSingleThreadExecutor()
         val watching = CountDownLatch(1)
+        val rename = CountDownLatch(1)
         val restarted = CountDownLatch(1)
         val window = WindowInfo(1, 300, 200, "Editor", "First", true, 123)
         val other = window.copy(id = 2)
+        val renamed = window.copy(title = "Updated")
         try {
             key.getOrCreatePublicKeyDER()
             val task = executor.submit {
@@ -423,19 +425,23 @@ class ApplicationWindowSelectionTest {
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     watching.countDown()
+                    assertTrue(rename.await(10, TimeUnit.SECONDS))
+                    sendSignal(socket, SignalMessage.WindowsChanged)
+                    assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(renamed, other)))
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.WindowActionRequest(1, WindowAction.MINIMIZE), receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowActionResult(1, true))
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(onScreen = false))))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(renamed.copy(onScreen = false))))
                     assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatching)
                     restarted.countDown()
                     assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
                     sendSignal(socket, SignalMessage.WindowsWatchStopped)
                     assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                    sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(onScreen = false))))
+                    sendSignal(socket, SignalMessage.Windows(0, listOf(renamed.copy(onScreen = false))))
                     assertEquals(SignalMessage.StartWindowControl(1), receiveSignal(socket))
                 }
             }
@@ -453,9 +459,13 @@ class ApplicationWindowSelectionTest {
                 }
                 compose.onNodeWithContentDescription(actionLabel(2)).assertIsDisplayed()
                 compose.onNodeWithContentDescription(actionLabel(1)).performClick()
-                compose.onNodeWithText(context.getString(R.string.window_minimize)).performClick()
+                val minimize = compose.onNodeWithText(context.getString(R.string.window_minimize))
+                minimize.assertIsDisplayed()
+                rename.countDown()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(renamed.title).fetchSemanticsNodes().isNotEmpty() }
+                minimize.assertIsDisplayed().performClick()
                 assertTrue(restarted.await(10, TimeUnit.SECONDS))
-                compose.onNodeWithText("First").assertIsDisplayed().performClick()
+                compose.onNodeWithText(renamed.title).assertIsDisplayed().performClick()
                 task.get(15, TimeUnit.SECONDS)
             }
         } finally {
