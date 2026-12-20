@@ -31,6 +31,7 @@ public final class WindowChangeMonitor {
     private var pending: Set<pid_t> = []
     private var running: Set<pid_t> = []
     private var stopped = false
+    private var creationCheck: Task<Void, Never>?
 
     public init(processID: pid_t? = nil, onChange: @escaping @Sendable () -> Void) {
         self.processID = processID
@@ -76,6 +77,7 @@ public final class WindowChangeMonitor {
 
     public func stop() {
         stopped = true
+        creationCheck?.cancel()
         lifetime.stop()
         let center = NSWorkspace.shared.notificationCenter
         for observer in workspaceObservers { center.removeObserver(observer) }
@@ -118,12 +120,15 @@ public final class WindowChangeMonitor {
 
     private nonisolated static func register(pid: pid_t, context: UInt) -> Registration? {
         var observer: AXObserver?
-        guard AXObserverCreate(pid, { _, _, _, pointer in
+        guard AXObserverCreate(pid, { _, _, notification, pointer in
             guard let pointer else { return }
             let address = UInt(bitPattern: pointer)
+            let created = notification as String == kAXWindowCreatedNotification
             MainActor.assumeIsolated {
                 guard let address = UnsafeMutableRawPointer(bitPattern: address) else { return }
-                Unmanaged<WindowChangeMonitor>.fromOpaque(address).takeUnretainedValue().onChange()
+                let monitor = Unmanaged<WindowChangeMonitor>.fromOpaque(address).takeUnretainedValue()
+                monitor.onChange()
+                if created { monitor.checkCreatedWindow() }
             }
         }, &observer) == .success, let observer else { return nil }
         let app = AXUIElementCreateApplication(pid)
@@ -138,6 +143,16 @@ public final class WindowChangeMonitor {
             }
         }
         return registered ? Registration(observer) : nil
+    }
+
+    private func checkCreatedWindow() {
+        guard processID != nil, !stopped else { return }
+        // 変換候補の作成通知は、収録可能なウインドウの一覧に現れるより先に届くことがある。
+        creationCheck?.cancel()
+        creationCheck = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            self?.onChange()
+        }
     }
 
     private func registered(pid: pid_t, registration: Registration?) {
