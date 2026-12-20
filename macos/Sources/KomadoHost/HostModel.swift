@@ -1316,11 +1316,9 @@ final class HostModel: ObservableObject {
             let posted = route.whileConnected {
                 let field = FocusedWindow.focusedField(in: target.element)
                 guard textBatch.accepts(text, window: target.element, field: field) else { return false }
-                if let inserted = FocusedWindow.replaceSelectedText(text.text, of: target.element, field: field,
-                                                                    sheetOnly: controlWindow == nil || target.resolvedSheet) {
-                    return inserted
+                return FocusedWindow.sendText(text.text, in: target.element, field: field, sheet: target.resolvedSheet) {
+                    keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
                 }
-                return !target.resolvedSheet && keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
             }
             if let posted { respondToText(text, posted: posted, route: route, id: id) }
         case .pointer, .clipboard: break

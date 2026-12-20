@@ -17,6 +17,11 @@ final class SystemInputTests: DesktopTestCase {
     }
 
     @MainActor
+    func testEditingKeysAndTextReachOrdinaryFieldInOrder() async throws {
+        try await checkKeyEventInsertion(in: kAXGroupRole as String)
+    }
+
+    @MainActor
     private func checkKeyEventInsertion(in role: String) async throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility permission is required") }
         let input = try DesktopInput()
@@ -35,9 +40,11 @@ final class SystemInputTests: DesktopTestCase {
             area.setAccessibilityRole(NSAccessibility.Role(rawValue: "\(role)"))
             window.contentView!.addSubview(area)
             let field = NSTextView(frame: area.bounds)
+            field.string = "abc"
             area.addSubview(field)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(field)
+            field.setSelectedRange(NSRange(location: 3, length: 0))
             app.activate(ignoringOtherApps: true)
             app.run()
             """]
@@ -55,8 +62,28 @@ final class SystemInputTests: DesktopTestCase {
                let focus = FocusedWindow.snapshot(), focus.processID == helper.processIdentifier,
                let field = FocusedWindow.focusedField(in: focus.element),
                FocusedWindow.allowsKeyboardPreview(field: field, in: focus.element) {
-                XCTAssertNil(FocusedWindow.replaceSelectedText("文", of: focus.element, field: field, sheetOnly: false))
-                return
+                let keyboard = KeyboardDispatcher(post: { $0.postToPid(helper.processIdentifier) })
+                func key(_ sequence: UInt64, _ key: KeyboardKey.Key) -> Bool {
+                    keyboard.send(KeyboardKey(sequence: sequence, captureRevision: 1, key: key, modifiers: 0), captureRevision: 1)
+                }
+                func insert(_ sequence: UInt64, _ text: String) -> Bool {
+                    FocusedWindow.sendText(text, in: focus.element, field: field, sheet: false) {
+                        keyboard.send(KeyboardText(sequence: sequence, captureRevision: 1, text: text), captureRevision: 1)
+                    }
+                }
+                XCTAssertTrue(key(1, .left))
+                XCTAssertTrue(key(2, .backspace))
+                XCTAssertTrue(insert(3, "文"))
+                XCTAssertTrue(key(4, .right))
+                XCTAssertTrue(insert(5, "!"))
+                while ContinuousClock.now < deadline {
+                    try input.check()
+                    var value: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &value) == .success,
+                       value as? String == "a文c!" { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                return XCTFail("Text and editing keys arrived out of order in \(role)")
             }
             try await Task.sleep(for: .milliseconds(100))
         }

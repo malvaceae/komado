@@ -116,27 +116,23 @@ enum FocusedWindow {
         return subrole == nil || subrole == kAXSearchFieldSubrole as String
     }
 
-    static func replaceSelectedText(_ text: String, of window: AXUIElement, field: AXUIElement?, sheetOnly: Bool) -> Bool? {
+    static func sendText(_ text: String, in window: AXUIElement, field: AXUIElement?, sheet: Bool,
+                         post: () -> Bool) -> Bool {
         guard let pid = processID(of: window) else { return false }
-        let application = AXUIElementCreateApplication(pid)
         let selectedText = kAXSelectedTextAttribute as CFString
-        let target = field.flatMap { field -> AXUIElement? in
-            if sheetOnly {
-                guard #available(macOS 14.2, *) else { return nil }
-            }
-            let fieldRole = role(of: field)
-            guard fieldRole == kAXTextFieldRole as String || (!sheetOnly && fieldRole == kAXTextAreaRole as String),
-                  let owner = windowAncestor(of: field, requiresSheet: sheetOnly, forDirectInsertion: true),
-                  CFEqual(owner, window) else { return nil }
+        if sheet {
             var writable: DarwinBoolean = false
-            guard AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return nil }
-            return field
+            guard #available(macOS 14.2, *), let field, role(of: field) == kAXTextFieldRole as String,
+                  windowAncestor(of: field, requiresSheet: true) == window,
+                  AXUIElementIsAttributeSettable(field, selectedText, &writable) == .success, writable.boolValue else { return false }
         }
-        guard let current = element(kAXFocusedWindowAttribute, of: application), let focused = windowOwningSheet(current),
-              CFEqual(focused, window), field == focusedField(in: window),
+        guard let current = element(kAXFocusedWindowAttribute, of: AXUIElementCreateApplication(pid)),
+              windowOwningSheet(current) == window, (current != window) == sheet,
+              field == focusedField(in: window),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        guard let field = target else { return nil }
-        // フォーカスが移っても、文字の挿入先が変わらないよう入力欄を指定する。
+        // 通常の入力欄に直接挿入すると、先に送った削除キーや矢印キーを追い越す。
+        guard sheet, let field else { return post() }
+        // 別プロセスの保存パネルには親アプリ宛てのキーイベントが届かない。
         return AXUIElementSetAttributeValue(field, selectedText, text as CFString) == .success
     }
 
@@ -276,14 +272,13 @@ enum FocusedWindow {
         }
     }
 
-    private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false,
-                                       forDirectInsertion: Bool = false) -> AXUIElement? {
+    private static func windowAncestor(of item: AXUIElement, requiresSheet: Bool = false) -> AXUIElement? {
         var current = item
         var visited: Set<AXUIElement> = []
         var foundSheet = false
         while visited.insert(current).inserted, let role = role(of: current) {
             // AXSelectedTextが成功しても、Webページでは文字が入らず、アドレスバーでは候補が更新されないことがある。
-            if forDirectInsertion && (role == "AXWebArea" || role == kAXToolbarRole as String) { return nil }
+            if requiresSheet && (role == "AXWebArea" || role == kAXToolbarRole as String) { return nil }
             if role == kAXPopoverRole as String { return requiresSheet ? nil : element(kAXWindowAttribute, of: current) }
             // 補助ウインドウのコントロールは、AXWindow属性とAXParentでたどり着くウインドウが異なることがある。
             if role == kAXWindowRole as String { return !requiresSheet || foundSheet ? current : nil }

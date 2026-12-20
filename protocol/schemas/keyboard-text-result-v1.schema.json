@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:keyboard-text-result:v1",
-  "description": "The posted status means the host posted keyboard events or inserted text directly into the focused field of a window or sheet. It does not confirm that the application consumed an event. A multi-chunk submission must keep the same focused window and field. After a chunk is rejected, the remaining chunks of its submission are rejected. The sequence limit is 9007199254740991.",
+  "description": "The posted status means the host posted keyboard events or inserted text directly into the focused field of an attached sheet. It does not confirm that the application consumed an event. A multi-chunk submission must keep the same focused window and field. After a chunk is rejected, the remaining chunks of its submission are rejected. The sequence limit is 9007199254740991.",
   "type": "array",
   "prefixItems": [
     { "const": "1" },
