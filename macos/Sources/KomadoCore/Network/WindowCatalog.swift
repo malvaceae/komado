@@ -31,6 +31,11 @@ public struct WindowSelection: Equatable, Sendable {
 @MainActor
 public enum WindowCatalog {
     enum CatalogError: Error { case unavailable }
+    private static let untitled = "タイトルなし"
+
+    public static func displayTitle(_ title: String?) -> String {
+        catalogLabel(title ?? "", fallback: untitled)
+    }
 
     static func all(keepingAccessibilityReferences: Bool = true) async throws -> [WindowSelection] {
         guard CGPreflightScreenCaptureAccess() else { throw HostPermission.screenRecording }
@@ -167,7 +172,7 @@ public enum WindowCatalog {
         let info = WindowInfo(id: window.windowID, width: UInt32(window.frame.width.rounded(.up)),
                               height: UInt32(window.frame.height.rounded(.up)),
                               application: catalogLabel(owner.applicationName, fallback: "アプリ"),
-                              title: title.isEmpty ? "タイトルなし" : title, onScreen: window.isOnScreen,
+                              title: title.isEmpty ? untitled : title, onScreen: window.isOnScreen,
                               applicationID: UInt32(owner.processID))
         return WindowSelection(info: info, bundleIdentifier: owner.bundleIdentifier)
     }

@@ -234,6 +234,16 @@
     },
     {
       "type": "array",
+      "description": "During window sharing the host sends the current title and subsequent changes for the selected window without restarting capture. As in window.listed, both implementations check the window ID range and the 96-byte UTF-8 limit.",
+      "prefixItems": [
+        { "const": "1" }, { "const": "window.title" },
+        { "type": "string", "pattern": "^[1-9][0-9]{0,9}$", "not": { "pattern": "[^0-9]" } },
+        { "type": "string", "minLength": 1, "maxLength": 96, "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]" } }
+      ],
+      "minItems": 4, "maxItems": 4, "items": false
+    },
+    {
+      "type": "array",
       "description": "The host sends target.unavailable when a selected target disappears or becomes unavailable, and capture.failed after the answer if recording fails. After either notice during media, the client stops media before requesting a new list.",
       "prefixItems": [{ "const": "1" }, { "enum": ["media.stopped", "capture.changed", "target.unavailable", "capture.failed"] }],
       "minItems": 2, "maxItems": 2, "items": false

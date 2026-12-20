@@ -1791,13 +1791,15 @@ class TargetSelectionTest {
         }
     }
 
-    @Test fun opensWholeApplicationForCurrentWindowOnSameConnection() {
+    @Test fun followsWindowTitleUntilSwitchingToWholeApplication() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
         val watching = CountDownLatch(1)
+        val rename = CountDownLatch(1)
+        val newTitle = "Updated document"
         val window = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
@@ -1818,6 +1820,9 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.Windows(0, listOf(window)))
                         assertEquals(SignalMessage.StartWindowControl(window.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
+                            assertTrue(rename.await(20, TimeUnit.SECONDS))
+                            sendSignal(socket, SignalMessage.WindowTitle(window.id, newTitle))
+                            sendSignal(socket, SignalMessage.WindowTitle(window.id + 1, "Other document"))
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
@@ -1825,6 +1830,7 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(49, "Other App"), app)))
                         assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
+                            sendSignal(socket, SignalMessage.WindowTitle(window.id, newTitle))
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
@@ -1836,12 +1842,17 @@ class TargetSelectionTest {
                     assertTrue(watching.await(15, TimeUnit.SECONDS))
                     compose.onNodeWithText(window.title).performClick()
                     waitForControls()
+                    compose.onNodeWithText(window.title).assertIsDisplayed()
+                    rename.countDown()
+                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(newTitle)).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(window.title).assertDoesNotExist()
+                    compose.onNodeWithText(newTitle).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.more)).performClick()
                     compose.onNodeWithText(context.getString(R.string.change_target)).performClick()
                     compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.show_current_application)).performClick()
                     waitForControls()
-                    compose.onNodeWithText(window.title).assertDoesNotExist()
+                    compose.onNodeWithText(newTitle).assertDoesNotExist()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
                     task.get(15, TimeUnit.SECONDS)

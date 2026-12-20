@@ -933,7 +933,7 @@ class VideoActivity : ComponentActivity() {
             targetState = current.copy(target = selection, size = size)
             remote.controlMode = controlsTarget
             updateControlAvailability()
-            when (selection) {
+            if (!refreshing) when (selection) {
                 Selection.Main -> { remote.title = getString(R.string.open_desktop); remote.subtitle = remote.hostName }
                 is Selection.Display -> { remote.title = selection.info.name; remote.subtitle = remote.hostName }
                 is Selection.Application -> { remote.title = selection.info.name; remote.subtitle = "" }
@@ -998,6 +998,13 @@ class VideoActivity : ComponentActivity() {
                                                     else -> Picker.Windows(R.string.capture_failed_return_to_apps)
                                                 }
                                                 requestCaptureRefresh(picker)
+                                            }
+                                        }
+                                    }, onWindowTitle = { update ->
+                                        runOnUiThread {
+                                            if (isCurrent(established) && media === owner && !switching &&
+                                                (selected as? Selection.Window)?.info?.id == update.id) {
+                                                remote.subtitle = update.title
                                             }
                                         }
                                     }, onApplicationIcon = { id, bytes ->

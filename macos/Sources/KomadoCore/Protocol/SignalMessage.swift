@@ -89,6 +89,7 @@ public enum SignalMessage: Equatable, Sendable {
     case startWindowControl(UInt32, size: WindowSize? = nil)
     case windowAction(UInt32, WindowAction)
     case windowActionResult(UInt32, Bool)
+    case windowTitle(UInt32, String)
     case stopMedia
     case refreshWindow
     case mediaStopped
@@ -176,6 +177,10 @@ public enum SignalMessage: Equatable, Sendable {
             case "window.watch.stop": return .stopWatchingWindows
             default: return .windowsWatchStopped
             }
+        case "window.title":
+            guard fields.count == 4, let id = positiveInteger(fields[2], max: UInt64(UInt32.max)),
+                  validCatalogLabel(fields[3]) else { throw MessageError.invalid }
+            return .windowTitle(UInt32(id), fields[3])
         case "window.listed":
             guard fields.count >= 3, fields.count <= 227, (fields.count - 3).isMultiple(of: 7),
                   let next = nonnegativeInteger(fields[2], max: 65_535) else { throw MessageError.invalid }
@@ -374,6 +379,7 @@ public enum SignalMessage: Equatable, Sendable {
         case .targetUnavailable: fields = ["1", "target.unavailable"]
         case .catalogUnavailable: fields = ["1", "catalog.unavailable"]
         case .mediaStopped: fields = ["1", "media.stopped"]
+        case let .windowTitle(id, title): fields = ["1", "window.title", String(id), title]
         case .captureChanged: fields = ["1", "capture.changed"]
         case .captureFailed: fields = ["1", "capture.failed"]
         case .resumeCheck: fields = ["1", "resume.check"]

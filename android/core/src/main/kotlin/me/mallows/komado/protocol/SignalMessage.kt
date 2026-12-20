@@ -56,6 +56,7 @@ sealed interface SignalMessage {
     data class StartWindowControl(val id: Long, val size: WindowSize? = null) : SignalMessage
     data class WindowActionRequest(val id: Long, val action: WindowAction) : SignalMessage
     data class WindowActionResult(val id: Long, val success: Boolean) : SignalMessage
+    data class WindowTitle(val id: Long, val title: String) : SignalMessage
     data object StopMedia : SignalMessage
     data object RefreshWindow : SignalMessage
     data class PermissionRequired(val permission: HostPermission) : SignalMessage
@@ -218,6 +219,10 @@ object SignalMessageCodec {
                     val action = WindowAction.entries.firstOrNull { it.name.lowercase() == fields[3] } ?: throw MessageException()
                     SignalMessage.WindowActionRequest(id, action)
                 }
+                "window.title" -> {
+                    if (fields.size != 4 || !validCatalogLabel(fields[3])) throw MessageException()
+                    SignalMessage.WindowTitle(positiveInteger(fields[2], 4_294_967_295L), fields[3])
+                }
                 "window.action.result" -> {
                     if (fields.size != 4 || fields[3] !in listOf("0", "1")) throw MessageException()
                     SignalMessage.WindowActionResult(positiveInteger(fields[2], 4_294_967_295L), fields[3] == "1")
@@ -355,6 +360,7 @@ object SignalMessageCodec {
                 (message.size?.let { listOf(it.width.toString(), it.height.toString()) } ?: emptyList())
             is SignalMessage.WindowActionRequest -> listOf("1", "window.action", message.id.toString(), message.action.name.lowercase())
             is SignalMessage.WindowActionResult -> listOf("1", "window.action.result", message.id.toString(), if (message.success) "1" else "0")
+            is SignalMessage.WindowTitle -> listOf("1", "window.title", message.id.toString(), message.title)
             SignalMessage.StopMedia -> listOf("1", "media.stop")
             SignalMessage.RefreshWindow -> listOf("1", "window.refresh")
             is SignalMessage.PermissionRequired -> listOf("1", "permission.required", message.permission.wireName)

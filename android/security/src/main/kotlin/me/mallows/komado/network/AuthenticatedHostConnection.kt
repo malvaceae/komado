@@ -521,6 +521,7 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun awaitClosure(onCaptureChanged: () -> Unit, onCaptureUnavailable: (SignalMessage) -> Unit,
+                     onWindowTitle: (SignalMessage.WindowTitle) -> Unit = {},
                      onApplicationIcon: (Long, ByteArray) -> Unit = { _, _ -> }): Boolean {
         val previousTimeout = synchronized(mediaLock) {
             if (closed || (mediaState != MediaState.ANSWER_SENT && !mediaState.stopping)) throw IOException("Unexpected signaling state")
@@ -541,6 +542,7 @@ class AuthenticatedHostConnection private constructor(
                         is StreamingRequest.Icon -> onApplicationIcon(request.id, (message as SignalMessage.ApplicationIconResult).data)
                     }
                 }
+                is SignalMessage.WindowTitle -> onWindowTitle(message)
                 SignalMessage.CaptureChanged -> onCaptureChanged()
                 SignalMessage.TargetUnavailable, SignalMessage.CaptureFailed -> onCaptureUnavailable(message)
                 SignalMessage.MediaStopped -> break

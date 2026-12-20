@@ -867,7 +867,7 @@ final class HostModel: ObservableObject {
                         self.controlWindow = safety
                     }
                     self.selectedAppWindow = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
-                    self.sharingDisplayName = "\(info.application) — \(info.title)"
+                    self.sharingDisplayName = "\(info.application) — \(WindowCatalog.displayTitle(window.title))"
                     self.selectAudioSource(.application(processID: processID, bundleIdentifier: application.bundleIdentifier))
                     self.sharingWindow = true
                     self.sharingApplication = false
@@ -889,6 +889,12 @@ final class HostModel: ObservableObject {
                                 await self.invalidateCapture(id: id, notifying: .captureChanged)
                             }
                         }
+                    }, onTitleChanged: { [weak self] title in
+                        guard let self, self.mediaID == id, !self.captureInvalidated, self.sessionActive,
+                              let connection = self.mediaConnection, let server = self.server else { return }
+                        self.sharingDisplayName = "\(info.application) — \(title)"
+                        do { try await server.sendCaptureNotice(.windowTitle(info.id, title), sessionID: connection) }
+                        catch { self.mediaFailed(id: id, reason: .connection) }
                     }, onStopped: onStopped)
                 }
                 guard self.mediaID == id, !Task.isCancelled, !self.captureInvalidated else { try? await captured.stop(); return }

@@ -179,6 +179,40 @@ final class DisplayCaptureTests: DesktopTestCase {
     }
 
     @MainActor
+    func testWindowTitleFollowsTheSharedWindowWithoutRestartingCapture() async throws {
+        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
+        let window = try makeWindow()
+        defer { window.close() }
+        let (capturedWindow, displays) = try await shareableWindow(window)
+        let factory = MediaFactory.create()
+        let route = MediaSessionGate()
+        route.connected()
+        let initial = expectation(description: "Current window title")
+        let renamed = expectation(description: "New window title")
+        let untitled = expectation(description: "Cleared window title")
+        var titles: [String] = []
+        let capture = try await DisplayCapture.start(window: capturedWindow, displays: displays,
+            source: factory.videoSource(forScreenCast: true), route: route, onTitleChanged: { title in
+                titles.append(title)
+                switch titles.count {
+                case 1: initial.fulfill()
+                case 2: renamed.fulfill()
+                case 3: untitled.fulfill()
+                default: XCTFail("Unexpected title update")
+                }
+            }, onStopped: { _ in XCTFail("Title change stopped capture") })
+        await fulfillment(of: [initial], timeout: 5)
+        window.title = "改名後の文書"
+        await fulfillment(of: [renamed], timeout: 5)
+        window.title = ""
+        await fulfillment(of: [untitled], timeout: 5)
+        XCTAssertEqual(titles, ["Komado capture test", "改名後の文書", "タイトルなし"])
+        XCTAssertTrue(route.isAllowed)
+        XCTAssertFalse(capture.needsNewWindowMapping)
+        try await capture.stop()
+    }
+
+    @MainActor
     func testWindowResizeNotifiesOfNewLayoutAndKeepsCapture() async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture permission unavailable for test runner") }
         let window = try makeWindow()

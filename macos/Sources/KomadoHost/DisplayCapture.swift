@@ -115,7 +115,8 @@ final class DisplayCapture {
 
     static func start(window: SCWindow, displays: [SCDisplay], element: AXUIElement? = nil, source: LKRTCVideoSource, route: MediaSessionGate,
                       limits: CaptureLimits = CaptureLimits(), audio: AudioCapture? = nil,
-                      onLayoutChanged: (@Sendable () -> Void)? = nil, onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
+                      onLayoutChanged: (@Sendable () -> Void)? = nil, onTitleChanged: (@MainActor (String) async -> Void)? = nil,
+                      onStopped: @escaping @Sendable (StopReason) -> Void) async throws -> DisplayCapture {
         // フルスクリーンではツールバーが別ウインドウになり、親の寸法に含まれないことがある。
         let fullscreen = element.map(WindowActions.isFullscreen) ?? false
         let display = displays.first { fillsDisplay(window.frame, on: $0.frame, fullscreen: fullscreen) }
@@ -135,7 +136,7 @@ final class DisplayCapture {
                                      onLayoutChanged: onLayoutChanged, onStopped: onStopped)
         result.usingFullscreenDisplay = visible != nil
         result.inputPanel = selection.panel
-        result.watchWindow(window, display: display, element: element)
+        result.watchWindow(window, display: display, element: element, onTitleChanged: onTitleChanged)
         return result
     }
 
@@ -157,8 +158,10 @@ final class DisplayCapture {
         return (SCContentFilter(desktopIndependentWindow: window), .zero, nil)
     }
 
-    private func watchWindow(_ window: SCWindow, display: SCDisplay?, element: AXUIElement?) {
+    private func watchWindow(_ window: SCWindow, display: SCDisplay?, element: AXUIElement?,
+                             onTitleChanged: (@MainActor (String) async -> Void)?) {
         guard let pid = window.owningApplication?.processID else { return }
+        var lastTitle: String?
         windowWatch = WindowChangeMonitor.watch(processID: pid) { [weak self] in
             guard let self, !self.stopped else { return true }
             if let state = ControlWindowSnapshot.windowState(withID: window.windowID), state.window.processID == pid {
@@ -166,6 +169,11 @@ final class DisplayCapture {
                 catch {
                     if !Task.isCancelled { self.bridge.captureFailed(.init(error: error)) }
                     return true
+                }
+                let title = WindowCatalog.displayTitle(state.title)
+                if !Task.isCancelled, title != lastTitle {
+                    lastTitle = title
+                    await onTitleChanged?(title)
                 }
                 return false
             }
@@ -192,7 +200,7 @@ final class DisplayCapture {
     }
 
     private func refreshWindow(_ window: SCWindow, display: SCDisplay?, element: AXUIElement?,
-                               state: (window: ControlWindowSnapshot, isOnScreen: Bool)) async throws {
+                               state: ControlWindowSnapshot.State) async throws {
         let bounds = state.window.bounds
         let visible = state.isOnScreen && display.map { Self.fillsDisplay(bounds, on: $0.frame, fullscreen: true) } == true
         // デスクトップの移動中は親とツールバーが別々に動き、一時的に画面より広く収録される。

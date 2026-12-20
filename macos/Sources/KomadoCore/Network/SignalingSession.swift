@@ -141,8 +141,9 @@ actor SignalingSession {
     }
 
     func sendCaptureNotice(_ message: SignalMessage) throws {
-        guard message == .captureChanged || message == .targetUnavailable || message == .captureFailed else {
-            throw SessionError.unexpectedState
+        switch message {
+        case .captureChanged, .targetUnavailable, .captureFailed, .windowTitle: break
+        default: throw SessionError.unexpectedState
         }
         guard !closed, device != nil, mediaState == .complete else { return }
         if message == .captureChanged, controlledWindow != nil { canRefreshWindow = true }
