@@ -32,6 +32,15 @@ class ControlSequenceTest {
         assertEquals(messages.size.toLong() + 1, sequence.next())
     }
 
+    @Test fun everyChunkReferencesTheSameFocusAndComposition() {
+        val sequence = ControlSequence()
+        val focus = sequence.next()
+        val composition = sequence.next()
+        val messages = requireNotNull(CommittedTextMapper(sequence).messages("あ".repeat(400), 1, composition, focus))
+        assertEquals(3, messages.size)
+        assertTrue(messages.all { it.focus == 1L && it.composition == 2L })
+    }
+
     @Test fun rejectsWholeBatchBeforeUsingSequenceNumbers() {
         val sequence = ControlSequence()
         val mapper = CommittedTextMapper(sequence)

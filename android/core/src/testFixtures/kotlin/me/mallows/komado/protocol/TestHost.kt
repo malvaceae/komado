@@ -23,8 +23,8 @@ object TestHost {
         return when (fields[1].asString) {
             "keyboard.key" -> KeyboardKey(sequence, revision, SpecialKey.valueOf(fields[4].asString.uppercase()), fields[5].asInt)
             "keyboard.text" -> KeyboardText(sequence, revision, fields[4].asString, fields[5].asString == "last",
-                if (fields.size() == 7) fields[6].asLong else null)
-            "keyboard.preview" -> KeyboardPreview(sequence, revision, fields[4].asLong)
+                fields[6].asLong.takeIf { it != 0L }, fields[7].asLong.takeIf { it != 0L })
+            "keyboard.preview" -> KeyboardPreview(sequence, revision, fields[4].asLong, fields[5].asLong.takeIf { it != 0L })
             "pointer.click" -> PointerClick(sequence, revision, fields[4].asInt, fields[5].asInt,
                 PointerClick.Button.valueOf(fields[6].asString.uppercase()), if (fields.size() == 8) fields[7].asInt else 1)
             "pointer.drag" -> PointerDrag(sequence, revision, fields[4].asInt, fields[5].asInt,

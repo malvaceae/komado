@@ -15,6 +15,15 @@ final class CaptureReadyTests: XCTestCase {
         XCTAssertEqual(messages, try fixture("keyboard-field")["valid"])
     }
 
+    func testKeyboardFocusIncludesTheActionSequence() throws {
+        let replies = [KeyboardFocus(sequence: 1, field: .text), KeyboardFocus(sequence: 7, field: .password),
+                       KeyboardFocus(sequence: ControlInput.maximumSequence, field: nil)]
+        XCTAssertEqual(try replies.map { String(decoding: try $0.encode(), as: UTF8.self) }, try fixture("keyboard-focus")["valid"])
+        for invalid in [0, ControlInput.maximumSequence + 1] {
+            XCTAssertThrowsError(try KeyboardFocus(sequence: invalid, field: nil).encode())
+        }
+    }
+
     func testOnlyDragMovesAreAcknowledged() throws {
         func reply(_ sequence: UInt64, _ action: PointerInput.Action) -> String? {
             let input = PointerInput(sequence: sequence, captureRevision: 1, x: 0, y: 0, action: action)

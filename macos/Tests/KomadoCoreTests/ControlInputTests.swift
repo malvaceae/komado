@@ -62,7 +62,7 @@ final class ControlInputTests: XCTestCase {
         }
         func text(_ count: Int) throws -> ControlInput? {
             ControlInput.decode(try JSONSerialization.data(withJSONObject:
-                ["1", "keyboard.text", "1", "1", String(repeating: "あ", count: count), "last"]))
+                ["1", "keyboard.text", "1", "1", String(repeating: "あ", count: count), "last", "0", "0"]))
         }
         XCTAssertNotNil(try text(170))
         XCTAssertNil(try text(171))

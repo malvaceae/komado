@@ -1,0 +1,17 @@
+{
+  "valid": [
+    "[\"1\",\"keyboard.focus\",\"1\",\"text\"]",
+    "[\"1\",\"keyboard.focus\",\"7\",\"password\"]",
+    "[\"1\",\"keyboard.focus\",\"9007199254740991\",\"rejected\"]"
+  ],
+  "invalid": [
+    "[\"2\",\"keyboard.focus\",\"1\",\"text\"]",
+    "[\"1\",\"keyboard.focus\",\"0\",\"text\"]",
+    "[\"1\",\"keyboard.focus\",\"01\",\"text\"]",
+    "[\"1\",\"keyboard.focus\",\"9007199254740992\",\"password\"]",
+    "[\"1\",\"keyboard.focus\",\"1\",\"unknown\"]",
+    "[\"1\",\"keyboard.focus\",\"1\"]",
+    "[\"1\",\"keyboard.focus\",1,\"text\"]",
+    "[\"1\",\"keyboard.focus\",\"1\",\"text\",\"extra\"]"
+  ]
+}

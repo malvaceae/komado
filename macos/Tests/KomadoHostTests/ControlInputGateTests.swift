@@ -4,6 +4,24 @@ import XCTest
 @testable import KomadoHost
 
 final class ControlInputGateTests: XCTestCase {
+    func testOnlyLeftClickAndFieldNavigationRequestKeyboardFocus() {
+        func key(_ key: KeyboardKey.Key, _ modifiers: UInt8) -> Bool {
+            ControlInput.key(KeyboardKey(sequence: 1, captureRevision: 1, key: key, modifiers: modifiers)).requestsKeyboardFocus
+        }
+        func pointer(_ action: PointerInput.Action) -> Bool {
+            ControlInput.pointer(PointerInput(sequence: 1, captureRevision: 1, x: 1, y: 1, action: action)).requestsKeyboardFocus
+        }
+        XCTAssertTrue(key(.tab, 0))
+        XCTAssertTrue(key(.tab, 8))
+        XCTAssertFalse(key(.tab, 4))
+        XCTAssertFalse(key(.tab, 9))
+        XCTAssertFalse(key(.enter, 0))
+        XCTAssertTrue(pointer(.click(.left)))
+        XCTAssertFalse(pointer(.click(.right)))
+        XCTAssertFalse(pointer(.move))
+        XCTAssertFalse(pointer(.drag(.begin)))
+    }
+
     func testOnlyAcceptsCurrentCaptureAndIncreasingSequence() throws {
         let gate = ControlInputGate()
         func message(_ type: String, _ sequence: UInt64, _ fields: [String], revision: UInt64 = 4) throws -> Data {
@@ -18,7 +36,7 @@ final class ControlInputGateTests: XCTestCase {
         XCTAssertEqual(gate.accept(click, binary: false),
                        .pointer(PointerInput(sequence: 1, captureRevision: 4, x: 500_000, y: 500_000, action: .click(.left))))
         XCTAssertNil(gate.accept(click, binary: false))
-        XCTAssertEqual(gate.accept(try message("keyboard.text", 2, ["日本語", "last"]), binary: false),
+        XCTAssertEqual(gate.accept(try message("keyboard.text", 2, ["日本語", "last", "0", "0"]), binary: false),
                        .text(KeyboardText(sequence: 2, captureRevision: 4, text: "日本語")))
         XCTAssertNil(gate.accept(click, binary: false))
         XCTAssertEqual(gate.accept(try message("pointer.click", 3, ["1", "2", "right"]), binary: false),
@@ -38,10 +56,10 @@ final class ControlInputGateTests: XCTestCase {
         XCTAssertEqual(gate.accept(clipboard, binary: false), .clipboard(ClipboardRequest(sequence: 8, captureRevision: 4, operation: .get)))
         XCTAssertNil(gate.accept(clipboard, binary: false))
         XCTAssertNil(gate.accept(try message("keyboard.preview", 9, [], revision: 3), binary: false))
-        let preview = try message("keyboard.preview", 9, ["9"])
+        let preview = try message("keyboard.preview", 9, ["9", "0"])
         let input = try XCTUnwrap(gate.accept(preview, binary: false))
         XCTAssertEqual(input, .preview(KeyboardPreview(sequence: 9, captureRevision: 4, composition: 9)))
-        XCTAssertFalse(input.isKey)
+        XCTAssertFalse(input.requestsKeyboardFocus)
         XCTAssertNil(gate.accept(preview, binary: false))
         gate.close()
         XCTAssertNil(gate.accept(try message("pointer.click", 10, ["1", "2", "left"]), binary: false))

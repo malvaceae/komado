@@ -6,6 +6,18 @@ import XCTest
 @testable import KomadoHost
 
 final class KeyboardDispatcherTests: XCTestCase {
+    func testFocusConfirmationIsBoundToTheOperationWindowAndField() {
+        let window = AXUIElementCreateApplication(1)
+        let element = AXUIElementCreateApplication(2)
+        let other = AXUIElementCreateApplication(3)
+        let focus = ConfirmedKeyboardFocus(sequence: 6, field: .init(window: window, element: element, kind: .password))
+        XCTAssertTrue(focus.matches(6, window: window, element: element))
+        XCTAssertFalse(focus.matches(5, window: window, element: element))
+        XCTAssertFalse(focus.matches(6, window: other, element: element))
+        XCTAssertFalse(focus.matches(6, window: window, element: other))
+        XCTAssertFalse(focus.matches(6, window: window, element: nil))
+    }
+
     @MainActor func testKeysAndTextShareSequenceAndCloseTogether() {
         var events: [CGEventType] = []
         let dispatcher = KeyboardDispatcher(trusted: { true }, post: { events.append($0.type) })

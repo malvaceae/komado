@@ -7,9 +7,14 @@ extension ControlInput {
         return nil
     }
 
-    var isKey: Bool {
-        if case .key = self { return true }
-        return false
+    var requestsKeyboardFocus: Bool {
+        switch self {
+        case let .pointer(pointer):
+            if case .click(.left, _) = pointer.action { return true }
+            return false
+        case let .key(key): return key.key == .tab && (key.modifiers == 0 || key.modifiers == 8)
+        default: return false
+        }
     }
 }
 

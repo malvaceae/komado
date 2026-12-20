@@ -8,6 +8,7 @@ import android.view.View
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
 import androidx.annotation.RequiresApi
 import me.mallows.komado.protocol.SpecialKey
@@ -16,6 +17,7 @@ internal class CommittedTextConnection(private val view: View, private val sendK
                                        private val onTextTooLarge: () -> Unit = {},
                                        private val onCompositionChanged: (CommittedTextConnection) -> Unit = {},
                                        private val modifiers: () -> Int = { 0 },
+                                       private val onImeQuery: (CommittedTextConnection) -> Unit = {},
                                        private val send: (String) -> Boolean) : BaseInputConnection(view, true) {
     private val content = SpannableStringBuilder().apply { Selection.setSelection(this, 0) }
     private var closed = false
@@ -26,6 +28,25 @@ internal class CommittedTextConnection(private val view: View, private val sendK
     private var selectionChanged = false
 
     override fun getEditable(): Editable = content
+
+    override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
+        onImeQuery(this)
+        return false
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int) = requestCursorUpdates(cursorUpdateMode)
+
+    override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+        onImeQuery(this)
+        return super.getTextBeforeCursor(length, flags)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+        onImeQuery(this)
+        return super.getSurroundingText(beforeLength, afterLength, flags)
+    }
 
     override fun beginBatchEdit(): Boolean {
         if (closed) return false

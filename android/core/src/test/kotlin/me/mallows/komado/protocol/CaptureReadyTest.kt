@@ -13,6 +13,14 @@ class CaptureReadyTest {
         for (sample in fixture.getAsJsonArray("invalid")) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
     }
 
+    @Test fun keyboardFocus() {
+        val fixture = readFixture("keyboard-focus.json")
+        val replies = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }
+        assertEquals(listOf(KeyboardFocus(1, KeyboardField.TEXT), KeyboardFocus(7, KeyboardField.PASSWORD),
+            KeyboardFocus(MAX_CONTROL_SEQUENCE, null)), replies)
+        for (sample in fixture.getAsJsonArray("invalid")) assertNull(ControlResponse.decode(sample.asString.encodeToByteArray()))
+    }
+
     @Test fun dragAcknowledgements() {
         val fixture = readFixture("pointer-drag-ack.json")
         val replies = fixture.getAsJsonArray("valid").map { ControlResponse.decode(it.asString.encodeToByteArray()) }

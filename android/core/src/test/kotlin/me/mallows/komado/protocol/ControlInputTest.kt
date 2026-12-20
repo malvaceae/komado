@@ -49,6 +49,14 @@ class ControlInputTest {
         reject(KeyboardText(2, 1, "日", composition = 2))
     }
 
+    @Test fun focusPrecedesBothCompositionAndDirectInput() {
+        for (id in listOf(-1L, 0L, 2L, 3L, Long.MAX_VALUE)) {
+            reject(KeyboardPreview(4, 1, composition = 2, focus = id))
+            reject(KeyboardText(4, 1, "日", composition = 2, focus = id))
+            reject(KeyboardText(2, 1, "a", focus = id))
+        }
+    }
+
     @Test fun pointerLimits() {
         reject(PointerClick(1, 1, -1, 0, PointerClick.Button.LEFT))
         reject(PointerClick(1, 1, 50, 0, PointerClick.Button.RIGHT, 2))

@@ -166,6 +166,7 @@ final class HostModel: ObservableObject {
     private var captureInvalidated = false
     private var applicationWindowWatch: Task<Void, Never>?
     private var keyboardFieldWatch: Task<Void, Never>?
+    private var keyboardFocus: ConfirmedKeyboardFocus?
     private var controlWindow: WindowControlSafety?
     private var refreshingWindow: ControlWindowSnapshot?
     private var windowRefreshNotice: Task<Void, Never>?
@@ -175,7 +176,6 @@ final class HostModel: ObservableObject {
     private var lastHandledControlSequence: UInt64 = 0
     private var textBatch = KeyboardTextBatch.idle
     private var controlTask: Task<Void, Never>?
-    private var pendingClick: (point: CGPoint, deadline: ContinuousClock.Instant)?
     private let clipboardTransfer: ClipboardTransfer
     private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
@@ -964,10 +964,10 @@ final class HostModel: ObservableObject {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, self.sessionActive,
                   let (surface, geometry) = await self.controlSurface(id: id, route: route, capture: capture, mapping: nil, action: nil),
                   !Task.isCancelled, self.mediaID == id, route.isAllowed,
-                  let target = surface.keyboardTarget(isKey: false, bounds: geometry.bounds),
-                  let field = FocusedWindow.focusedField(in: target.element),
-                  let kind = FocusedWindow.keyboardField(field, in: target.element) else { return false }
-            do { try self.mediaSession?.updateKeyboardField(kind) }
+                  let field = surface.focusedField(bounds: geometry.bounds) else { return false }
+            let changed = self.keyboardFocus.map { $0.field != field } ?? false
+            if changed { self.keyboardFocus = nil }
+            do { try self.mediaSession?.updateKeyboardField(field.kind, focusChanged: changed) }
             catch { self.mediaFailed(id: id) }
             return false
         }
@@ -1243,15 +1243,6 @@ final class HostModel: ObservableObject {
     }
 
     private func receiveControl(_ input: ControlInput, id: UUID) async {
-        var focusReady = true
-        if let click = pendingClick, input.pointer == nil {
-            pendingClick = nil
-            switch input {
-            case .preview, .text:
-                focusReady = await FocusedWindow.waitForClick(at: click.point, until: click.deadline)
-            default: break
-            }
-        }
         guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
@@ -1273,6 +1264,14 @@ final class HostModel: ObservableObject {
             return
         }
         lastHandledControlSequence = input.sequence
+        var fieldAfterAction: ControlSurface.Field?
+        defer {
+            if input.requestsKeyboardFocus, mediaID == id, route.isAllowed {
+                keyboardFocus = fieldAfterAction.map { ConfirmedKeyboardFocus(sequence: input.sequence, field: $0) }
+                let result = KeyboardFocus(sequence: input.sequence, field: fieldAfterAction?.kind)
+                if mediaSession?.sendKeyboardFocus(result) != true { mediaFailed(id: id) }
+            }
+        }
         if let pointer = input.pointer, mediaSession?.acknowledgeDrag(pointer) != true {
             mediaFailed(id: id)
             return
@@ -1311,23 +1310,35 @@ final class HostModel: ObservableObject {
         }
         if case let .pointer(pointer) = input {
             guard refreshingWindow == nil, let mapping else { pointerDispatcher?.cancel(); return }
-            dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, route: route, id: id)
+            if let point = dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, route: route, id: id),
+               let field = await FocusedWindow.focusAfterClick(at: point) {
+                fieldAfterAction = surface.focusedField(bounds: geometry.bounds, matching: field)
+            }
             return
         }
-        if case let .key(key) = input, surface.allowsKeyWithoutWindow(displayCount: NSScreen.screens.count) {
-            dispatchKey(key, sheet: nil, geometry: geometry, route: route)
+        if case let .key(key) = input {
+            let unrestricted = surface.allowsKeyWithoutWindow(displayCount: NSScreen.screens.count)
+            let target = unrestricted && !input.requestsKeyboardFocus ? nil : surface.keyboardTarget(isKey: true, bounds: geometry.bounds)
+            guard unrestricted || target != nil else {
+                pointerDispatcher?.cancel()
+                rejectUnfocusedKeyboard(input, route: route, id: id)
+                return
+            }
+            let previous = input.requestsKeyboardFocus ? target.flatMap { FocusedWindow.focusedField(in: $0.element) } : nil
+            if dispatchKey(key, sheet: unrestricted ? nil : target?.sheetOwner, geometry: geometry, route: route),
+               let previous, let field = await FocusedWindow.focusAfterTab(from: previous) {
+                fieldAfterAction = surface.focusedField(bounds: geometry.bounds, matching: field)
+            }
             return
         }
-        guard focusReady, let target = surface.keyboardTarget(isKey: input.isKey, bounds: geometry.bounds) else {
-            if input.isKey { pointerDispatcher?.cancel() }
+        guard let target = surface.keyboardTarget(isKey: false, bounds: geometry.bounds) else {
             rejectUnfocusedKeyboard(input, route: route, id: id)
             return
         }
         switch input {
-        case let .key(key):
-            dispatchKey(key, sheet: target.sheetOwner, geometry: geometry, route: route)
         case let .preview(preview):
             if let field = FocusedWindow.focusedField(in: target.element),
+               acceptsFocus(preview.focus, window: target.element, field: field),
                textBatch.track(preview, window: target.element, field: field),
                FocusedWindow.keyboardField(field, in: target.element) == .text, route.isAllowed {
                 mediaSession?.confirmKeyboardPreview(preview)
@@ -1335,17 +1346,23 @@ final class HostModel: ObservableObject {
         case let .text(text):
             let posted = route.whileConnected {
                 let field = FocusedWindow.focusedField(in: target.element)
-                guard textBatch.accepts(text, window: target.element, field: field) else { return false }
+                guard acceptsFocus(text.focus, window: target.element, field: field),
+                      textBatch.accepts(text, window: target.element, field: field) else { return false }
                 return FocusedWindow.sendText(text.text, in: target.element, field: field, sheet: target.resolvedSheet) {
                     keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
                 }
             }
             if let posted { respondToText(text, posted: posted, route: route, id: id) }
-        case .pointer, .clipboard: break
+        case .pointer, .clipboard, .key: break
         }
     }
 
-    private func dispatchKey(_ key: KeyboardKey, sheet: AXUIElement?, geometry: CaptureGeometry, route: MediaSessionGate) {
+    private func acceptsFocus(_ reference: UInt64?, window: AXUIElement, field: AXUIElement?) -> Bool {
+        guard let reference else { return true }
+        return keyboardFocus?.matches(reference, window: window, element: field) == true
+    }
+
+    private func dispatchKey(_ key: KeyboardKey, sheet: AXUIElement?, geometry: CaptureGeometry, route: MediaSessionGate) -> Bool {
         let posted = route.whileConnected {
             let post: ((CGEvent) -> Void)?
             if let sheet {
@@ -1359,33 +1376,35 @@ final class HostModel: ObservableObject {
             return keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
         }
         if posted == false, route.isAllowed { mediaSession?.notifyInputBlocked(.keyboardKey) }
+        return posted == true
     }
 
     private func dispatchPointer(_ pointer: PointerInput, on surface: ControlSurface, geometry: CaptureGeometry,
-                                 mapping: CaptureFrameMapping, capture: DisplayCapture, route: MediaSessionGate, id: UUID) {
-        guard let dispatcher = pointerDispatcher else { return }
+                                 mapping: CaptureFrameMapping, capture: DisplayCapture, route: MediaSessionGate, id: UUID) -> CGPoint? {
+        guard let dispatcher = pointerDispatcher else { return nil }
         guard let event = dispatcher.resolve(pointer, geometry: geometry, mapping: mapping) else {
             switch pointer.action {
             case .drag(.move), .drag(.end): dispatcher.cancel()
             default: break
             }
-            return
+            return nil
         }
         let access = surface.access(at: event.point, for: pointer.action, mapping: mapping, inputCandidateID: capture.inputCandidateID)
         guard access == .allowed, pointer.captureRevision == capture.pointerRevision,
               capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()
             if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }
-            return
+            return nil
         }
         let posted = route.whileConnected { dispatcher.send(event) }
         if posted == true, case .click(.left, _) = pointer.action {
-            pendingClick = (event.point, .now + .milliseconds(150))
+            return event.point
         }
         if case .drag = pointer.action, posted != true {
             dispatcher.cancel()
             if !route.captureEnded { mediaFailed(id: id) }
         }
+        return nil
     }
 
     private func rejectUnfocusedKeyboard(_ input: ControlInput, route: MediaSessionGate, id: UUID) {
@@ -1438,7 +1457,7 @@ final class HostModel: ObservableObject {
         controlTask = nil
         keyboardFieldWatch?.cancel()
         keyboardFieldWatch = nil
-        pendingClick = nil
+        keyboardFocus = nil
         textBatch = .idle
         clipboardTransfer.reset()
         captureDisplay = nil

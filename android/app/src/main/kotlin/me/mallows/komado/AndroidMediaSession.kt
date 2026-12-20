@@ -13,6 +13,7 @@ import me.mallows.komado.protocol.PointerLayout
 import me.mallows.komado.protocol.InputBlocked
 import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.KeyboardField
+import me.mallows.komado.protocol.KeyboardFocus
 import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardTextResult
@@ -63,6 +64,7 @@ internal class AndroidMediaSession(
         fun onTextRejected(partial: Boolean) = Unit
         fun onPreviewConfirmed(sequence: Long) = Unit
         fun onKeyboardFieldChanged(field: KeyboardField) = Unit
+        fun onKeyboardFocus(result: KeyboardFocus) = Unit
         fun onInputBlocked(input: InputBlocked) = Unit
         fun onClipboardResponse(action: ClipboardAction, response: ClipboardResponse) = Unit
     }
@@ -207,7 +209,7 @@ internal class AndroidMediaSession(
         val frames = ArrayList<ByteArray>(batch.size)
         var bytes = 0
         for ((index, text) in batch.withIndex()) {
-            if (text.captureRevision != first.captureRevision || text.composition != first.composition ||
+            if (text.captureRevision != first.captureRevision || text.composition != first.composition || text.focus != first.focus ||
                 text.sequence <= previous) return TextSubmission.INVALID
             val frame = try {
                 text.copy(isLastChunk = index == batch.lastIndex).encode()
@@ -294,6 +296,7 @@ internal class AndroidMediaSession(
             }
             is InputBlocked -> listener.onInputBlocked(response)
             is KeyboardField -> listener.onKeyboardFieldChanged(response)
+            is KeyboardFocus -> listener.onKeyboardFocus(response)
             is KeyboardPreview -> if (response.captureRevision == captureRevision) listener.onPreviewConfirmed(response.sequence)
             is KeyboardTextResult -> receiveTextResult(response)
             is ClipboardResponse -> receiveClipboard(response)

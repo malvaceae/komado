@@ -45,6 +45,19 @@ enum ControlSurface {
         let sheetOwner: AXUIElement?
     }
 
+    struct Field: Equatable {
+        let window: AXUIElement
+        let element: AXUIElement
+        let kind: KeyboardField
+    }
+
+    func focusedField(bounds: CGRect, matching expected: AXUIElement? = nil) -> Field? {
+        guard let target = keyboardTarget(isKey: false, bounds: bounds),
+              let field = expected ?? FocusedWindow.focusedField(in: target.element),
+              let kind = FocusedWindow.keyboardField(field, in: target.element) else { return nil }
+        return Field(window: target.element, element: field, kind: kind)
+    }
+
     func keyboardTarget(isKey: Bool, bounds: CGRect) -> KeyboardTarget? {
         let resolveSheet: Bool
         if case .window = self { resolveSheet = true } else { resolveSheet = !isKey }

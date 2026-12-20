@@ -258,11 +258,16 @@ class VideoActivityFullscreenTest {
             }
             val following = next() as KeyboardPreview
             assertEquals(following.sequence, following.composition)
+            assertEquals(click.sequence, following.focus)
+            reply("""["1","keyboard.focus","${click.sequence}","text"]""".encodeToByteArray())
             reply(preview.encode())
+            reply(following.encode())
+            compose.waitUntil(5_000) { keyboard.previewText == "次" }
             scenario.onActivity { assertTrue(input.commitText("次", 1)) }
             val second = next() as KeyboardText
             assertEquals("次", second.text)
             assertEquals(following.sequence, second.composition)
+            assertEquals(click.sequence, second.focus)
             reply(TestHost.reply(KeyboardTextResult(second.sequence, posted = true)))
         }
     }

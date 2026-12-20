@@ -105,8 +105,8 @@ final class HostMediaSession {
         if keyboardField == .password, !sendControl(keyboardField.message) { throw SessionError.creationFailed }
     }
 
-    func updateKeyboardField(_ field: KeyboardField) throws {
-        guard field != keyboardField else { return }
+    func updateKeyboardField(_ field: KeyboardField, focusChanged: Bool) throws {
+        guard focusChanged || field != keyboardField else { return }
         if announced, !sendControl(field.message) { throw SessionError.creationFailed }
         keyboardField = field
     }
@@ -127,6 +127,12 @@ final class HostMediaSession {
     func sendClipboardResponse(_ response: ClipboardResponse) -> Bool { sendControl(try? response.encode()) }
 
     func sendTextResult(_ result: KeyboardTextResult) -> Bool { sendControl(try? result.encode()) }
+
+    func sendKeyboardFocus(_ result: KeyboardFocus) -> Bool {
+        guard sendControl(try? result.encode()) else { return false }
+        if let field = result.field { keyboardField = field }
+        return true
+    }
 
     func acknowledgeDrag(_ pointer: PointerInput) -> Bool {
         guard let message = pointer.dragAcknowledgement else { return true }

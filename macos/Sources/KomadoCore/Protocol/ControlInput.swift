@@ -28,19 +28,19 @@ public enum ControlInput: Equatable, Sendable {
               let revision = ControlFields.sequence(fields[3]) else { return nil }
         switch fields[1] {
         case "keyboard.text":
-            guard data.count <= 2048, (6...7).contains(fields.count), KeyboardText.validText(fields[4]),
-                  fields[5] == "last" || fields[5] == "more" else { return nil }
-            var composition: UInt64?
-            if fields.count == 7 {
-                guard let start = ControlFields.sequence(fields[6]), start < sequence else { return nil }
-                composition = start
-            }
+            guard data.count <= 2048, fields.count == 8, KeyboardText.validText(fields[4]),
+                  fields[5] == "last" || fields[5] == "more",
+                  let start = ControlFields.integer(fields[6], max: sequence - 1),
+                  let focus = ControlFields.integer(fields[7], max: (start == 0 ? sequence : start) - 1) else { return nil }
             return .text(KeyboardText(sequence: sequence, captureRevision: revision, text: fields[4],
-                                      isLastChunk: fields[5] == "last", composition: composition))
+                                      isLastChunk: fields[5] == "last", composition: start == 0 ? nil : start,
+                                      focus: focus == 0 ? nil : focus))
         case "keyboard.preview":
-            guard data.count <= 256, fields.count == 5,
-                  let start = ControlFields.sequence(fields[4]), start <= sequence else { return nil }
-            return .preview(KeyboardPreview(sequence: sequence, captureRevision: revision, composition: start))
+            guard data.count <= 256, fields.count == 6,
+                  let start = ControlFields.sequence(fields[4]), start <= sequence,
+                  let focus = ControlFields.integer(fields[5], max: start - 1) else { return nil }
+            return .preview(KeyboardPreview(sequence: sequence, captureRevision: revision, composition: start,
+                                            focus: focus == 0 ? nil : focus))
         case "keyboard.key":
             guard data.count <= 1024, fields.count == 6, let key = KeyboardKey.Key(rawValue: fields[4]),
                   let modifiers = ControlFields.integer(fields[5], max: 15) else { return nil }

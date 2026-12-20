@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:komado:keyboard-field:v1",
-  "description": "The focused field of the current control target changed type. Only the type is sent, after capture.ready on the same data channel.",
+  "description": "The focused field changed type or no longer matches the confirmed keyboard.focus action. Only the current type is sent, after capture.ready on the same data channel. A matching type also invalidates the previous focus reference.",
   "enum": [["1", "keyboard.field", "text"], ["1", "keyboard.field", "password"]]
 }

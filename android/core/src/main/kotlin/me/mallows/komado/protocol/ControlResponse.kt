@@ -12,10 +12,12 @@ enum class InputBlocked : ControlResponse { POINTER_CLICK, KEYBOARD_KEY }
 
 enum class KeyboardField : ControlResponse { TEXT, PASSWORD }
 
+data class KeyboardFocus(val sequence: Long, val field: KeyboardField?) : ControlResponse
+
 sealed interface ControlResponse {
     companion object {
         fun decode(data: ByteArray): ControlResponse? {
-            val fields = MessageFields.decode(data, null, 2..5, ClipboardCodec.MAX_MESSAGE_BYTES) ?: return null
+            val fields = MessageFields.decode(data, null, 2..6, ClipboardCodec.MAX_MESSAGE_BYTES) ?: return null
             val command = fields[1]
             if (fields.size == 2 && data.size <= 128) {
                 return when (command) {
@@ -42,12 +44,19 @@ sealed interface ControlResponse {
                 val height = MessageFields.integer(fields[4], 1..65_535L) ?: return null
                 return PointerLayout(sequence, width.toInt(), height.toInt())
             }
-            if (command == "keyboard.preview" && fields.size == 5) {
+            if (command == "keyboard.preview" && fields.size == 6) {
                 val composition = MessageFields.sequence(fields[4])?.takeIf { it <= sequence } ?: return null
-                return KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null, composition)
+                val focus = MessageFields.integer(fields[5], 0 until composition) ?: return null
+                return KeyboardPreview(sequence, MessageFields.sequence(fields[3]) ?: return null, composition, focus.takeIf { it != 0L })
             }
             if (fields.size != 4) return null
             return when (command) {
+                "keyboard.focus" -> when (fields[3]) {
+                    "text" -> KeyboardFocus(sequence, KeyboardField.TEXT)
+                    "password" -> KeyboardFocus(sequence, KeyboardField.PASSWORD)
+                    "rejected" -> KeyboardFocus(sequence, null)
+                    else -> null
+                }
                 "keyboard.text.result" -> when (fields[3]) {
                     "posted" -> KeyboardTextResult(sequence, posted = true)
                     "rejected" -> KeyboardTextResult(sequence, posted = false)

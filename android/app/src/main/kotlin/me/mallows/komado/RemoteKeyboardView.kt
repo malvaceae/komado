@@ -1,5 +1,6 @@
 package me.mallows.komado
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -16,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.mallows.komado.protocol.KeyboardField
+import me.mallows.komado.protocol.KeyboardFocus
 import me.mallows.komado.protocol.SpecialKey
 
 internal class RemoteKeyboardView(
@@ -33,6 +35,17 @@ internal class RemoteKeyboardView(
     private var composing: CommittedTextConnection? = null
     private var keyboardField = KeyboardField.TEXT
     private var awaitingIme = false
+    private var waitingForTab = false
+    private var focusSequence: Long? = null
+    private var confirmedFocus: Long? = null
+    val inputFocus get() = focusSequence ?: confirmedFocus
+    private var waitingForIme = false
+    private val pendingKeys = ArrayDeque<KeyEvent>()
+    private val focusTimeout = Runnable { cancelPendingKeys() }
+    private val imeReady = Runnable {
+        waitingForIme = false
+        deliverPendingKeys()
+    }
     val previewText get() = preview?.text
 
     private val connections = mutableListOf<CommittedTextConnection>()
@@ -61,11 +74,17 @@ internal class RemoteKeyboardView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
+            discardKeys()
             modifiers = 0
             handledKeys.clear()
             rawText.reset()
             closeConnections()
         }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) discardKeys()
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -98,31 +117,100 @@ internal class RemoteKeyboardView(
                     preview = null
                 }
             }
-        }, modifiers = { modifiers }) { text ->
+        }, modifiers = { modifiers }, onImeQuery = ::imeQueried) { text ->
             awaitingIme = false
             if (draft.text != null && draft.composition == null) {
                 // 入力先を確認できなかった変換は、復帰後の別の欄へ持ち越さない。
                 onTextRejected()
                 true
             } else sendText(text, draft.composition)
-        }.also { connections.add(it) }
+        }.also {
+            connections.add(it)
+            if (waitingForIme) {
+                // カーソル位置も周辺の文字も問い合わせないIMEでは、新しい接続の作成後に待機を打ち切る。
+                removeCallbacks(imeReady)
+                postDelayed(imeReady, 500)
+            }
+        }
     }
 
     fun selectModifiers(selected: Int) {
         if (closed || modifiers == selected) return
         val modeChanged = (modifiers == 0) != (selected == 0)
         if (modeChanged && !finishComposition()) return
+        cancelPendingKeys()
         modifiers = selected
         if (modeChanged) restartInput()
     }
 
     fun setField(field: KeyboardField) {
-        if (closed || keyboardField == field) return
+        if (closed || keyboardField == field && confirmedFocus == null) return
+        confirmedFocus = null
+        if (focusSequence == null && !waitingForTab) cancelPendingKeys()
         keyboardField = field
         // すでにMacの入力先が変わったので、前の欄の未確定文字を新しい欄に送らない。
         if (modifiers != 0) return
         if (awaitingIme || composing?.hasComposition() == true) onTextRejected()
+        removeCallbacks(imeReady)
+        waitingForIme = hasFocus() && hasWindowFocus()
+        if (waitingForIme) startFocusTimeout()
         restartInput()
+    }
+
+    fun expectFocus(sequence: Long, fromTab: Boolean = false) {
+        if (closed) return
+        if (fromTab && waitingForTab) waitingForTab = false else cancelPendingKeys()
+        confirmedFocus = null
+        focusSequence = sequence
+        startFocusTimeout()
+    }
+
+    private fun startFocusTimeout() {
+        removeCallbacks(focusTimeout)
+        postDelayed(focusTimeout, 10_000)
+    }
+
+    fun confirmFocus(result: KeyboardFocus) {
+        if (focusSequence != result.sequence) return
+        val field = result.field ?: return cancelPendingKeys()
+        setField(field)
+        confirmedFocus = result.sequence
+        focusSequence = null
+        deliverPendingKeys()
+    }
+
+    fun cancelPendingKeys() {
+        removeCallbacks(focusTimeout)
+        focusSequence = null
+        discardKeys()
+    }
+
+    private fun discardKeys() {
+        removeCallbacks(imeReady)
+        waitingForTab = false
+        waitingForIme = false
+        if (pendingKeys.isNotEmpty()) {
+            pendingKeys.clear()
+            if (!closed) onTextRejected()
+        }
+    }
+
+    private fun imeQueried(connection: CommittedTextConnection) {
+        if (!waitingForIme || connection.isClosed || connections.lastOrNull() !== connection) return
+        // restartInput直後はIMEが前の欄を使うことがある。新しい接続への問い合わせを返してからキーを渡す。
+        removeCallbacks(imeReady)
+        post(imeReady)
+    }
+
+    private fun deliverPendingKeys() {
+        if (waitingForTab || focusSequence != null || waitingForIme) return
+        removeCallbacks(focusTimeout)
+        if (pendingKeys.isEmpty()) return
+        val window = (context as? Activity)?.window
+        if (window == null || !hasWindowFocus() || !hasFocus() || !isAttachedToWindow ||
+            connections.lastOrNull()?.isClosed != false) return cancelPendingKeys()
+        // View.dispatchKeyEventではIMEを経由しないので、元のウインドウの入力経路へ戻す。
+        while (pendingKeys.isNotEmpty()) window.injectInputEvent(pendingKeys.removeFirst())
     }
 
     private fun restartInput() {
@@ -160,6 +248,21 @@ internal class RemoteKeyboardView(
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (closed) return super.onKeyPreIme(keyCode, event)
+        if (modifiers == 0 && !event.isSystem) {
+            val plainDown = event.action == KeyEvent.ACTION_DOWN && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
+            val tab = plainDown && keyCode == KeyEvent.KEYCODE_TAB
+            val startsText = plainDown && (event.isPrintingKey || keyCode == KeyEvent.KEYCODE_SPACE)
+            if (pendingKeys.isNotEmpty() || (waitingForTab || focusSequence != null || waitingForIme) && (startsText || tab)) {
+                pendingKeys.addLast(KeyEvent(event))
+                return true
+            }
+            // Tab自体はIMEに通して直前の文字を追い越さないようにし、後続のキーだけを保留する。
+            if (tab && composing?.hasComposition() != true) {
+                waitingForTab = true
+                startFocusTimeout()
+            }
+        }
         // IMEが外付けキーを受け取ってから変換を始めるまでの間にも入力欄が変わり得る。
         if (event.action == KeyEvent.ACTION_DOWN) {
             awaitingIme = modifiers == 0 && event.isPrintingKey && !event.isCtrlPressed && !event.isMetaPressed
@@ -186,6 +289,10 @@ internal class RemoteKeyboardView(
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_TAB && waitingForTab) {
+            waitingForTab = false
+            deliverPendingKeys()
+        }
         if (handledKeys.remove(keyCode)) return true
         if (rawText.up(event)) return true
         return super.onKeyUp(keyCode, event)
@@ -208,6 +315,7 @@ internal class RemoteKeyboardView(
     fun close() {
         if (closed) return
         closed = true
+        cancelPendingKeys()
         modifiers = 0
         handledKeys.clear()
         rawText.reset()

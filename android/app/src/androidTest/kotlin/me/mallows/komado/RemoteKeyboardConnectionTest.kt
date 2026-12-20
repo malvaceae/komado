@@ -5,11 +5,14 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.mallows.komado.protocol.KeyboardField
+import me.mallows.komado.protocol.KeyboardFocus
+import me.mallows.komado.protocol.SpecialKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +22,118 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RemoteKeyboardConnectionTest {
+    @Test fun tabHoldsTheVeryNextCharacterBeforeTheImeCanUseTheOldField() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val keys = mutableListOf<SpecialKey>()
+            lateinit var keyboard: RemoteKeyboardView
+            keyboard = RemoteKeyboardView(instrumentation.targetContext, { key, _ ->
+                keys.add(key)
+                keyboard.expectFocus(3, fromTab = true)
+                true
+            }, { _, _ -> true }, requestPreview = { 2 })
+            val editor = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            val tab = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+            assertTrue(editor.setComposingText("あ", 1))
+            assertFalse(keyboard.onKeyPreIme(tab.keyCode, tab))
+            assertTrue(keys.isEmpty())
+            assertTrue(editor.finishComposingText())
+            assertFalse(keyboard.onKeyPreIme(tab.keyCode, tab))
+            val next = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+            assertTrue(keyboard.onKeyPreIme(next.keyCode, next))
+            assertTrue(keys.isEmpty())
+            assertTrue(keyboard.onKeyDown(tab.keyCode, tab))
+            assertTrue(keyboard.onKeyUp(tab.keyCode, KeyEvent.changeAction(tab, KeyEvent.ACTION_UP)))
+            assertEquals(listOf(SpecialKey.TAB), keys)
+            keyboard.close()
+        }
+    }
+
+    @Test fun aNewFieldOfTheSameTypeInvalidatesTheConfirmedFocusAndItsDraft() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { _, _ -> true },
+                requestPreview = { 2 })
+            keyboard.expectFocus(1)
+            keyboard.confirmFocus(KeyboardFocus(1, KeyboardField.TEXT))
+            assertEquals(1L, keyboard.inputFocus)
+            val editor = requireNotNull(keyboard.onCreateInputConnection(EditorInfo()))
+            assertTrue(editor.setComposingText("あ", 1))
+            keyboard.setField(KeyboardField.TEXT)
+            assertNull(keyboard.inputFocus)
+            assertFalse(editor.commitText("あ", 1))
+            keyboard.close()
+        }
+    }
+
+    @Test fun onlyTheRequestedFocusCanReleaseHardwareKeysInOrder() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val received = mutableListOf<Pair<Int, Int>>()
+            lateinit var keyboard: RemoteKeyboardView
+            scenario.onActivity { activity ->
+                val frame = object : FrameLayout(activity) {
+                    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+                        received.add(event.action to event.keyCode)
+                        return true
+                    }
+                }
+                keyboard = RemoteKeyboardView(activity, { _, _ -> true }, { _, _ -> true }, requestPreview = { null })
+                frame.addView(keyboard)
+                activity.setContentView(frame)
+                assertTrue(keyboard.requestFocus())
+            }
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.waitForIdleSync()
+            val events = listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_B, KeyEvent.KEYCODE_ENTER).flatMap { code ->
+                listOf(KeyEvent.ACTION_DOWN to code, KeyEvent.ACTION_UP to code)
+            }
+            scenario.onActivity {
+                assertTrue(keyboard.hasWindowFocus())
+                keyboard.expectFocus(4)
+                for ((action, code) in events) assertTrue(keyboard.onKeyPreIme(code, KeyEvent(action, code)))
+                keyboard.confirmFocus(KeyboardFocus(3, KeyboardField.PASSWORD))
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertTrue(received.isEmpty())
+                keyboard.confirmFocus(KeyboardFocus(4, KeyboardField.TEXT))
+                keyboard.confirmFocus(KeyboardFocus(4, KeyboardField.TEXT))
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(events, received)
+                keyboard.close()
+            }
+        }
+    }
+
+    @Test fun rejectedOrSupersededFocusNeverReusesPendingInput() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var rejected = 0
+            val keyboard = RemoteKeyboardView(instrumentation.targetContext, { _, _ -> true }, { _, _ -> true },
+                onTextRejected = { rejected++ }, requestPreview = { null })
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+            keyboard.expectFocus(1)
+            assertTrue(keyboard.onKeyPreIme(down.keyCode, down))
+            keyboard.expectFocus(2)
+            assertEquals(1, rejected)
+            keyboard.confirmFocus(KeyboardFocus(1, KeyboardField.PASSWORD))
+            assertTrue(keyboard.onKeyPreIme(down.keyCode, down))
+            keyboard.confirmFocus(KeyboardFocus(2, null))
+            assertEquals(2, rejected)
+            keyboard.expectFocus(3)
+            assertTrue(keyboard.onKeyPreIme(down.keyCode, down))
+            keyboard.cancelPendingKeys()
+            keyboard.confirmFocus(KeyboardFocus(3, KeyboardField.PASSWORD))
+            assertEquals(3, rejected)
+            val editor = EditorInfo()
+            requireNotNull(keyboard.onCreateInputConnection(editor))
+            assertEquals(InputType.TYPE_CLASS_TEXT, editor.inputType)
+            keyboard.close()
+        }
+    }
+
     @Test fun passwordFieldsStartANewInputSessionWithoutCommittingThePreviousDraft() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

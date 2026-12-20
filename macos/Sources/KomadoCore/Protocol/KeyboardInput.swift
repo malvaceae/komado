@@ -6,6 +6,22 @@ public enum KeyboardField: String, CaseIterable, Sendable {
     public var message: Data { Data(#"["1","keyboard.field","\#(rawValue)"]"#.utf8) }
 }
 
+public struct KeyboardFocus: Sendable {
+    public enum MessageError: Error { case invalid }
+    public let sequence: UInt64
+    public let field: KeyboardField?
+
+    public init(sequence: UInt64, field: KeyboardField?) {
+        self.sequence = sequence
+        self.field = field
+    }
+
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence) else { throw MessageError.invalid }
+        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.focus", String(sequence), field?.rawValue ?? "rejected"])
+    }
+}
+
 public struct KeyboardKey: Equatable, Sendable {
     public enum Key: String, CaseIterable, Sendable {
         case backspace, delete, enter, keypadenter, tab, escape, left, right, up, down, home, end, pageup, pagedown, comma, period, slash
@@ -27,13 +43,16 @@ public struct KeyboardText: Equatable, Sendable {
     public let text: String
     public let isLastChunk: Bool
     public let composition: UInt64?
+    public let focus: UInt64?
 
-    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true, composition: UInt64? = nil) {
+    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true, composition: UInt64? = nil,
+         focus: UInt64? = nil) {
         self.sequence = sequence
         self.captureRevision = captureRevision
         self.text = text
         self.isLastChunk = isLastChunk
         self.composition = composition
+        self.focus = focus
     }
 
     static func validText(_ value: String) -> Bool {
@@ -48,10 +67,20 @@ public struct KeyboardPreview: Equatable, Sendable {
     public let sequence: UInt64
     public let captureRevision: UInt64
     public let composition: UInt64
+    public let focus: UInt64?
+
+    init(sequence: UInt64, captureRevision: UInt64, composition: UInt64, focus: UInt64? = nil) {
+        self.sequence = sequence
+        self.captureRevision = captureRevision
+        self.composition = composition
+        self.focus = focus
+    }
 
     public func encode() throws -> Data {
         guard (1...ControlInput.maximumSequence).contains(sequence), composition > 0, composition <= sequence,
               (1...ControlInput.maximumSequence).contains(captureRevision) else { throw MessageError.invalid }
-        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.preview", String(sequence), String(captureRevision), String(composition)])
+        if let focus, focus == 0 || focus >= composition { throw MessageError.invalid }
+        return try JSONSerialization.data(withJSONObject: ["1", "keyboard.preview", String(sequence), String(captureRevision),
+                                                          String(composition), String(focus ?? 0)])
     }
 }

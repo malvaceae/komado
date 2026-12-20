@@ -68,17 +68,34 @@ enum FocusedWindow {
         return (pid, bounds, focused, !CFEqual(current, focused))
     }
 
-    // CGEventの送信直後は、前の入力欄にフォーカスが残っていることがある。
-    static func waitForClick(at point: CGPoint, until deadline: ContinuousClock.Instant) async -> Bool {
-        guard ContinuousClock.now < deadline, let hit = element(at: point),
-              let role = role(of: hit), role == kAXTextFieldRole as String || role == kAXTextAreaRole as String,
-              let pid = processID(of: hit), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return true }
-        let application = AXUIElementCreateApplication(pid)
-        while element(kAXFocusedUIElementAttribute, of: application) != hit {
-            guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(5))
+    static func focusAfterClick(at point: CGPoint) async -> AXUIElement? {
+        guard let hit = element(at: point), let pid = processID(of: hit), let role = role(of: hit) else { return nil }
+        if role == kAXTextFieldRole as String || role == kAXTextAreaRole as String {
+            return await waitForFocus(in: pid) { $0 == hit }
         }
-        return true
+        guard let field = element(kAXFocusedUIElementAttribute, of: AXUIElementCreateApplication(pid)),
+              bounds(of: field)?.contains(point) == true else { return nil }
+        return field
+    }
+
+    static func focusAfterTab(from previous: AXUIElement) async -> AXUIElement? {
+        guard let pid = processID(of: previous) else { return nil }
+        if let current = await waitForFocus(in: pid, matching: { $0 != previous }) { return current }
+        // 複数行のエディタはTabを字下げに使い、同じ欄に留まることがある。
+        return !Task.isCancelled && role(of: previous) == kAXTextAreaRole as String ? previous : nil
+    }
+
+    // CGEventの送信直後は、前の入力欄にフォーカスが残っていることがある。
+    private static func waitForFocus(in pid: pid_t, matching matches: (AXUIElement) -> Bool) async -> AXUIElement? {
+        let application = AXUIElementCreateApplication(pid)
+        let deadline = ContinuousClock.now + .milliseconds(150)
+        repeat {
+            guard !Task.isCancelled else { return nil }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+               let field = element(kAXFocusedUIElementAttribute, of: application), matches(field) { return field }
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     static func prepareForInput(processID: pid_t) {

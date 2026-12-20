@@ -47,6 +47,7 @@ import me.mallows.komado.protocol.WindowSize
 import me.mallows.komado.protocol.WindowAction
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.KeyboardField
+import me.mallows.komado.protocol.KeyboardFocus
 import me.mallows.komado.protocol.KeyboardPreview
 import me.mallows.komado.protocol.SpecialKey
 import me.mallows.komado.protocol.PointerClick
@@ -1066,6 +1067,11 @@ class VideoActivity : ComponentActivity() {
                                 keyboard?.setField(field)
                             }
                         }
+                        override fun onKeyboardFocus(result: KeyboardFocus) {
+                            if (isCurrent(established) && media === owner && remote.available) {
+                                keyboard?.confirmFocus(result)
+                            }
+                        }
                         override fun onPreviewConfirmed(sequence: Long) {
                             if (isCurrent(established) && media === owner && remote.available && hasWindowFocus()) {
                                 keyboard?.confirmPreview(sequence)
@@ -1386,6 +1392,7 @@ class VideoActivity : ComponentActivity() {
         val available = active && firstFrameShown && captureRevision != null
         remote.available = available && !switching
         if (!remote.available) {
+            keyboard?.cancelPendingKeys()
             keyboard?.hidePreview()
             keyboard?.selectModifiers(0)
         }
@@ -1406,7 +1413,7 @@ class VideoActivity : ComponentActivity() {
         if (!active || !remote.available || !remote.controlMode || !hasWindowFocus()) return null
         val revision = captureRevision ?: return null
         val sequence = controlSequence.next() ?: return null
-        return sequence.takeIf { media?.requestPreview(KeyboardPreview(it, revision, composition ?: it)) == true }
+        return sequence.takeIf { media?.requestPreview(KeyboardPreview(it, revision, composition ?: it, keyboard?.inputFocus)) == true }
     }
 
     private fun sendCommittedText(text: String, composition: Long?): Boolean {
@@ -1415,7 +1422,7 @@ class VideoActivity : ComponentActivity() {
         val session = media
         val result = if (!firstFrameShown || revision == null || session == null) AndroidMediaSession.TextSubmission.UNAVAILABLE
         else {
-            val batch = textMapper.messages(text, revision, composition)
+            val batch = textMapper.messages(text, revision, composition, keyboard?.inputFocus)
             if (batch == null) AndroidMediaSession.TextSubmission.INVALID else session.sendText(batch)
         }
         val message = when (result) {
@@ -1434,6 +1441,7 @@ class VideoActivity : ComponentActivity() {
         if (keyboard?.finishComposition() == false) return false
         val sequence = controlSequence.next()
         val sent = sequence != null && media?.sendKey(KeyboardKey(sequence, revision, key, modifiers)) == true
+        if (sent && key == SpecialKey.TAB && (modifiers == 0 || modifiers == 8)) keyboard?.expectFocus(sequence, fromTab = true)
         if (!sent) controlSendFailed()
         return sent
     }
@@ -1538,6 +1546,7 @@ class VideoActivity : ComponentActivity() {
         if (keyboard?.finishComposition() == false) return false
         val click = viewport?.mapTap(x, y, revision, tapMapper, button, count) ?: return false
         val sent = media?.sendPointer(click) == true
+        if (sent && button == PointerClick.Button.LEFT) keyboard?.expectFocus(click.sequence)
         if (!sent) controlSendFailed()
         return sent
     }

@@ -18,15 +18,16 @@ data class KeyboardKey(override val sequence: Long, override val captureRevision
 }
 
 data class KeyboardText(override val sequence: Long, override val captureRevision: Long,
-                        val text: String, val isLastChunk: Boolean = true, val composition: Long? = null) : ControlInput {
+                        val text: String, val isLastChunk: Boolean = true, val composition: Long? = null,
+                        val focus: Long? = null) : ControlInput {
     override fun encode(): ByteArray {
         require(text.length in 1..MAX_TEXT_BYTES && !hasUnsupportedCharacters(text))
         val bytes = text.encodeToByteArray()
         require(bytes.size <= MAX_TEXT_BYTES && bytes.decodeToString() == text)
         val part = if (isLastChunk) "last" else "more"
-        if (composition == null) return message("keyboard.text", text, part)
-        require(composition in 1 until sequence)
-        return message("keyboard.text", text, part, composition.toString())
+        require(composition == null || composition in 1 until sequence)
+        require(focus == null || focus in 1 until (composition ?: sequence))
+        return message("keyboard.text", text, part, (composition ?: 0).toString(), (focus ?: 0).toString())
     }
 
     companion object {
@@ -36,9 +37,10 @@ data class KeyboardText(override val sequence: Long, override val captureRevisio
 }
 
 data class KeyboardPreview(override val sequence: Long, override val captureRevision: Long,
-                           val composition: Long = sequence) : ControlInput, ControlResponse {
+                           val composition: Long = sequence, val focus: Long? = null) : ControlInput, ControlResponse {
     override fun encode(): ByteArray {
         require(composition in 1..sequence)
-        return message("keyboard.preview", composition.toString())
+        require(focus == null || focus in 1 until composition)
+        return message("keyboard.preview", composition.toString(), (focus ?: 0).toString())
     }
 }

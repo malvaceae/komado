@@ -142,6 +142,15 @@ final class KeyboardDispatcher {
     }
 }
 
+struct ConfirmedKeyboardFocus {
+    let sequence: UInt64
+    let field: ControlSurface.Field
+
+    func matches(_ reference: UInt64, window: AXUIElement, element: AXUIElement?) -> Bool {
+        sequence == reference && field.window == window && field.element == element
+    }
+}
+
 enum KeyboardTextBatch {
     case idle
     case composing(UInt64, window: AXUIElement, field: AXUIElement)
