@@ -9,7 +9,7 @@ class ClipboardActionTest {
     @Test fun matchesRepliesToThePendingOperation() {
         val text = ClipboardResult.Text("copy")
         val replies = mapOf(
-            ClipboardOperation.Get to setOf(text),
+            ClipboardOperation.Get to setOf(text, ClipboardResult.Concealed),
             ClipboardOperation.Prepare to setOf(ClipboardResult.Ready),
             ClipboardOperation.Set("copy") to setOf(ClipboardResult.Ok, ClipboardResult.Changed),
             ClipboardOperation.AutoStart to setOf(ClipboardResult.Started),

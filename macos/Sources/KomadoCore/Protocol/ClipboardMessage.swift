@@ -21,7 +21,7 @@ public struct ClipboardRequest: Equatable, Sendable {
 }
 
 public struct ClipboardResponse: Equatable, Sendable {
-    public enum Result: Equatable, Sendable { case ok, ready, started, unchanged, text(String), unavailable, busy, changed }
+    public enum Result: Equatable, Sendable { case ok, ready, started, unchanged, text(String), unavailable, busy, changed, concealed }
     public let sequence: UInt64
     public let result: Result
     public init(sequence: UInt64, result: Result) { self.sequence = sequence; self.result = result }
@@ -38,6 +38,7 @@ public struct ClipboardResponse: Equatable, Sendable {
         case "unavailable" where fields.count == 4: result = .unavailable
         case "busy" where fields.count == 4: result = .busy
         case "changed" where fields.count == 4: result = .changed
+        case "concealed" where fields.count == 4: result = .concealed
         case "text" where fields.count == 5 && ClipboardCodec.validText(fields[4]): result = .text(fields[4])
         default: throw ClipboardCodec.MessageError.invalid
         }
@@ -56,6 +57,7 @@ public struct ClipboardResponse: Equatable, Sendable {
         case .unavailable: fields[3] = "unavailable"
         case .busy: fields[3] = "busy"
         case .changed: fields[3] = "changed"
+        case .concealed: fields[3] = "concealed"
         case let .text(text): fields[3] = "text"; fields.append(text)
         }
         let data = try ClipboardCodec.encode(fields)

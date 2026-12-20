@@ -116,6 +116,7 @@ internal class ClipboardSharing(
             ClipboardResult.Ok -> R.string.clipboard_sent
             ClipboardResult.Busy -> R.string.clipboard_busy
             ClipboardResult.Changed -> R.string.clipboard_mac_changed
+            ClipboardResult.Concealed -> R.string.clipboard_concealed
             is ClipboardResult.Text -> {
                 val clip = if (canAccess && !change.changed) remoteClip(result.value) else null
                 if (change?.changed == true) R.string.clipboard_changed
@@ -191,7 +192,7 @@ internal class ClipboardSharing(
         val timestamp = description?.timestamp
         when (result) {
             ClipboardResult.Unavailable -> return disable()
-            ClipboardResult.Busy, ClipboardResult.Unchanged -> Unit
+            ClipboardResult.Busy, ClipboardResult.Unchanged, ClipboardResult.Concealed -> Unit
             ClipboardResult.Changed -> state.reset(timestamp)
             ClipboardResult.Started -> started = true
             ClipboardResult.Ready -> {

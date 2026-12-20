@@ -93,6 +93,7 @@
     <string name="clipboard_received">Androidにコピーしました</string>
     <string name="clipboard_changed">Android側のコピー内容が変わったため、上書きしませんでした。</string>
     <string name="clipboard_mac_changed">Macで新しくコピーされた内容は上書きしませんでした。</string>
+    <string name="clipboard_concealed">Macでパスワードなどの機密として扱われている内容のため、コピーしませんでした。</string>
     <string name="clipboard_busy">操作中です。もう一度お試しください。</string>
     <string name="clipboard_unavailable">コピーできませんでした。Mac側の共有許可とテキストを確認してください。</string>
     <string name="control_double">ダブルタップでダブルクリック</string>

@@ -34,7 +34,8 @@
       "[\"1\",\"clipboard.result\",\"3\",\"ready\"]",
       "[\"1\",\"clipboard.result\",\"4\",\"started\"]",
       "[\"1\",\"clipboard.result\",\"4\",\"changed\"]",
-      "[\"1\",\"clipboard.result\",\"4\",\"unchanged\"]"
+      "[\"1\",\"clipboard.result\",\"4\",\"unchanged\"]",
+      "[\"1\",\"clipboard.result\",\"5\",\"concealed\"]"
     ],
     "invalid": [
       "[\"1\",\"clipboard.result\",\"0\",\"ok\"]",
@@ -45,7 +46,8 @@
       "[\"1\",\"clipboard.result\",\"1\",\"ok\"] []",
       "[\"1\",\"clipboard.result\",\"3\",\"ready\",\"extra\"]",
       "[\"1\",\"clipboard.result\",\"4\",\"changed\",\"extra\"]",
-      "[\"1\",\"clipboard.result\",\"4\",\"unchanged\",\"extra\"]"
+      "[\"1\",\"clipboard.result\",\"4\",\"unchanged\",\"extra\"]",
+      "[\"1\",\"clipboard.result\",\"5\",\"concealed\",\"extra\"]"
     ]
   }
 }

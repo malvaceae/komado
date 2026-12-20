@@ -36,6 +36,7 @@ sealed interface ClipboardResult {
     data object Unavailable : ClipboardResult
     data object Busy : ClipboardResult
     data object Changed : ClipboardResult
+    data object Concealed : ClipboardResult
     data class Text(val value: String) : ClipboardResult
 }
 
@@ -62,6 +63,7 @@ object ClipboardCodec {
             f[3] == "unavailable" && f.size == 4 -> ClipboardResult.Unavailable
             f[3] == "busy" && f.size == 4 -> ClipboardResult.Busy
             f[3] == "changed" && f.size == 4 -> ClipboardResult.Changed
+            f[3] == "concealed" && f.size == 4 -> ClipboardResult.Concealed
             f[3] == "text" && f.size == 5 && validText(f[4]) -> ClipboardResult.Text(f[4])
             else -> return null
         }

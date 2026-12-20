@@ -384,7 +384,7 @@
           }
         },
         {
-          "enum": ["unchanged", "changed"]
+          "enum": ["unchanged", "changed", "concealed"]
         }
       ],
       "minItems": 4,

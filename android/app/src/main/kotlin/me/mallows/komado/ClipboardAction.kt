@@ -14,6 +14,7 @@ internal enum class ClipboardAction(val automatic: Boolean) {
         ClipboardResult.Ready -> this == PREPARE_SEND || this == AUTO_PREPARE
         ClipboardResult.Started -> this == AUTO_START
         ClipboardResult.Unchanged -> this == AUTO_POLL
+        ClipboardResult.Concealed -> this == GET
         is ClipboardResult.Text -> this == GET || this == AUTO_POLL
     }
 

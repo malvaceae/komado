@@ -55,6 +55,7 @@ object TestHost {
             ClipboardResult.Unavailable -> "unavailable"
             ClipboardResult.Busy -> "busy"
             ClipboardResult.Changed -> "changed"
+            ClipboardResult.Concealed -> "concealed"
             is ClipboardResult.Text -> "text"
         }
         return frame("clipboard.result", response.sequence, status, (response.result as? ClipboardResult.Text)?.value)
