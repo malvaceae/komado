@@ -32,6 +32,12 @@ enum HostError: String {
 final class HostModel: ObservableObject {
     @Published private(set) var fingerprint: String?
     @Published private(set) var devices: [PairedDevice] = []
+    @Published private(set) var lastConnections: [UUID: Date] {
+        didSet {
+            settings.set(Dictionary(uniqueKeysWithValues: lastConnections.map { ($0.key.uuidString, $0.value) }),
+                         forKey: Self.lastConnectionsKey)
+        }
+    }
     @Published private(set) var hasInvalidDevices = false
     enum ListenerState: Equatable {
         case stopped, starting, waitingForNetwork, keychainUnavailable, identityInvalid, failed, ready([PairingEndpoint])
@@ -223,6 +229,7 @@ final class HostModel: ObservableObject {
     private let port: NWEndpoint.Port
     private static let keepAwakeKey = "keepAwakeWhileListening"
     private static let resumeDeviceKey = "resumeDeviceID"
+    private static let lastConnectionsKey = "lastConnections"
     private static let restoreListeningKey = "restoreListening"
     private static let captureResolutionKey = "captureResolution"
     private static let captureFrameRateKey = "captureFrameRate"
@@ -252,6 +259,10 @@ final class HostModel: ObservableObject {
         self.captureResolution = settings.string(forKey: Self.captureResolutionKey).flatMap(CaptureResolution.init(rawValue:)) ?? .standard
         self.captureFrameRate = CaptureFrameRate(rawValue: settings.integer(forKey: Self.captureFrameRateKey)) ?? .standard
         self.keepAwakeWhileListening = settings.bool(forKey: Self.keepAwakeKey)
+        let connections = settings.dictionary(forKey: Self.lastConnectionsKey) as? [String: Date] ?? [:]
+        self.lastConnections = Dictionary(uniqueKeysWithValues: connections.compactMap { key, date in
+            UUID(uuidString: key).map { ($0, date) }
+        })
         self.port = port
         self.registry = registry
         self.pairing = pairing
@@ -334,6 +345,7 @@ final class HostModel: ObservableObject {
             listenerState = .stopped
             fingerprint = Self.format(identity.fingerprintSHA256, separator: ":")
             refreshDevices()
+            lastConnections = [:]
             error = nil
         } catch {
             self.error = .pairingReset
@@ -530,6 +542,7 @@ final class HostModel: ObservableObject {
             else { _ = try await authentication.removeDevice(id: device.id) }
             if error == .deviceRemoval { error = nil }
             devices.removeAll { $0.id == device.id }
+            lastConnections[device.id] = nil
         } catch {
             self.error = .deviceRemoval
         }
@@ -594,6 +607,7 @@ final class HostModel: ObservableObject {
         case let .authenticated(id, device, sharingID):
             connectedSession = id
             connectedDevice = device
+            lastConnections[device.id] = Date()
             self.sharingID = sharingID
             if pausedSharing?.id != sharingID || pausedSharing?.deviceID != device.id { pausedSharing = nil }
             if pairingSession == id { refreshDevices() }

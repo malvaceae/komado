@@ -173,6 +173,7 @@ private extension HostModel {
 private struct HostView: View {
     @ObservedObject var model: HostModel
     @State private var deviceToRemove: PairedDevice?
+    @State private var selectedDevice: UUID?
     @State private var confirmRemoval = false
     @State private var confirmInvalidRemoval = false
     @State private var showingPairing = false
@@ -384,23 +385,63 @@ private struct HostView: View {
                 Text("登録された端末はありません。").foregroundStyle(.secondary)
             }
             if !model.devices.isEmpty {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(model.devices, id: \.id) { device in
-                            HStack {
-                                let name = model.displayName(for: device)
-                                Label(name, systemImage: "iphone")
-                                Spacer()
-                                Button("登録を解除…") { deviceToRemove = device; confirmRemoval = true }
-                                    .accessibilityLabel("\(name)の登録を解除")
-                                    .disabled(model.busy)
-                            }
-                        }
+                List(model.devices, id: \.id, selection: $selectedDevice) { device in
+                    deviceRow(device)
+                }
+                .listStyle(.bordered(alternatesRowBackgrounds: true))
+                .frame(height: CGFloat(min(model.devices.count, 6)) * 44 + 4)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let id = ids.first, let device = model.devices.first(where: { $0.id == id }) {
+                        Button("登録を解除…") { requestRemoval(of: device) }.disabled(model.busy)
                     }
-                    .padding(8)
+                }
+                .onDeleteCommand {
+                    if let device = model.devices.first(where: { $0.id == selectedDevice }) { requestRemoval(of: device) }
+                }
+                HStack {
+                    Text("端末を選んで、Deleteキーや右クリックのメニューからも登録を解除できます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("登録を解除…") {
+                        if let device = model.devices.first(where: { $0.id == selectedDevice }) { requestRemoval(of: device) }
+                    }
+                    .disabled(model.busy || !model.devices.contains(where: { $0.id == selectedDevice }))
                 }
             }
         }
+    }
+
+    private func deviceRow(_ device: PairedDevice) -> some View {
+        let name = model.displayName(for: device)
+        let connected = model.connectedDevice?.id == device.id
+        return HStack(spacing: 10) {
+            Image(systemName: "smartphone")
+                .font(.title3)
+                .foregroundStyle(connected ? Color.green : Color.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Group {
+                    if connected {
+                        Text("接続中")
+                    } else if let date = model.lastConnections[device.id] {
+                        Text("最終接続：\(date.formatted(date: .abbreviated, time: .shortened))")
+                    } else {
+                        Text("未接続")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func requestRemoval(of device: PairedDevice) {
+        guard !model.busy else { return }
+        deviceToRemove = device
+        confirmRemoval = true
     }
 
     private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
