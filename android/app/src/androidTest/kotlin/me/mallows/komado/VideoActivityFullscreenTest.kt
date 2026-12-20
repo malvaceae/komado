@@ -37,10 +37,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.ControlInput
 import me.mallows.komado.protocol.TestHost
 import me.mallows.komado.protocol.KeyboardText
 import me.mallows.komado.protocol.KeyboardKey
 import me.mallows.komado.protocol.PointerClick
+import me.mallows.komado.protocol.PointerMove
 import me.mallows.komado.protocol.ControlResponse
 import me.mallows.komado.protocol.HostPermission
 import me.mallows.komado.protocol.HostSessionEndReason
@@ -208,7 +210,18 @@ class VideoActivityFullscreenTest {
             control.complete(channel)
         }) { scenario, _ ->
             val channel = control.get(10, TimeUnit.SECONDS)
-            fun next() = TestHost.input(requireNotNull(messages.poll(5, TimeUnit.SECONDS)))
+            compose.waitUntil(10_000) { displaysTestFrame() }
+            var lastSequence: Long? = null
+            fun next(): ControlInput {
+                while (true) {
+                    val input = TestHost.input(requireNotNull(messages.poll(5, TimeUnit.SECONDS)))
+                    lastSequence?.let { assertEquals(it + 1, input.sequence) }
+                    lastSequence = input.sequence
+                    // クリック後にマウスの移動が届く場合も、入力の順序を検証する。
+                    if (input !is PointerMove) return input
+                    assertEquals(3L, input.captureRevision)
+                }
+            }
             fun reply(bytes: ByteArray) = assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false)))
             lateinit var input: InputConnection
             lateinit var keyboard: RemoteKeyboardView
@@ -244,7 +257,7 @@ class VideoActivityFullscreenTest {
                 assertTrue(input.setComposingText("次", 1))
             }
             val following = next() as KeyboardPreview
-            assertEquals(click.sequence + 1, following.composition)
+            assertEquals(following.sequence, following.composition)
             reply(preview.encode())
             scenario.onActivity { assertTrue(input.commitText("次", 1)) }
             val second = next() as KeyboardText
