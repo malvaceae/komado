@@ -107,6 +107,15 @@ final class HostModel: ObservableObject {
 
     private let settings: UserDefaults
     private var resumeDeviceID: UUID?
+    private var sharingID: UUID?
+    private struct PausedSharing {
+        let deviceID: UUID
+        let id: UUID
+        let clipboard: Bool
+        let automatic: Bool
+        let audio: AudioSource?
+    }
+    private var pausedSharing: PausedSharing?
     private let accessibilityStatus: () -> Bool
     private let accessibilityPrompt: () -> Void
     private let consoleStatus: () -> Bool
@@ -353,8 +362,7 @@ final class HostModel: ObservableObject {
         restoreListening = false
         if !listenerState.needsUserAction { listenerState = .stopped }
         mediaPreparationID = nil
-        resumeDeviceID = nil
-        settings.removeObject(forKey: Self.resumeDeviceKey)
+        clearResume()
         let peer = mediaSession
         peer?.audioCapture.setEnabled(false)
         mediaSession = nil
@@ -379,10 +387,16 @@ final class HostModel: ObservableObject {
         await endDeviceConnection(connection, server: current, notifying: notice).value
     }
 
-    @discardableResult
-    private func endDeviceConnection(_ connection: UUID, server: SignalingServer, notifying notice: SignalMessage) -> Task<Void, Never> {
+    private func clearResume() {
+        pausedSharing = nil
+        if connectedSession == nil { screenMonitor = nil }
         resumeDeviceID = nil
         settings.removeObject(forKey: Self.resumeDeviceKey)
+    }
+
+    @discardableResult
+    private func endDeviceConnection(_ connection: UUID, server: SignalingServer, notifying notice: SignalMessage) -> Task<Void, Never> {
+        clearResume()
         let peer = mediaSession
         peer?.audioCapture.setEnabled(false)
         mediaSession = nil
@@ -476,8 +490,7 @@ final class HostModel: ObservableObject {
         defer { busy = false }
         if connectedDevice?.id == device.id { stopMedia() }
         if resumeDeviceID == device.id {
-            resumeDeviceID = nil
-            settings.removeObject(forKey: Self.resumeDeviceKey)
+            clearResume()
             await server?.setResumeDeviceID(nil)
         }
         do {
@@ -546,12 +559,23 @@ final class HostModel: ObservableObject {
             listenerState.update(endpoints: endpoints.map {
                 PairingEndpoint(interfaceName: $0.interfaceName, address: $0.address, port: $0.port)
             }, failed: failed)
-        case let .authenticated(id, device):
+        case let .authenticated(id, device, sharingID):
             connectedSession = id
             connectedDevice = device
+            self.sharingID = sharingID
+            if pausedSharing?.id != sharingID || pausedSharing?.deviceID != device.id { pausedSharing = nil }
             if pairingSession == id { refreshDevices() }
             invalidateInvitation()
+        case let .resumeAllowed(id):
+            guard connectedSession == id, let pausedSharing else { return }
+            self.pausedSharing = nil
+            guard pausedSharing.deviceID == resumeDeviceID, sessionActive else { return }
+            allowClipboardSharing = pausedSharing.clipboard
+            allowClipboardAutomatic = pausedSharing.automatic
+            audioSource = pausedSharing.audio
+            allowAudioSharing = audioSource != nil
         case let .mediaRequested(id, device, target, resuming):
+            pausedSharing = nil
             let preparation = UUID()
             mediaPreparationID = preparation
             Task { [weak self] in
@@ -575,6 +599,12 @@ final class HostModel: ObservableObject {
             if connectedSession == id {
                 mediaPreparationID = nil
                 refreshingWindow = nil
+                if let sharingID, let device = connectedDevice, device.id == resumeDeviceID,
+                   sessionActive, allowClipboardSharing || allowAudioSharing {
+                    pausedSharing = PausedSharing(deviceID: device.id, id: sharingID, clipboard: allowClipboardSharing,
+                                                  automatic: allowClipboardAutomatic, audio: allowAudioSharing ? audioSource : nil)
+                }
+                sharingID = nil
                 allowClipboardSharing = false
                 resetAudioSharing()
                 connectedSession = nil
@@ -1138,12 +1168,20 @@ final class HostModel: ObservableObject {
     private var sessionActive: Bool { consoleStatus() && NSApplication.shared.isProtectedDataAvailable }
 
     private func observeScreenChanges() {
-        guard let connection = connectedSession else { screenMonitor = nil; return }
+        let connection = connectedSession
+        guard connection != nil || pausedSharing != nil else { screenMonitor = nil; return }
         let id = mediaID, route = mediaGate
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
             if change == .displayUnavailable || change == .inactiveSession { route?.close() }
             Task { @MainActor [weak self] in
                 guard let self, self.connectedSession == connection else { return }
+                guard connection != nil else {
+                    if change == .inactiveSession || change == .displayUnavailable {
+                        self.pausedSharing = nil
+                        self.screenMonitor = nil
+                    }
+                    return
+                }
                 switch change {
                 case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
                 case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
@@ -1440,7 +1478,7 @@ final class HostModel: ObservableObject {
     @discardableResult
     private func stopMedia(_ reason: MediaStop = .finish) -> Task<Void, Never>? {
         let refreshing = reason == .refreshWindow
-        let preserveControl = reason == .switchTarget || refreshing
+        let preserveControl = reason != .finish
         let wasControl = mediaTarget?.isControl == true
         let stoppedID = UUID()
         mediaID = stoppedID

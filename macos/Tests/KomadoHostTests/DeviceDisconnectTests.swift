@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import Network
@@ -19,7 +20,147 @@ final class DeviceDisconnectTests: XCTestCase {
         try await checkDisconnect(notice: .permissionRequired(.screenRecording))
     }
 
+    @MainActor func testClipboardPermissionResumesOnlyForTheSameSharingSession() async throws {
+        try await withHost { host in
+            let id = UUID()
+            let first = try await host.connect(sharingID: id)
+            host.model.allowClipboardSharing = true
+            host.model.allowClipboardAutomatic = true
+            first.close()
+            try await host.waitForDisconnect()
+
+            let resumed = try await host.connect(sharingID: id)
+            XCTAssertFalse(host.model.allowClipboardSharing)
+            try await resumed.requestResume(.resumeAllowed)
+            XCTAssertTrue(host.model.allowClipboardSharing)
+            XCTAssertTrue(host.model.allowClipboardAutomatic)
+            host.model.allowClipboardAutomatic = false
+            resumed.close()
+            try await host.waitForDisconnect()
+
+            let manual = try await host.connect(sharingID: id)
+            try await manual.requestResume(.resumeAllowed)
+            XCTAssertTrue(host.model.allowClipboardSharing)
+            XCTAssertFalse(host.model.allowClipboardAutomatic)
+            manual.close()
+            try await host.waitForDisconnect()
+
+            let fresh = try await host.connect()
+            defer { fresh.close() }
+            try await fresh.requestResume(.resumeAllowed)
+            XCTAssertFalse(host.model.allowClipboardSharing)
+            XCTAssertFalse(host.model.allowClipboardAutomatic)
+        }
+    }
+
+    @MainActor func testLockWhileDisconnectedClearsClipboardPermission() async throws {
+        try await withHost { host in
+            let id = UUID()
+            let first = try await host.connect(sharingID: id)
+            host.model.allowClipboardSharing = true
+            host.model.allowClipboardAutomatic = true
+            first.close()
+            try await host.waitForDisconnect()
+            NotificationCenter.default.post(name: .NSApplicationProtectedDataWillBecomeUnavailable, object: nil)
+            let resumed = try await host.connect(sharingID: id)
+            defer { resumed.close() }
+            try await resumed.requestResume(.resumeAllowed)
+            XCTAssertFalse(host.model.allowClipboardSharing)
+            XCTAssertFalse(host.model.allowClipboardAutomatic)
+        }
+    }
+
+    @MainActor func testAnotherDeviceCannotUseTheSameSharingID() async throws {
+        try await withHost { host in
+            let id = UUID()
+            let first = try await host.connect(sharingID: id)
+            host.model.allowClipboardSharing = true
+            host.model.allowClipboardAutomatic = true
+            first.close()
+            try await host.waitForDisconnect()
+
+            let key = P256.Signing.PrivateKey()
+            let device = PairedDevice(id: UUID(), name: host.device.name, publicKeyDER: key.publicKey.derRepresentation)
+            try host.registry.add(device)
+            let other = Host(model: host.model, registry: host.registry, settings: host.settings, device: device,
+                             key: key, fingerprint: host.fingerprint)
+            let second = try await other.connect(sharingID: id)
+            try await second.requestResume(.resumeDenied)
+            XCTAssertFalse(host.model.allowClipboardSharing)
+            XCTAssertFalse(host.model.allowClipboardAutomatic)
+            second.close()
+            try await host.waitForDisconnect()
+
+            let original = try await host.connect(sharingID: id)
+            defer { original.close() }
+            try await original.requestResume(.resumeAllowed)
+            XCTAssertFalse(host.model.allowClipboardSharing)
+            XCTAssertFalse(host.model.allowClipboardAutomatic)
+        }
+    }
+
     @MainActor private func checkDisconnect(notice: SignalMessage?, stopListening: Bool = false) async throws {
+        try await withHost { host in
+            let model = host.model, device = host.device
+            let first = try await host.connect()
+            defer { first.close() }
+            let other = PairedDevice(id: UUID(), name: device.name, publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
+            try host.registry.add(other)
+            await model.remove(other)
+            XCTAssertNil(host.registry.find(id: other.id))
+            XCTAssertEqual(model.connectedDevice, device)
+            try await first.requestResume(.resumeAllowed)
+            model.allowClipboardSharing = true
+            if stopListening { await model.stop() }
+            else if let notice { await model.disconnectDevice(notifying: notice) }
+            else { await model.disconnectDevice() }
+            let received = try await first.receive()
+            XCTAssertEqual(received, notice ?? .sessionEnded(.hostStopped))
+            try await host.waitForDisconnect()
+            XCTAssertEqual(model.running, !stopListening)
+            XCTAssertEqual(model.ready, !stopListening)
+            XCTAssertNil(host.settings.string(forKey: "resumeDeviceID"))
+            XCTAssertNotNil(host.registry.find(id: device.id))
+            if stopListening {
+                await model.start()
+                for _ in 0..<100 {
+                    if model.ready { break }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                XCTAssertTrue(model.ready)
+            }
+            let second = try await host.connect()
+            defer { second.close() }
+            try await second.requestResume(.resumeDenied)
+        }
+    }
+
+    @MainActor private struct Host {
+        let model: HostModel
+        let registry: PairingStore
+        let settings: UserDefaults
+        let device: PairedDevice
+        let key: P256.Signing.PrivateKey
+        let fingerprint: Data
+
+        func connect(sharingID: UUID = UUID()) async throws -> DisconnectTestPeer {
+            let endpoint = try XCTUnwrap(model.pairingEndpoints.first { !$0.address.contains(":") })
+            let peer = DisconnectTestPeer(host: endpoint.address, port: endpoint.port, fingerprint: fingerprint)
+            try await peer.authenticate(device.id, key: key, sharingID: sharingID)
+            for _ in 0..<100 where model.connectedDevice == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(model.connectedDevice, device)
+            return peer
+        }
+
+        func waitForDisconnect() async throws {
+            for _ in 0..<100 where model.connectedDevice != nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertNil(model.connectedDevice)
+            XCTAssertFalse(model.allowClipboardSharing)
+            XCTAssertFalse(model.allowClipboardAutomatic)
+        }
+    }
+
+    @MainActor private func withHost(_ test: (Host) async throws -> Void) async throws {
         let service = "me.mallows.komado.test.disconnect.\(UUID().uuidString)"
         let settings = try XCTUnwrap(UserDefaults(suiteName: service))
         defer {
@@ -35,7 +176,6 @@ final class DeviceDisconnectTests: XCTestCase {
         let model = HostModel(port: .any, registry: registry,
                               pairing: PairingCoordinator(registry: registry, now: { .zero }),
                               authentication: DeviceAuthenticationCoordinator(registry: registry, now: { .zero }), settings: settings)
-        defer { Task { await model.stop() } }
         for _ in 0..<100 {
             if model.networkReady { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -45,56 +185,16 @@ final class DeviceDisconnectTests: XCTestCase {
             if model.ready || model.error != nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard model.ready, let endpoint = model.pairingEndpoints.first(where: { !$0.address.contains(":") }) else {
+        guard model.ready, model.pairingEndpoints.contains(where: { !$0.address.contains(":") }) else {
+            await model.stop()
             throw XCTSkip("No local IPv4 listener")
         }
-        let first = DisconnectTestPeer(host: endpoint.address, port: endpoint.port, fingerprint: fingerprint)
-        defer { first.close() }
-        try await first.authenticate(device.id, key: key)
-        for _ in 0..<100 {
-            if model.connectedDevice != nil { break }
-            try await Task.sleep(for: .milliseconds(50))
+        do {
+            try await test(Host(model: model, registry: registry, settings: settings, device: device, key: key, fingerprint: fingerprint))
+        } catch {
+            await model.stop()
+            throw error
         }
-        XCTAssertEqual(model.connectedDevice, device)
-        let other = PairedDevice(id: UUID(), name: device.name, publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation)
-        try registry.add(other)
-        await model.remove(other)
-        XCTAssertNil(registry.find(id: other.id))
-        XCTAssertEqual(model.connectedDevice, device)
-        try await first.send(.resumeCheck)
-        let allowed = try await first.receive()
-        XCTAssertEqual(allowed, .resumeAllowed)
-        model.allowClipboardSharing = true
-        if stopListening { await model.stop() }
-        else if let notice { await model.disconnectDevice(notifying: notice) }
-        else { await model.disconnectDevice() }
-        let received = try await first.receive()
-        XCTAssertEqual(received, notice ?? .sessionEnded(.hostStopped))
-        for _ in 0..<100 {
-            if model.connectedDevice == nil { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertNil(model.connectedDevice)
-        XCTAssertEqual(model.running, !stopListening)
-        XCTAssertEqual(model.ready, !stopListening)
-        XCTAssertFalse(model.allowClipboardSharing)
-        XCTAssertNil(settings.string(forKey: "resumeDeviceID"))
-        XCTAssertNotNil(registry.find(id: device.id))
-        if stopListening {
-            await model.start()
-            for _ in 0..<100 {
-                if model.ready { break }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            XCTAssertTrue(model.ready)
-        }
-        let current = try XCTUnwrap(model.pairingEndpoints.first(where: { !$0.address.contains(":") }))
-        let second = DisconnectTestPeer(host: current.address, port: current.port, fingerprint: fingerprint)
-        defer { second.close() }
-        try await second.authenticate(device.id, key: key)
-        try await second.send(.resumeCheck)
-        let response = try await second.receive()
-        XCTAssertEqual(response, .resumeDenied)
         await model.stop()
     }
 }
@@ -116,7 +216,7 @@ private final class DisconnectTestPeer: @unchecked Sendable {
         connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: NWParameters(tls: tls, tcp: .init()))
     }
 
-    func authenticate(_ id: UUID, key: P256.Signing.PrivateKey) async throws {
+    func authenticate(_ id: UUID, key: P256.Signing.PrivateKey, sharingID: UUID = UUID()) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.stateUpdateHandler = { [self] state in
                 let result: Result<Void, Error>?
@@ -137,11 +237,17 @@ private final class DisconnectTestPeer: @unchecked Sendable {
                 }
             }
         }
-        try await send(.authenticate(deviceID: id))
+        try await send(.authenticate(deviceID: id, sharingID: sharingID))
         guard case let .challenge(challenge) = try await receive() else { throw Failure.unexpectedResponse }
         let signature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + challenge).derRepresentation
         try await send(.proof(signature))
         guard case .accepted = try await receive() else { throw Failure.unexpectedResponse }
+    }
+
+    func requestResume(_ expected: SignalMessage) async throws {
+        try await send(.resumeCheck)
+        let response = try await receive()
+        XCTAssertEqual(response, expected)
     }
 
     func send(_ message: SignalMessage) async throws {

@@ -94,7 +94,7 @@ class HostConnectorTest {
                         (server.listener.accept() as SSLSocket).use { savedEndpoint ->
                             savedEndpoint.soTimeout = 10_000
                             assertEquals(loopback, savedEndpoint.localAddress.isLoopbackAddress)
-                            assertEquals(SignalMessage.Authenticate(device), receiveSignal(savedEndpoint))
+                            assertEquals(device, (receiveSignal(savedEndpoint) as SignalMessage.Authenticate).deviceID)
                         }
                     }
                     fun acceptPicker(loopback: Boolean, opened: CompletableFuture<Unit>) {

@@ -58,7 +58,7 @@ public enum WindowAction: String, Sendable {
 
 public enum SignalMessage: Equatable, Sendable {
     case pair(name: String, invitation: Data, publicKeyDER: Data)
-    case authenticate(deviceID: UUID)
+    case authenticate(deviceID: UUID, sharingID: UUID)
     case pairingChallenge(deviceID: UUID, Data)
     case challenge(Data)
     case proof(Data)
@@ -120,8 +120,10 @@ public enum SignalMessage: Equatable, Sendable {
                   let publicKey = decodeBase64(fields[4], range: 1...128) else { throw MessageError.invalid }
             return .pair(name: fields[2], invitation: token, publicKeyDER: publicKey)
         case "auth":
-            guard fields.count == 3, let id = parseUUID(fields[2]) else { throw MessageError.invalid }
-            return .authenticate(deviceID: id)
+            guard fields.count == 4, let id = parseUUID(fields[2]), let sharingID = parseUUID(fields[3]) else {
+                throw MessageError.invalid
+            }
+            return .authenticate(deviceID: id, sharingID: sharingID)
         case "pair.challenge":
             guard fields.count == 4, let id = parseUUID(fields[2]),
                   let data = decodeBase64(fields[3], range: 32...32) else { throw MessageError.invalid }
@@ -305,7 +307,7 @@ public enum SignalMessage: Equatable, Sendable {
         case let .pair(name, invitation, publicKey):
             guard Self.validName(name), invitation.count == 32, (1...128).contains(publicKey.count) else { throw MessageError.invalid }
             fields = ["1", "pair", name, invitation.base64EncodedString(), publicKey.base64EncodedString()]
-        case let .authenticate(id): fields = ["1", "auth", id.uuidString.lowercased()]
+        case let .authenticate(id, sharingID): fields = ["1", "auth", id.uuidString.lowercased(), sharingID.uuidString.lowercased()]
         case let .pairingChallenge(id, data):
             guard data.count == 32 else { throw MessageError.invalid }
             fields = ["1", "pair.challenge", id.uuidString.lowercased(), data.base64EncodedString()]

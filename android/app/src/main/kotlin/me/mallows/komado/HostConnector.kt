@@ -65,13 +65,13 @@ internal class HostConnector(private val context: Context) : Closeable {
         throw failure
     }
 
-    fun connect(host: Host): Connection {
+    fun connect(host: Host, sharingID: UUID = UUID.randomUUID()): Connection {
         val pairing = host.pairing
         val fingerprint = fingerprintBytes(pairing.fingerprint)
         val deviceID = UUID.fromString(pairing.deviceID)
         val key = DeviceSigningKey(pairing.keyAlias)
         fun connect(endpoint: Endpoint) = open(endpoint) { createSocket ->
-            AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key, createSocket)
+            AuthenticatedHostConnection.reconnect(endpoint.host.address, endpoint.host.port, fingerprint, deviceID, key, sharingID, createSocket)
         }
 
         val endpoints = sequence {

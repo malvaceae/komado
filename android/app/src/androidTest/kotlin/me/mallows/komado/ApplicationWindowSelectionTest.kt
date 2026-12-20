@@ -190,7 +190,7 @@ class ApplicationWindowSelectionTest {
                 (server.listener.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 20_000
                     socket.startHandshake()
-                    assertEquals(SignalMessage.Authenticate(deviceId), receiveSignal(socket))
+                    assertEquals(deviceId, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                     sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
                     receiveSignal(socket) as SignalMessage.Proof
                     sendSignal(socket, SignalMessage.Accepted(deviceId))
@@ -414,7 +414,7 @@ class ApplicationWindowSelectionTest {
                 (server.listener.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 20_000
                     socket.startHandshake()
-                    assertEquals(SignalMessage.Authenticate(deviceId), receiveSignal(socket))
+                    assertEquals(deviceId, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                     sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
                     receiveSignal(socket) as SignalMessage.Proof
                     sendSignal(socket, SignalMessage.Accepted(deviceId))

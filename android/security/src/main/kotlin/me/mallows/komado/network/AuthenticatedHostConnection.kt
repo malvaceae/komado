@@ -639,9 +639,10 @@ class AuthenticatedHostConnection private constructor(
         }
 
         fun reconnect(host: String, port: Int, fingerprint: ByteArray, deviceID: UUID,
-                      signingKey: DeviceSigningKey, createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection =
+                      signingKey: DeviceSigningKey, sharingID: UUID,
+                      createSocket: () -> Socket = { Socket() }): AuthenticatedHostConnection =
             connect(host, port, fingerprint, createSocket) { socket ->
-                send(socket, SignalMessage.Authenticate(deviceID))
+                send(socket, SignalMessage.Authenticate(deviceID, sharingID))
                 val challenge = receiveAuthentication(socket) as? SignalMessage.Challenge
                     ?: throw IOException("Expected authentication challenge")
                 sendProof(socket, signingKey.signChallenge(challenge.value), deviceID)

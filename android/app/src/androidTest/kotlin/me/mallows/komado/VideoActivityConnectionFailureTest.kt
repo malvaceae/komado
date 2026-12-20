@@ -74,7 +74,7 @@ class VideoActivityConnectionFailureTest {
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                         sendSignal(socket, SignalMessage.WindowsWatching)
                     }
                 }
@@ -237,7 +237,7 @@ class VideoActivityConnectionFailureTest {
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                         authenticating.countDown()
                         socket.soTimeout = 4_000
                         assertEquals(-1, socket.inputStream.read())
@@ -463,7 +463,7 @@ class VideoActivityConnectionFailureTest {
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                         sendSignal(socket, SignalMessage.Challenge(ByteArray(32)))
                         assertEquals(-1, socket.inputStream.read())
                     }
@@ -563,7 +563,7 @@ class VideoActivityConnectionFailureTest {
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         if (!needsPermission) {

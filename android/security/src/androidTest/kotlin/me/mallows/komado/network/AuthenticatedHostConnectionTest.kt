@@ -404,6 +404,7 @@ class AuthenticatedHostConnectionTest {
         withServer(address) { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
             val id = UUID.randomUUID()
+            val sharingID = UUID.randomUUID()
             val token = ByteArray(32) { it.toByte() }
             val task = executor.submit {
                 var registeredKey: ByteArray? = null
@@ -418,7 +419,7 @@ class AuthenticatedHostConnectionTest {
                             assertTrue(pair.invitation.contentEquals(token))
                             registeredKey = pair.publicKeyDER
                         } else {
-                            assertEquals(id, (request as SignalMessage.Authenticate).deviceID)
+                            assertEquals(SignalMessage.Authenticate(id, sharingID), request)
                         }
                         val challenge = ByteArray(32) { (it + index).toByte() }
                         send(socket, if (index == 0) SignalMessage.PairingChallenge(id, challenge) else SignalMessage.Challenge(challenge))
@@ -488,7 +489,7 @@ class AuthenticatedHostConnectionTest {
                 paired.sendAnswer("v=0\r\ns=second answer\r\n")
                 assertFalse(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }))
                 paired.close()
-                val reconnected = AuthenticatedHostConnection.reconnect(host, server.localPort, fingerprint, id, key)
+                val reconnected = AuthenticatedHostConnection.reconnect(host, server.localPort, fingerprint, id, key, sharingID)
                 assertEquals(id, reconnected.deviceID)
                 assertTrue(reconnected.canResume())
                 assertThrows(IOException::class.java) { reconnected.canResume() }
@@ -773,13 +774,14 @@ class AuthenticatedHostConnectionTest {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
             val device = UUID.randomUUID()
+            val sharingID = UUID.randomUUID()
             key.getOrCreatePublicKeyDER()
             try {
                 val task = executor.submit {
                     for (challenge in listOf(false, true)) {
                         (server.accept() as SSLSocket).use { socket ->
                             socket.soTimeout = 10_000
-                            assertEquals(SignalMessage.Authenticate(device), receive(socket))
+                            assertEquals(SignalMessage.Authenticate(device, sharingID), receive(socket))
                             if (challenge) {
                                 send(socket, SignalMessage.Challenge(ByteArray(32)))
                                 assertTrue(receive(socket) is SignalMessage.Proof)
@@ -790,7 +792,7 @@ class AuthenticatedHostConnectionTest {
                 }
                 repeat(2) {
                     assertThrows(DeviceAuthenticationRejected::class.java) {
-                        AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, device, key)
+                        AuthenticatedHostConnection.reconnect("127.0.0.1", server.localPort, fingerprint, device, key, sharingID)
                     }
                 }
                 task.get(20, TimeUnit.SECONDS)

@@ -1,12 +1,12 @@
 import Foundation
 
 public actor ServerHandshake {
-    private enum Mode { case pairing, authentication }
+    private enum Mode { case pairing, authentication(UUID) }
     private enum State {
         case initial
         case processing(UUID)
         case awaitingProof(Mode)
-        case authenticated(PairedDevice)
+        case authenticated(PairedDevice, UUID?)
         case closed
     }
 
@@ -38,14 +38,14 @@ public actor ServerHandshake {
                 await close()
                 return .rejected
             }
-        case (.initial, let .authenticate(deviceID)):
+        case (.initial, let .authenticate(deviceID, sharingID)):
             let operation = UUID()
             state = .processing(operation)
             do {
                 let challenge = try await authentication.issue(sessionID: sessionID, deviceID: deviceID)
                 guard isProcessing(operation) else { await authentication.cancel(sessionID: sessionID); return nil }
                 guard let challenge else { await close(); return .rejected }
-                state = .awaitingProof(.authentication)
+                state = .awaitingProof(.authentication(sharingID))
                 return .challenge(challenge)
             } catch {
                 guard isProcessing(operation) else { await authentication.cancel(sessionID: sessionID); return nil }
@@ -57,13 +57,18 @@ public actor ServerHandshake {
             state = .processing(operation)
             do {
                 let device: PairedDevice?
+                let sharingID: UUID?
                 switch mode {
-                case .pairing: device = try await pairing.finish(sessionID: sessionID, signatureDER: signature)
-                case .authentication: device = try await authentication.authenticate(sessionID: sessionID, signatureDER: signature)
+                case .pairing:
+                    device = try await pairing.finish(sessionID: sessionID, signatureDER: signature)
+                    sharingID = nil
+                case let .authentication(id):
+                    device = try await authentication.authenticate(sessionID: sessionID, signatureDER: signature)
+                    sharingID = id
                 }
                 guard isProcessing(operation) else { await close(); return nil }
                 guard let device else { await close(); return .rejected }
-                state = .authenticated(device)
+                state = .authenticated(device, sharingID)
                 return .accepted(deviceID: device.id)
             } catch {
                 guard isProcessing(operation) else { await close(); return nil }
@@ -78,8 +83,8 @@ public actor ServerHandshake {
         }
     }
 
-    public func authenticatedDevice() -> PairedDevice? {
-        if case let .authenticated(device) = state { return device }
+    public func authenticatedSession() -> (device: PairedDevice, sharingID: UUID?)? {
+        if case let .authenticated(device, sharingID) = state { return (device, sharingID) }
         return nil
     }
 

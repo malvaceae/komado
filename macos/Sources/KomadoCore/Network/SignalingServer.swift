@@ -28,7 +28,8 @@ public actor SignalingServer {
     }
     public enum Event: Sendable {
         case listenersChanged(revision: UInt64, endpoints: [Endpoint], failed: Bool)
-        case authenticated(UUID, PairedDevice)
+        case authenticated(UUID, PairedDevice, sharingID: UUID?)
+        case resumeAllowed(UUID)
         case mediaRequested(UUID, PairedDevice, MediaTarget, resuming: Bool)
         case mediaStopRequested(UUID, PairedDevice)
         case windowActionRequested(UUID, PairedDevice, WindowSelection, WindowAction)
@@ -297,7 +298,9 @@ public actor SignalingServer {
         let handshake = ServerHandshake(sessionID: id, pairing: pairing, authentication: authentication)
         let session = SignalingSession(connection: connection, handshake: handshake, queue: queue,
                                        sessionActive: sessionActive,
-                                       onAuthenticated: { [weak self] device in await self?.authenticated(id: id, device: device) },
+                                       onAuthenticated: { [weak self] device, sharingID in
+                                           await self?.authenticated(id: id, device: device, sharingID: sharingID)
+                                       },
                                        onMediaRequested: { [weak self] device, target, resuming in await self?.mediaRequested(id: id, device: device, target: target, resuming: resuming) },
                                        canResume: { [weak self] device in await self?.canResume(id: id, device: device) ?? false },
                                        onMediaStopRequested: { [weak self] device in await self?.mediaStopRequested(id: id, device: device) },
@@ -313,12 +316,12 @@ public actor SignalingServer {
         await session.start()
     }
 
-    private func authenticated(id: UUID, device: PairedDevice) {
+    private func authenticated(id: UUID, device: PairedDevice, sharingID: UUID?) {
         guard !stopped, active?.id == id, active?.deviceID == nil else { return }
         // 同時に認証する接続は1件なので、直前の試行がこの接続に対応する。
         limiter.confirmAuthentication()
         active?.deviceID = device.id
-        onEvent(.authenticated(id, device))
+        onEvent(.authenticated(id, device, sharingID: sharingID))
     }
 
     private func answer(id: UUID, device: PairedDevice, sdp: String) {
@@ -332,7 +335,9 @@ public actor SignalingServer {
     }
 
     private func canResume(id: UUID, device: PairedDevice) -> Bool {
-        !stopped && active?.id == id && resumeDeviceID == device.id
+        guard !stopped, active?.id == id, resumeDeviceID == device.id else { return false }
+        onEvent(.resumeAllowed(id))
+        return true
     }
 
     private func mediaStopRequested(id: UUID, device: PairedDevice) {

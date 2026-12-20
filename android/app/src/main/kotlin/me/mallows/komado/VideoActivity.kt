@@ -62,12 +62,14 @@ import org.webrtc.VideoTrack
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 class VideoActivity : ComponentActivity() {
     private val remote = RemoteScreenState()
+    private val sharingID = UUID.randomUUID()
     private val executor = Executors.newSingleThreadExecutor()
     private val switchExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1184,7 +1186,6 @@ class VideoActivity : ComponentActivity() {
         keyboard?.clearFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
         remote.zoomAvailable = false
-        clipboard.close()
         mainHandler.removeCallbacks(retryConnection)
         mainHandler.removeCallbacks(resizeForLayout)
         mainHandler.removeCallbacks(refreshCapture)
@@ -1217,7 +1218,7 @@ class VideoActivity : ComponentActivity() {
         val connector = hostConnector ?: HostConnector(applicationContext).also { hostConnector = it }
         executor.execute {
             try {
-                val (established, endpoint) = connector.connect(host)
+                val (established, endpoint) = connector.connect(host, sharingID)
                 val keep = synchronized(lock) {
                     if (!active || hostConnector !== connector || connection != null) false else { connection = established; true }
                 }

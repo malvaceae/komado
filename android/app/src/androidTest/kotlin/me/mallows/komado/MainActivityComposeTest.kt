@@ -217,7 +217,7 @@ class MainActivityComposeTest {
                     }
                     (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(id), receiveSignal(socket))
+                        assertEquals(id, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                         sendSignal(socket, SignalMessage.SessionInactive)
                     }
                     server.acceptAuthenticated(id).use { assertEquals(-1, it.inputStream.read()) }

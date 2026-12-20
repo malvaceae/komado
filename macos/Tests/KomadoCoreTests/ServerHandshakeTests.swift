@@ -22,15 +22,20 @@ final class ServerHandshakeTests: XCTestCase {
         XCTAssertEqual(initial, .pairingChallenge(deviceID: id, challenge))
         let registered = try XCTUnwrap(registry.find(id: id))
         XCTAssertEqual(registered.publicKeyDER, key.publicKey.derRepresentation)
-        let firstDevice = await first.authenticatedDevice()
-        XCTAssertEqual(firstDevice, registered)
+        let paired = await first.authenticatedSession()
+        XCTAssertEqual(paired?.device, registered)
+        XCTAssertNil(paired?.sharingID)
         await first.disconnect()
 
         let second = ServerHandshake(sessionID: UUID(), pairing: pairing, authentication: auth)
-        let reconnect = await second.receive(.authenticate(deviceID: id))
+        let sharingID = UUID()
+        let reconnect = await second.receive(.authenticate(deviceID: id, sharingID: sharingID))
         guard case let .challenge(secondChallenge) = reconnect else { return XCTFail("Expected challenge") }
         let response = await second.receive(.proof(try sign(key, secondChallenge)))
         XCTAssertEqual(response, .accepted(deviceID: id))
+        let authenticated = await second.authenticatedSession()
+        XCTAssertEqual(authenticated?.device, registered)
+        XCTAssertEqual(authenticated?.sharingID, sharingID)
         await second.disconnect()
     }
 
@@ -53,7 +58,7 @@ final class ServerHandshakeTests: XCTestCase {
         XCTAssertEqual(bad, .rejected)
         let retry = await second.receive(.proof(try sign(key, challenge)))
         XCTAssertNil(retry)
-        let authenticated = await second.authenticatedDevice()
+        let authenticated = await second.authenticatedSession()
         XCTAssertNil(authenticated)
         XCTAssertEqual(registry.devices, [])
     }

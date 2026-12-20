@@ -9,7 +9,7 @@ actor SignalingSession {
     private let handshake: ServerHandshake
     private let queue: DispatchQueue
     private let sessionActive: @MainActor @Sendable () -> Bool
-    private let onAuthenticated: @Sendable (PairedDevice) async -> Void
+    private let onAuthenticated: @Sendable (PairedDevice, UUID?) async -> Void
     private let onMediaRequested: @Sendable (PairedDevice, MediaTarget, Bool) async -> Void
     private let canResume: @Sendable (PairedDevice) async -> Bool
     private let onMediaStopRequested: @Sendable (PairedDevice) async -> Void
@@ -54,7 +54,7 @@ actor SignalingSession {
 
     init(connection: NWConnection, handshake: ServerHandshake, queue: DispatchQueue,
          sessionActive: @escaping @MainActor @Sendable () -> Bool,
-         onAuthenticated: @escaping @Sendable (PairedDevice) async -> Void,
+         onAuthenticated: @escaping @Sendable (PairedDevice, UUID?) async -> Void,
          onMediaRequested: @escaping @Sendable (PairedDevice, MediaTarget, Bool) async -> Void,
          canResume: @escaping @Sendable (PairedDevice) async -> Bool,
          onMediaStopRequested: @escaping @Sendable (PairedDevice) async -> Void,
@@ -648,9 +648,9 @@ actor SignalingSession {
         if case .accepted = response {
             timeout?.cancel()
             timeout = nil
-            guard let authenticated = await handshake.authenticatedDevice(), !closed else { await close(); return }
-            device = authenticated
-            await onAuthenticated(authenticated)
+            guard let authenticated = await handshake.authenticatedSession(), !closed else { await close(); return }
+            device = authenticated.device
+            await onAuthenticated(authenticated.device, authenticated.sharingID)
             guard await checkSession() else { return }
         }
         if !closed { receive() }

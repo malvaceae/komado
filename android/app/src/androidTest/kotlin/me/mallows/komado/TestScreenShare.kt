@@ -20,13 +20,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 
-internal fun TestTlsServer.acceptAuthenticated(device: UUID): SSLSocket = (listener.accept() as SSLSocket).apply {
-    soTimeout = 35_000
-    assertEquals(SignalMessage.Authenticate(device), receiveSignal(this))
-    sendSignal(this, SignalMessage.Challenge(ByteArray(32)))
-    receiveSignal(this) as SignalMessage.Proof
-    sendSignal(this, SignalMessage.Accepted(device))
-}
+internal fun TestTlsServer.acceptAuthenticated(device: UUID, onSharingID: (UUID) -> Unit = {}): SSLSocket =
+    (listener.accept() as SSLSocket).apply {
+        soTimeout = 35_000
+        val request = receiveSignal(this) as SignalMessage.Authenticate
+        assertEquals(device, request.deviceID)
+        onSharingID(request.sharingID)
+        sendSignal(this, SignalMessage.Challenge(ByteArray(32)))
+        receiveSignal(this) as SignalMessage.Proof
+        sendSignal(this, SignalMessage.Accepted(device))
+    }
 
 internal fun streamTestVideo(socket: SSLSocket, width: Int = 320, height: Int = 240, startCapture: Boolean = true,
                     createFrame: (Int, Int) -> JavaI420Buffer = JavaI420Buffer::allocate,

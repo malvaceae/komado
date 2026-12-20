@@ -189,7 +189,7 @@ final class SignalingServerTests: XCTestCase {
             sessionActive: { box.sessionActive }) { event in
                 switch event {
                 case let .listenersChanged(_, endpoints, _): box.setEndpoints(endpoints)
-                case let .authenticated(id, _): box.setLastAuthenticated(id)
+                case let .authenticated(id, _, _): box.setLastAuthenticated(id)
                 case .connectionThrottlingChanged(true): XCTFail("Successfully authenticated connections exhausted the attempt limit")
                 default: break
                 }
@@ -228,10 +228,10 @@ final class SignalingServerTests: XCTestCase {
             }
             let device = try await authenticate(.pair(name: "Android", invitation: invitation, publicKeyDER: key.publicKey.derRepresentation))
             for _ in 0..<11 {
-                let reconnected = try await authenticate(.authenticate(deviceID: device))
+                let reconnected = try await authenticate(.authenticate(deviceID: device, sharingID: UUID()))
                 XCTAssertEqual(reconnected, device)
             }
-            _ = try await authenticate(.authenticate(deviceID: device), inactive: true)
+            _ = try await authenticate(.authenticate(deviceID: device, sharingID: UUID()), inactive: true)
         } catch {
             await server.stop()
             throw error
@@ -265,7 +265,7 @@ final class SignalingServerTests: XCTestCase {
                 switch event {
                 case let .listenersChanged(_, endpoints, _):
                     if let port = endpoints.first?.port, box.getPort() == nil { box.setPort(port); listening.fulfill() }
-                case let .authenticated(id, _): box.setLastAuthenticated(id)
+                case let .authenticated(id, _, _): box.setLastAuthenticated(id)
                 case let .applicationLaunchRequested(session, _, id, _): box.setLaunchRequest(session, id)
                 default: break
                 }
@@ -508,7 +508,7 @@ final class SignalingServerTests: XCTestCase {
                 switch event {
                 case let .listenersChanged(_, endpoints, _):
                     if let port = endpoints.first?.port, box.getPort() == nil { box.setPort(port); listening.fulfill() }
-                case let .authenticated(id, _):
+                case let .authenticated(id, _, _):
                     box.setLastAuthenticated(id)
                     let count = box.nextAuthentication()
                     if count == 1 { firstAuthenticated.fulfill() }
@@ -717,7 +717,7 @@ final class SignalingServerTests: XCTestCase {
         await server.disconnect(sessionID: currentConnection)
         let second = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await second.start()
-        try await second.send(.authenticate(deviceID: deviceID))
+        try await second.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(secondChallenge) = try await second.receive() else { return XCTFail("Expected challenge") }
         let secondSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + secondChallenge).derRepresentation
         try await second.send(.proof(secondSignature))
@@ -742,7 +742,7 @@ final class SignalingServerTests: XCTestCase {
         await server.disconnect(sessionID: secondID)
         let deniedPeer = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await deniedPeer.start()
-        try await deniedPeer.send(.authenticate(deviceID: deviceID))
+        try await deniedPeer.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(deniedChallenge) = try await deniedPeer.receive() else { return XCTFail("Expected challenge") }
         let deniedSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + deniedChallenge).derRepresentation
         try await deniedPeer.send(.proof(deniedSignature))
@@ -763,7 +763,7 @@ final class SignalingServerTests: XCTestCase {
         await server.disconnect(sessionID: deniedID)
         let unlisted = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await unlisted.start()
-        try await unlisted.send(.authenticate(deviceID: deviceID))
+        try await unlisted.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(thirdChallenge) = try await unlisted.receive() else { return XCTFail("Expected challenge") }
         let thirdSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + thirdChallenge).derRepresentation
         try await unlisted.send(.proof(thirdSignature))
@@ -785,7 +785,7 @@ final class SignalingServerTests: XCTestCase {
         unlisted.connection.cancel()
         let unknown = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await unknown.start()
-        try await unknown.send(.authenticate(deviceID: deviceID))
+        try await unknown.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(fourthChallenge) = try await unknown.receive() else { return XCTFail("Expected challenge") }
         let fourthSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + fourthChallenge).derRepresentation
         try await unknown.send(.proof(fourthSignature))
@@ -810,7 +810,7 @@ final class SignalingServerTests: XCTestCase {
         unknown.connection.cancel()
         let unknownWindow = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await unknownWindow.start()
-        try await unknownWindow.send(.authenticate(deviceID: deviceID))
+        try await unknownWindow.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(windowChallenge) = try await unknownWindow.receive() else { return XCTFail("Expected challenge") }
         let windowSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + windowChallenge).derRepresentation
         try await unknownWindow.send(.proof(windowSignature))
@@ -836,7 +836,7 @@ final class SignalingServerTests: XCTestCase {
         await server.disconnect(sessionID: unknownWindowID)
         let control = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await control.start()
-        try await control.send(.authenticate(deviceID: deviceID))
+        try await control.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         guard case let .challenge(controlChallenge) = try await control.receive() else { return XCTFail("Expected challenge") }
         let controlSignature = try key.signature(for: Data("komado.device-auth.v1\0".utf8) + controlChallenge).derRepresentation
         try await control.send(.proof(controlSignature))
@@ -850,7 +850,7 @@ final class SignalingServerTests: XCTestCase {
         XCTAssertTrue(removed)
         let third = ServerTestPeer(host: address, port: port, fingerprint: fingerprint)
         try await third.start()
-        try await third.send(.authenticate(deviceID: deviceID))
+        try await third.send(.authenticate(deviceID: deviceID, sharingID: UUID()))
         let rejected = try await third.receive()
         XCTAssertEqual(rejected, .rejected)
         third.connection.cancel()

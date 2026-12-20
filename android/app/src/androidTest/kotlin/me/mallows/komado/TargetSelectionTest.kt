@@ -1569,7 +1569,8 @@ class TargetSelectionTest {
             assertTrue(store.add(host))
             try {
                 val request = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
+                    lateinit var sharingID: UUID
+                    server.acceptAuthenticated(device) { sharingID = it }.use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
                             when (picker) {
@@ -1589,9 +1590,11 @@ class TargetSelectionTest {
                     }
                     if (failFirstAttempt) (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                     }
-                    server.acceptAuthenticated(device).use { socket ->
+                    server.acceptAuthenticated(device) { id ->
+                        if (recreate) assertTrue(sharingID != id) else assertEquals(sharingID, id)
+                    }.use { socket ->
                         assertEquals(0L, resumeRequested.count)
                         if (!recreate) {
                             assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
@@ -1927,7 +1930,7 @@ class TargetSelectionTest {
                     }
                     if (leaveWhileReconnecting) (server.listener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 10_000
-                        assertEquals(SignalMessage.Authenticate(device), receiveSignal(socket))
+                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
                         reconnecting.countDown()
                         assertEquals(-1, socket.inputStream.read())
                     }
