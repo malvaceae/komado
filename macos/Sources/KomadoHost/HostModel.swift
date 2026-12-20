@@ -25,6 +25,7 @@ enum HostError: String {
     case deviceRemoval = "端末を削除できませんでした。"
     case sessionInactive = "共有するには、Komadoを起動したユーザーに戻り、必要ならMacのロックを解除してください。"
     case capture = "画面転送を開始または継続できませんでした。接続と画面収録の許可を確認してください。"
+    case displaySleep = "Macのディスプレイがスリープしたため、共有を終了しました。"
 }
 
 @MainActor
@@ -944,7 +945,8 @@ final class HostModel: ObservableObject {
                 }
                 self.updateAudioCapture()
                 self.error = nil
-                self.sleepActivity = IdleSleepActivity()
+                // Macの前で誰も操作しなくても、Androidから見ている画面を消さない。
+                self.sleepActivity = IdleSleepActivity(reason: "Komado screen sharing", keepsDisplayAwake: true)
                 try session.announceCapture(revision: 1)
                 try self.updatePointerLayout()
                 if let window = self.controlWindow, captured.needsNewWindowMapping {
@@ -1172,11 +1174,11 @@ final class HostModel: ObservableObject {
         guard connection != nil || pausedSharing != nil else { screenMonitor = nil; return }
         let id = mediaID, route = mediaGate
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
-            if change == .displayUnavailable || change == .inactiveSession { route?.close() }
+            if change == .displaySleep || change == .inactiveSession { route?.close() }
             Task { @MainActor [weak self] in
                 guard let self, self.connectedSession == connection else { return }
                 guard connection != nil else {
-                    if change == .inactiveSession || change == .displayUnavailable {
+                    if change == .inactiveSession || change == .displaySleep {
                         self.pausedSharing = nil
                         self.screenMonitor = nil
                     }
@@ -1184,7 +1186,7 @@ final class HostModel: ObservableObject {
                 }
                 switch change {
                 case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
-                case .displayUnavailable: if route != nil { self.mediaFailed(id: id) }
+                case .displaySleep: if route != nil { self.stopForDisplaySleep(id: id) }
                 case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
                 case .applicationActivated:
                     if self.mediaID == id, route?.isAllowed == true, self.controllingScreen,
@@ -1201,6 +1203,17 @@ final class HostModel: ObservableObject {
         mediaPreparationID = nil
         error = .sessionInactive
         endDeviceConnection(connection, server: server, notifying: .sessionInactive)
+    }
+
+    private func stopForDisplaySleep(id: UUID) {
+        guard mediaID == id, let connection = connectedSession, let server else { return }
+        guard sessionActive else {
+            stopInactiveSession(id: id)
+            return
+        }
+        mediaPreparationID = nil
+        error = .displaySleep
+        endDeviceConnection(connection, server: server, notifying: .sessionEnded(.displaySleep))
     }
 
     private func mediaFailed(id: UUID, reason: HostMediaSession.Failure = .media) {

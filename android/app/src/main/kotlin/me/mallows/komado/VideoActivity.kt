@@ -1107,6 +1107,7 @@ class VideoActivity : ComponentActivity() {
         is HostSessionEndedException -> when (error.reason) {
             HostSessionEndReason.HOST_STOPPED -> R.string.mac_sharing_stopped
             HostSessionEndReason.CAPTURE_FAILED -> R.string.mac_capture_failed
+            HostSessionEndReason.DISPLAY_SLEEP -> R.string.mac_display_sleep
         }
         is HostPermissionException -> when (error.permission) {
             HostPermission.SCREEN_RECORDING -> R.string.mac_screen_recording_required
@@ -1130,7 +1131,8 @@ class VideoActivity : ComponentActivity() {
     private fun stopAfterFailure(error: Throwable, fallback: Int? = null) {
         val reason = (error as? HostSessionEndedException)?.reason
         val stoppedByHost = reason == HostSessionEndReason.HOST_STOPPED
-        if (error is HostPermissionException || error is HostSessionInactiveException || reason == HostSessionEndReason.CAPTURE_FAILED) {
+        if (error is HostPermissionException || error is HostSessionInactiveException ||
+            reason == HostSessionEndReason.CAPTURE_FAILED || reason == HostSessionEndReason.DISPLAY_SLEEP) {
             recoveryTarget = targetState?.resumableSelection
         }
         val action = when {

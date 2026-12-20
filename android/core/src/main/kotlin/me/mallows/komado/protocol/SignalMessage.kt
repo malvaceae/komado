@@ -14,7 +14,7 @@ enum class HostPermission(val wireName: String) {
 }
 
 enum class HostSessionEndReason(val wireName: String) {
-    HOST_STOPPED("hostStopped"), CAPTURE_FAILED("captureFailed")
+    HOST_STOPPED("hostStopped"), CAPTURE_FAILED("captureFailed"), DISPLAY_SLEEP("displaySleep")
 }
 
 sealed interface SignalMessage {

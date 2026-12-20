@@ -49,7 +49,7 @@ public enum HostPermission: String, Error, Sendable {
 }
 
 public enum HostSessionEndReason: String, Sendable {
-    case hostStopped, captureFailed
+    case hostStopped, captureFailed, displaySleep
 }
 
 public enum WindowAction: String, Sendable {

@@ -526,6 +526,9 @@ class VideoActivityFullscreenTest {
     @Test fun captureFailureExitsFullscreenAndAllowsResumingTheSameShare() =
         checkSharingCanResumeAfter(SignalMessage.SessionEnded(HostSessionEndReason.CAPTURE_FAILED), R.string.mac_capture_failed)
 
+    @Test fun macDisplaySleepExitsFullscreenAndAllowsResumingTheSameShare() =
+        checkSharingCanResumeAfter(SignalMessage.SessionEnded(HostSessionEndReason.DISPLAY_SLEEP), R.string.mac_display_sleep)
+
     @Test fun accessibilityPermissionLossShowsInstructionsWithUnconfirmedText() {
         val text = "確認用"
         withVideoSession(endNotice = SignalMessage.PermissionRequired(HostPermission.ACCESSIBILITY),

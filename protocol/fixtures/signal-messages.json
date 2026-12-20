@@ -34,6 +34,7 @@
     "[\"1\",\"session.inactive\"]",
     "[\"1\",\"session.ended\",\"hostStopped\"]",
     "[\"1\",\"session.ended\",\"captureFailed\"]",
+    "[\"1\",\"session.ended\",\"displaySleep\"]",
     "[\"1\",\"target.unavailable\"]",
     "[\"1\",\"catalog.unavailable\"]",
     "[\"1\",\"window.title\",\"7\",\"編集後の文書\"]",
