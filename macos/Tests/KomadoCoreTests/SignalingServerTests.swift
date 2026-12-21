@@ -871,12 +871,6 @@ final class SignalingServerTests: XCTestCase {
             }
             applicationOffset = next
         } while applicationOffset != 0
-        if let applicationID = applicationIDs.first {
-            try await first.send(.applicationIcon(applicationID))
-            guard case let .applicationIconResult(id, icon) = try await first.receive() else { return XCTFail("Expected application icon") }
-            XCTAssertEqual(id, applicationID)
-            XCTAssertLessThanOrEqual(icon.count, 8192)
-        }
         var launchOffset: UInt16 = 0
         var launchIDs = Set<UInt32>()
         repeat {
@@ -968,11 +962,6 @@ final class SignalingServerTests: XCTestCase {
         try await server.sendCaptureNotice(.captureChanged, sessionID: currentConnection)
         let resize = try await first.receive()
         XCTAssertEqual(resize, .captureChanged)
-        for _ in 0..<2 {
-            try await first.send(.listDisplays)
-            guard case let .displays(current) = try await first.receive() else { return XCTFail("Expected displays while streaming") }
-            XCTAssertTrue(current.contains { $0.id == display.id })
-        }
         try await server.sendCaptureNotice(.targetUnavailable, sessionID: currentConnection)
         let unavailable = try await first.receive()
         XCTAssertEqual(unavailable, .targetUnavailable)

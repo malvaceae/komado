@@ -316,7 +316,7 @@ actor SignalingSession {
                         if !closed { receive() }
                         return
                     }
-                    if message == .listDisplays && (mediaState == .idle || mediaState == .complete) {
+                    if message == .listDisplays && mediaState == .idle {
                         displaySnapshot = nil
                         let displays = try await DisplayCatalog.active()
                         guard !closed else { return }
@@ -324,7 +324,7 @@ actor SignalingSession {
                         try await sendCatalogResponse(.displays(displays))
                         return
                     }
-                    if case let .listApplications(offset) = message, mediaState == .idle || mediaState == .complete {
+                    if case let .listApplications(offset) = message, mediaState == .idle {
                         if offset == 0 && nextApplicationOffset == nil {
                             applicationSnapshot = nil
                             nextApplicationOffset = 0
@@ -336,7 +336,7 @@ actor SignalingSession {
                         else {
                             guard offset == 0 else { await close(reason: .invalidMessage); return }
                             snapshot = try await ApplicationCatalog.all()
-                            guard !closed, mediaState == .idle || mediaState == .complete else { return }
+                            guard !closed, mediaState == .idle else { return }
                             applicationSnapshot = snapshot
                         }
                         let start = Int(offset), end = min(Int(offset) + 32, snapshot.count)
@@ -346,14 +346,6 @@ actor SignalingSession {
                         sentApplicationCount = end
                         try await sendCatalogResponse(.applications(next: next,
                             values: snapshot[start..<end].map(\.info)))
-                        return
-                    }
-                    if case let .applicationIcon(id) = message, mediaState == .idle || mediaState == .complete {
-                        guard let snapshot = applicationSnapshot,
-                              let selected = snapshot.prefix(sentApplicationCount).first(where: { $0.info.id == id }) else { await close(reason: .invalidMessage); return }
-                        let icon = await ApplicationCatalog.icon(processID: Int32(id), bundleIdentifier: selected.bundleIdentifier)
-                        guard !closed, mediaState == .idle || mediaState == .complete else { return }
-                        try await sendCatalogResponse(.applicationIconResult(id, icon))
                         return
                     }
                     if case let .listLaunchableApplications(offset) = message, mediaState == .idle {

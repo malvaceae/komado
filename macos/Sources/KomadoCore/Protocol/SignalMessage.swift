@@ -75,7 +75,6 @@ public enum SignalMessage: Equatable, Sendable {
     case watchWindows, windowsWatching, windowPing, windowPong, windowsChanged, stopWatchingWindows, windowsWatchStopped
     case listApplications(UInt16)
     case applications(next: UInt16, values: [ApplicationInfo])
-    case applicationIcon(UInt32)
     case applicationIconResult(UInt32, Data)
     case listLaunchableApplications(UInt16)
     case launchableApplications(next: UInt16, values: [ApplicationInfo])
@@ -223,9 +222,9 @@ public enum SignalMessage: Equatable, Sendable {
             }
             guard !applications.isEmpty || next == 0 else { throw MessageError.invalid }
             return fields[1] == "application.listed" ? .applications(next: UInt16(next), values: applications) : .launchableApplications(next: UInt16(next), values: applications)
-        case "application.icon", "launch.icon":
+        case "launch.icon":
             guard fields.count == 3, let id = positiveInteger(fields[2], max: UInt64(Int32.max)) else { throw MessageError.invalid }
-            return fields[1] == "application.icon" ? .applicationIcon(UInt32(id)) : .launchableApplicationIcon(UInt32(id))
+            return .launchableApplicationIcon(UInt32(id))
         case "application.iconed", "launch.iconed":
             guard fields.count == 4, let id = positiveInteger(fields[2], max: UInt64(Int32.max)),
                   let data = decodeBase64(fields[3], range: 0...8192) else { throw MessageError.invalid }
@@ -360,7 +359,6 @@ public enum SignalMessage: Equatable, Sendable {
         case let .applications(next, values):
             guard values.count <= 32 else { throw MessageError.invalid }
             fields = ["1", "application.listed", String(next)] + values.flatMap { [String($0.id), $0.name] }
-        case let .applicationIcon(id): fields = ["1", "application.icon", String(id)]
         case let .applicationIconResult(id, data): fields = ["1", "application.iconed", String(id), data.base64EncodedString()]
         case let .listLaunchableApplications(offset): fields = ["1", "launch.list", String(offset)]
         case let .launchableApplications(next, values):

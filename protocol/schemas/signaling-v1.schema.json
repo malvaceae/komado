@@ -284,6 +284,7 @@
     },
     {
       "type": "array",
+      "description": "display.list requires sharing to be stopped.",
       "prefixItems": [{ "const": "1" }, { "const": "display.list" }],
       "minItems": 2, "maxItems": 2, "items": false
     },
@@ -296,7 +297,7 @@
     },
     {
       "type": "array",
-      "description": "application.list is available before or during sharing. launch.list requires sharing to be stopped.",
+      "description": "application.list and launch.list require sharing to be stopped.",
       "prefixItems": [{ "const": "1" }, { "enum": ["application.list", "launch.list"] },
         { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})$", "not": { "pattern": "[^0-9]" } }],
       "minItems": 3, "maxItems": 3, "items": false
@@ -310,8 +311,8 @@
     },
     {
       "type": "array",
-      "description": "application.icon is available before or during sharing for IDs from the current application list.",
-      "prefixItems": [{ "const": "1" }, { "enum": ["application.icon", "launch.icon"] },
+      "description": "launch.icon requires sharing to be stopped and an ID from the current launch list.",
+      "prefixItems": [{ "const": "1" }, { "const": "launch.icon" },
         { "type": "string", "pattern": "^[1-9][0-9]{0,9}$", "not": { "pattern": "[^0-9]" } }],
       "minItems": 3, "maxItems": 3, "items": false
     },

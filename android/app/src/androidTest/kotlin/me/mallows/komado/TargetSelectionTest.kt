@@ -2093,7 +2093,6 @@ class TargetSelectionTest {
                 SignalMessage.ListDisplays -> sendSignal(socket, SignalMessage.Displays(displays))
                 SignalMessage.WatchWindows -> sendSignal(socket, SignalMessage.WindowsWatching)
                 SignalMessage.StopWatchingWindows -> sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                is SignalMessage.ApplicationIcon -> sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
                 else -> return request
             }
         }
@@ -2104,7 +2103,6 @@ class TargetSelectionTest {
             when (val request = receiveSignal(socket)) {
                 SignalMessage.WatchWindows -> sendSignal(socket, SignalMessage.WindowsWatching)
                 SignalMessage.StopWatchingWindows -> sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                is SignalMessage.ApplicationIcon -> sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
                 is SignalMessage.LaunchableApplicationIcon ->
                     sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(request.id, ByteArray(0)))
                 else -> return request

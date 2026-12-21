@@ -43,7 +43,6 @@ sealed interface SignalMessage {
     data object WindowsWatchStopped : SignalMessage
     data class ListApplications(val offset: Int) : SignalMessage
     data class Applications(val next: Int, val values: List<ApplicationInfo>) : SignalMessage
-    data class ApplicationIcon(val id: Long) : SignalMessage
     data class ApplicationIconResult(val id: Long, val data: ByteArray) : SignalMessage
     data class ListLaunchableApplications(val offset: Int) : SignalMessage
     data class LaunchableApplications(val next: Int, val values: List<ApplicationInfo>) : SignalMessage
@@ -191,10 +190,9 @@ object SignalMessageCodec {
                     if ((values.isEmpty() && next != 0) || values.map { it.id }.toSet().size != values.size) throw MessageException()
                     if (fields[1] == "application.listed") SignalMessage.Applications(next, values) else SignalMessage.LaunchableApplications(next, values)
                 }
-                "application.icon", "launch.icon" -> {
+                "launch.icon" -> {
                     if (fields.size != 3) throw MessageException()
-                    val id = positiveInteger(fields[2], Int.MAX_VALUE.toLong())
-                    if (fields[1] == "application.icon") SignalMessage.ApplicationIcon(id) else SignalMessage.LaunchableApplicationIcon(id)
+                    SignalMessage.LaunchableApplicationIcon(positiveInteger(fields[2], Int.MAX_VALUE.toLong()))
                 }
                 "application.iconed", "launch.iconed" -> {
                     if (fields.size != 4) throw MessageException()
@@ -365,7 +363,6 @@ object SignalMessageCodec {
             is SignalMessage.ListApplications -> listOf("1", "application.list", message.offset.toString())
             is SignalMessage.Applications -> listOf("1", "application.listed", message.next.toString()) +
                 message.values.flatMap { listOf(it.id.toString(), it.name) }
-            is SignalMessage.ApplicationIcon -> listOf("1", "application.icon", message.id.toString())
             is SignalMessage.ApplicationIconResult -> listOf("1", "application.iconed", message.id.toString(), b64(message.data))
             is SignalMessage.ListLaunchableApplications -> listOf("1", "launch.list", message.offset.toString())
             is SignalMessage.LaunchableApplications -> listOf("1", "launch.listed", message.next.toString()) +
