@@ -163,11 +163,12 @@ class VideoActivityRotationTest {
         instrumentation.uiAutomation.waitForIdle(500, 5_000)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
-        for (label in listOf(R.string.back, R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {
+        compose.onNode(hasContentDescription(context.getString(R.string.back)) and hasClickAction()).assertDoesNotExist()
+        for (label in listOf(R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {
             val description = context.getString(label)
             val button = compose.onNode((hasText(description) or hasContentDescription(description)) and hasClickAction())
             button.assertIsDisplayed()
-            val bounds = button.fetchSemanticsNode().boundsInWindow
+            val bounds = button.fetchSemanticsNode().touchBoundsInRoot
             assertTrue(
                 "「$description」の操作領域が小さすぎます ($bounds)",
                 bounds.width >= minimumSize && bounds.height >= minimumSize,

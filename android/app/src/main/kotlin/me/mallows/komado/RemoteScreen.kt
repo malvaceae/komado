@@ -42,7 +42,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -252,7 +253,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { keyBar() }
                             VerticalDivider(Modifier.height(28.dp))
-                            CompactToolbar(state, actions, keyboardOpen, { more = true }, Modifier.width(240.dp))
+                            CompactToolbar(state, actions, keyboardOpen, { more = true }, Modifier.width(192.dp), showBack = false)
                         }
                     } else keyBar()
                 }
@@ -480,9 +481,10 @@ private fun HideSystemBars(bars: Int, keyboardOpen: Boolean) {
 }
 
 @Composable
-private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenActions, keyboardOpen: Boolean, showMore: () -> Unit, modifier: Modifier) {
+private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenActions, keyboardOpen: Boolean, showMore: () -> Unit, modifier: Modifier,
+                           showBack: Boolean = true) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
+        if (showBack) RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
         if (!state.ended) {
             Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
                 RemoteShareButtons(state, actions, keyboardOpen, Modifier, iconOnly = true)
@@ -508,7 +510,10 @@ private fun RemoteToolbarButton(icon: Int, label: Int, enabled: Boolean, onClick
                                 checked: Boolean? = null) {
     if (iconOnly) {
         if (checked != null) {
-            FilledTonalIconToggleButton(checked = checked, onCheckedChange = { onClick() }, enabled = enabled, modifier = modifier.size(48.dp)) {
+            val colors = MaterialTheme.colorScheme
+            IconToggleButton(checked = checked, onCheckedChange = { onClick() }, enabled = enabled, modifier = modifier,
+                colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = colors.secondaryContainer,
+                    checkedContentColor = colors.onSecondaryContainer)) {
                 Icon(painterResource(icon), contentDescription = stringResource(label))
             }
         } else {
