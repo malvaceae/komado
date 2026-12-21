@@ -98,7 +98,7 @@ class ApplicationWindowSelectionTest {
                     waitFor(window.title)
                     document.performClick()
                     waitFor(notice)
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
@@ -249,29 +249,18 @@ class ApplicationWindowSelectionTest {
                 compose.onNodeWithText("Second").assertIsDisplayed()
                 val firstBounds = compose.onNodeWithText("First").getUnclippedBoundsInRoot()
                 val secondBounds = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
-                assertTrue(secondBounds.top >= firstBounds.bottom)
-                val desktop = compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
-                val search = compose.onNodeWithText(context.getString(R.string.window_search)).getUnclippedBoundsInRoot()
-                val heading = compose.onNodeWithText(context.getString(R.string.windows)).getUnclippedBoundsInRoot()
+                assertTrue(secondBounds.left >= firstBounds.right)
+                compose.onNodeWithText(context.getString(R.string.whole_screen)).assertIsDisplayed()
+                val search = compose.onNodeWithText(context.getString(R.string.application_search)).getUnclippedBoundsInRoot()
+                val heading = compose.onNodeWithText(context.getString(R.string.applications)).getUnclippedBoundsInRoot()
                 assertTrue(heading.top >= search.bottom || heading.right <= search.left)
                 compose.onNodeWithText("Resident").assertDoesNotExist()
-                val searchField = compose.onNodeWithText(context.getString(R.string.window_search))
+                val searchField = compose.onNodeWithText(context.getString(R.string.application_search))
                 searchField.performClick()
                 compose.waitUntil(5_000) { keyboardVisible() }
                 searchField.performTextInput("Second")
                 compose.onNode(hasText("Second") and !hasSetTextAction(), useUnmergedTree = true).assertIsDisplayed()
-                if (Build.VERSION.SDK_INT >= 35) {
-                    compose.waitUntil(5_000) {
-                        val bottom = desktop.fetchSemanticsNode().boundsInWindow.bottom
-                        var aboveKeyboard = false
-                        scenario.onActivity { activity ->
-                            val root = activity.window.decorView
-                            val keyboard = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.ime())
-                            aboveKeyboard = keyboard != null && keyboard.bottom > 0 && bottom <= root.height - keyboard.bottom
-                        }
-                        aboveKeyboard
-                    }
-                }
+                compose.onNodeWithText(context.getString(R.string.whole_screen)).assertDoesNotExist()
                 searchField.performImeAction()
                 compose.waitUntil(5_000) { !keyboardVisible() }
                 compose.onNodeWithText("First").assertDoesNotExist()
@@ -287,7 +276,7 @@ class ApplicationWindowSelectionTest {
                 }
                 val thirdBounds = compose.onNodeWithText("Third").getUnclippedBoundsInRoot()
                 val secondAfterUpdate = compose.onNodeWithText("Second").getUnclippedBoundsInRoot()
-                assertTrue(thirdBounds.top >= secondAfterUpdate.bottom && thirdBounds.left == secondAfterUpdate.left)
+                assertTrue(thirdBounds.left >= secondAfterUpdate.right && thirdBounds.top == secondAfterUpdate.top)
                 searchField.performTextInput("Second")
                 searchField.performImeAction()
                 compose.waitUntil(5_000) { !keyboardVisible() }
@@ -299,7 +288,7 @@ class ApplicationWindowSelectionTest {
                 compose.onNode(hasText("Second") and !hasSetTextAction()).assertDoesNotExist()
                 compose.onNode(hasText("Second") and hasSetTextAction()).assertIsDisplayed()
                 compose.onNodeWithText("First").assertDoesNotExist()
-                val restoredSearch = compose.onNodeWithText(context.getString(R.string.window_search))
+                val restoredSearch = compose.onNodeWithText(context.getString(R.string.application_search))
                 restoredSearch.performClick()
                 compose.waitUntil(5_000) { keyboardVisible() }
                 restoredSearch.performTextReplacement("First")

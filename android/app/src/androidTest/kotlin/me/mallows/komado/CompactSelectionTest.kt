@@ -69,7 +69,7 @@ class CompactSelectionTest {
         val applications = mutableStateOf(false)
         val selected = mutableListOf<Int>()
         val launch: () -> Unit = { selected.add(R.string.launch_application) }
-        val desktop: () -> Unit = { selected.add(R.string.open_desktop) }
+        val desktop: () -> Unit = { selected.add(R.string.whole_screen) }
         compose.setContent {
             val windowInfo = LocalWindowInfo.current
             val compact = object : WindowInfo by windowInfo {
@@ -80,14 +80,13 @@ class CompactSelectionTest {
                 KomadoTheme {
                     Box(Modifier.fillMaxWidth().height(144.dp)) {
                         if (applications.value) {
-                            ApplicationSelectionScreen("Mac", emptyList(), emptyMap(), loading = false, launchable = false,
-                                canLaunch = true, query = "", onQueryChange = {}, onBack = {},
-                                onRefresh = { selected.add(R.string.refresh) }, onLaunch = launch, onDesktop = desktop,
-                                onApplication = {}, onIcon = {})
+                            ApplicationSelectionScreen(emptyList(), emptyMap(), loading = false, query = "", onQueryChange = {},
+                                onBack = {}, onRefresh = { selected.add(R.string.refresh) }, onApplication = {}, onIcon = {})
                         } else {
-                            WindowSelectionScreen("Mac", emptyList(), emptyMap(), loading = false, canControl = true,
+                            WindowSelectionScreen("Mac", emptyList(), null, emptyMap(), loading = false, canControl = true,
                                 notice = null, onViewWindow = null, onRetry = null, query = "", onQueryChange = {},
-                                onBack = {}, onLaunch = launch, onDesktop = desktop, onWindow = {}, onWindowAction = { _, _ -> })
+                                onBack = {}, onLaunch = launch, onDesktop = desktop, onDisplay = {}, onWindow = {},
+                                onApplication = {}, onWindowAction = { _, _ -> })
                         }
                     }
                 }
@@ -99,14 +98,11 @@ class CompactSelectionTest {
             compose.onNodeWithText(context.getString(action)).performScrollTo().assertIsDisplayed().performClick()
         }
         choose(R.string.launch_application)
-        choose(R.string.open_desktop)
+        compose.onNodeWithText(context.getString(R.string.whole_screen)).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { applications.value = true }
         choose(R.string.refresh)
-        choose(R.string.launch_application)
-        choose(R.string.open_desktop)
         compose.runOnIdle {
-            assertEquals(listOf(R.string.launch_application, R.string.open_desktop, R.string.refresh,
-                R.string.launch_application, R.string.open_desktop), selected)
+            assertEquals(listOf(R.string.launch_application, R.string.whole_screen, R.string.refresh), selected)
         }
     }
 }

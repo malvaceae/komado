@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -105,13 +104,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import me.mallows.komado.protocol.SpecialKey
-import me.mallows.komado.protocol.DisplayInfo
-
-internal sealed interface DisplayPicker {
-    class Loading : DisplayPicker
-    data object Unavailable : DisplayPicker
-    data class Ready(val displays: List<DisplayInfo>) : DisplayPicker
-}
 
 internal class RemoteScreenState {
     var hostName by mutableStateOf("")
@@ -135,12 +127,8 @@ internal class RemoteScreenState {
     var fullscreen by mutableStateOf(false)
     var statisticsMessage by mutableStateOf<String?>(null)
     var trackpadSettings by mutableStateOf<TrackpadSettings.Values?>(null)
-    var choosingTarget by mutableStateOf(false)
-    var displayPicker by mutableStateOf<DisplayPicker?>(null)
     var controlHelp by mutableStateOf<List<String>>(emptyList())
 }
-
-internal enum class TargetOption { WINDOWS, DESKTOP, DISPLAY, CURRENT_APPLICATION, APPLICATIONS }
 
 internal class RemoteScreenActions(
     val back: () -> Unit,
@@ -148,12 +136,7 @@ internal class RemoteScreenActions(
     val recover: (RecoveryAction) -> Unit,
     val keyboard: () -> Unit,
     val trackpad: () -> Unit,
-    val target: () -> Unit,
-    val chooseTarget: (TargetOption) -> Unit,
-    val dismissTarget: () -> Unit,
-    val chooseDisplay: (DisplayInfo) -> Unit,
-    val reloadDisplays: () -> Unit,
-    val dismissDisplays: () -> Unit,
+    val applications: () -> Unit,
     val sendClipboard: () -> Unit,
     val receiveClipboard: () -> Unit,
     val automaticClipboard: (Boolean) -> Unit,
@@ -269,7 +252,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                     if (LocalDensity.current.fontScale >= 1.5f && screenWidth < 480.dp) {
                         Column(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth()) {
-                                RemoteTextButton(R.string.target, state.videoReady, actions.target, Modifier.weight(1f))
+                                RemoteTextButton(R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
                                 if (state.controlMode) RemoteTextButton(R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
                                 else RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                             }
@@ -374,46 +357,6 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
     }
     val dialogModifier = if (shortLandscape) Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier
     val dialogProperties = DialogProperties(usePlatformDefaultWidth = !shortLandscape)
-    // 表示対象の選択から画面の一覧へは同じダイアログの中で切り替え、ダイアログを開き直さない。
-    if (state.choosingTarget || state.displayPicker != null) {
-        val picker = state.displayPicker
-        val dismiss = if (picker == null) actions.dismissTarget else actions.dismissDisplays
-        AlertDialog(onDismissRequest = dismiss,
-            title = { Text(stringResource(if (picker == null) R.string.change_target else R.string.select_screen)) },
-            text = {
-                when (picker) {
-                    null -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        DialogOption(stringResource(R.string.select_window)) { actions.chooseTarget(TargetOption.WINDOWS) }
-                        DialogOption(stringResource(R.string.open_desktop)) { actions.chooseTarget(TargetOption.DESKTOP) }
-                        DialogOption(stringResource(R.string.select_screen)) { actions.chooseTarget(TargetOption.DISPLAY) }
-                        if (state.windowSelected) {
-                            DialogOption(stringResource(R.string.show_current_application)) { actions.chooseTarget(TargetOption.CURRENT_APPLICATION) }
-                        }
-                        DialogOption(stringResource(R.string.select_whole_application)) { actions.chooseTarget(TargetOption.APPLICATIONS) }
-                    }
-                    is DisplayPicker.Loading -> Text(stringResource(R.string.screen_list_waiting), Modifier.verticalScroll(rememberScrollState()))
-                    DisplayPicker.Unavailable -> Text(stringResource(R.string.screen_list_unavailable), Modifier.verticalScroll(rememberScrollState()))
-                    is DisplayPicker.Ready -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                        if (picker.displays.isEmpty()) item { Text(stringResource(R.string.no_available_screens)) }
-                        itemsIndexed(picker.displays) { index, display ->
-                            DialogOption(stringResource(R.string.screen_option, index + 1, display.name, display.width, display.height)) {
-                                actions.chooseDisplay(display)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (picker == DisplayPicker.Unavailable) TextButton(onClick = actions.reloadDisplays) {
-                    Text(stringResource(R.string.retry_capture_catalog))
-                } else TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
-            },
-            dismissButton = {
-                if (picker == DisplayPicker.Unavailable) TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
-            },
-            modifier = dialogModifier,
-            properties = dialogProperties)
-    }
     if (help && state.controlHelp.isNotEmpty()) AlertDialog(onDismissRequest = { help = false },
         title = { Text(stringResource(R.string.control_help)) },
         text = {
@@ -543,7 +486,7 @@ private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenAction
 
 @Composable
 private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenActions, modifier: Modifier, iconOnly: Boolean = false) {
-    RemoteToolbarButton(R.drawable.ic_apps, R.string.target, state.videoReady, actions.target, modifier, iconOnly)
+    RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, modifier, iconOnly)
     if (state.controlMode) {
         RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly)
         RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly,
@@ -628,12 +571,6 @@ private fun MenuSwitch(icon: Int, label: Int, checked: Boolean, enabled: Boolean
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = menuItemColors(enabled),
         modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange))
-}
-
-@Composable
-private fun DialogOption(label: String, onClick: () -> Unit) {
-    ListItem(headlineContent = { Text(label) }, colors = menuItemColors(true),
-        modifier = Modifier.clickable(role = Role.Button, onClick = onClick))
 }
 
 @Composable

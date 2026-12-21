@@ -27,9 +27,9 @@ class SelectionScrollTest {
         compose.setContent {
             KomadoTheme {
                 if (showingList.value) {
-                    WindowSelectionScreen("Mac", windows, emptyMap(), loading = false, canControl = true, notice = null,
+                    WindowSelectionScreen("Mac", windows, null, emptyMap(), loading = false, canControl = true, notice = null,
                         onViewWindow = null, onRetry = null, query = "", onQueryChange = {}, onBack = {}, onLaunch = {},
-                        onDesktop = {}, onWindow = {}, onWindowAction = { _, _ -> }, gridState = grid)
+                        onDesktop = {}, onDisplay = {}, onWindow = {}, onApplication = {}, onWindowAction = { _, _ -> }, gridState = grid)
                 } else Text("Shared screen")
             }
         }

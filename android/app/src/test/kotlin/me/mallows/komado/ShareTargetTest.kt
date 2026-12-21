@@ -16,37 +16,34 @@ class ShareTargetTest {
     private val size = WindowSize(1024, 768)
     private val sharing = TargetState(window, size, TargetPhase.SHARING)
 
-    @Test fun unconfirmedTextStopsAutomaticResumeEvenInsideTheApplicationPicker() {
-        val overlay = Picker.Applications(window, size)
-        assertNull(sharing.afterDisconnect(null, null, unconfirmedText = true))
-        assertNull(sharing.afterDisconnect(overlay, null, unconfirmedText = true))
-        assertNull(sharing.afterDisconnect(overlay, window, unconfirmedText = true))
+    @Test fun unconfirmedTextStopsAutomaticResume() {
+        assertNull(sharing.afterDisconnect(null, unconfirmedText = true))
+        assertNull(sharing.afterDisconnect(window, unconfirmedText = true))
         assertEquals(window, sharing.resumableSelection)
-        val reconnect = requireNotNull(sharing.afterDisconnect(overlay, null, unconfirmedText = false))
-        assertSame(overlay, reconnect.target)
-        assertEquals(window, reconnect.resumableSelection)
-        assertNull(reconnect.size)
+        val reconnect = requireNotNull(sharing.afterDisconnect(null, unconfirmedText = false))
+        assertSame(window, reconnect.target)
+        assertEquals(size, reconnect.size)
         assertEquals(TargetPhase.RECONNECTING, reconnect.phase)
     }
 
     @Test fun keepsTheWarningAfterCaptureEndsAndReconnectsToTheWindowList() {
         val closed = Picker.Windows(R.string.capture_failed_text_unconfirmed)
-        val reconnect = requireNotNull(sharing.afterDisconnect(null, closed, unconfirmedText = true))
+        val reconnect = requireNotNull(sharing.afterDisconnect(closed, unconfirmedText = true))
         assertSame(closed, reconnect.target)
         assertNull(reconnect.resumableSelection)
         assertNull(reconnect.size)
-        assertEquals(reconnect, reconnect.afterDisconnect(null, null, unconfirmedText = true))
+        assertEquals(reconnect, reconnect.afterDisconnect(null, unconfirmedText = true))
     }
 
     @Test fun recoversOnlyTheWindowBeingSharedAndSkipsCancelledSelections() {
         val starting = sharing.copy(phase = TargetPhase.OPENING)
-        assertEquals(size, starting.afterDisconnect(null, null, false)?.size)
+        assertEquals(size, starting.afterDisconnect(null, false)?.size)
         val cancelled = starting.copy(returnToApps = true)
         assertNull(cancelled.resumableSelection)
         assertEquals(TargetState(Picker.Windows(), null, TargetPhase.RECONNECTING),
-            cancelled.afterDisconnect(null, null, false))
-        val launch = Picker.Applications(Picker.Applications(window, size))
-        assertEquals(window, TargetState(launch, null, TargetPhase.PICKING).resumableSelection)
+            cancelled.afterDisconnect(null, false))
+        val launch = Picker.Applications(Picker.Windows())
+        assertNull(TargetState(launch, null, TargetPhase.PICKING).resumableSelection)
     }
 
     @Test fun restoresOnlyAnUnambiguousSelectionAndKeepsViewOnlyWindows() {

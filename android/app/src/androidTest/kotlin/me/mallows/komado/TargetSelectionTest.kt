@@ -72,461 +72,14 @@ class TargetSelectionTest {
     private enum class UnavailableWindow { OFFSCREEN, OFFSCREEN_AFTER_RELOAD, VIEW_ONLY, VIEW_ONLY_BEFORE_BACKGROUND, MOVED_OFFSCREEN, CLOSED, VISIBLE_AGAIN }
     private enum class WindowListStart { AFTER_SHARING, BEFORE_FIRST_RESPONSE, AFTER_FIRST_RESPONSE, BEFORE_FIRST_OFFER }
 
-    @Test fun cancelKeepsSharingAndRemovedDisplayReturnsToPicker() = selectAndReconnect(displayTarget = true)
+    @Test fun removedDisplayReturnsToPickerAfterReconnect() = selectAndReconnect(displayTarget = true)
     @Test fun displayDisappearingAfterListingReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.BEFORE_OFFER)
     @Test fun displayDisappearingAfterAnswerReturnsToPicker() = selectAndReconnect(displayTarget = true, removal = Removal.AFTER_ANSWER)
     @Test fun terminatedApplicationReturnsToPicker() = selectAndReconnect(displayTarget = false)
 
-    @Test fun backingOutRestoresTheViewAndReopeningLoadsANewApplicationList() {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        val secondListRequested = CountDownLatch(1)
-        val releaseSecondList = CountDownLatch(1)
-        val newListRequested = CountDownLatch(1)
-        val releaseNewList = CountDownLatch(1)
-        val stale = ApplicationInfo(132, "Previous application")
-        val fresh = ApplicationInfo(133, "Current application")
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            fun receiveTap() {
-                                val point = TestHost.read<PointerClick>(channel.nextMessage().get(30, TimeUnit.SECONDS))
-                                assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
-                            }
-                            receiveTap()
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            val firstPage = listOf(app) + (100L..130L).map { ApplicationInfo(it, "Application $it") }
-                            sendSignal(socket, SignalMessage.Applications(32, firstPage))
-                            assertEquals(SignalMessage.ListApplications(32), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(131, "Last application"))))
-                            receiveTap()
-                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
-                            secondListRequested.countDown()
-                            assertTrue(releaseSecondList.await(15, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(stale)))
-                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
-                            newListRequested.countDown()
-                            assertTrue(releaseNewList.await(15, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(fresh)))
-                            receiveTap()
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-                    fun waitFor(matcher: SemanticsMatcher) {
-                        compose.waitUntil(30_000) { task.isDone || compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
-                        if (task.isDone) task.get()
-                    }
-                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
-                    val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                    fun tapVideo() = video.performTouchInput {
-                        val fit = minOf(width / 320f, height / 240f)
-                        click(center + Offset(80f * fit, 0f))
-                    }
-                    waitFor(keyboard)
-                    video.performTouchInput {
-                        down(0, center + Offset(-80f, 0f))
-                        down(1, center + Offset(80f, 0f))
-                        updatePointerBy(0, Offset(-50f, 0f))
-                        updatePointerBy(1, Offset(50f, 0f))
-                        move()
-                        up(1)
-                        up(0)
-                    }
-                    tapVideo()
-                    openApplicationList()
-                    waitFor(hasText(app.name))
-                    compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                    waitFor(keyboard)
-                    tapVideo()
-                    openApplicationList()
-                    compose.waitUntil(15_000) { task.isDone || secondListRequested.count == 0L }
-                    if (task.isDone) task.get()
-                    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                    waitFor(keyboard)
-                    openApplicationList()
-                    releaseSecondList.countDown()
-                    val staleEntry = compose.onNodeWithText(stale.name)
-                    compose.waitUntil(15_000) {
-                        task.isDone || newListRequested.count == 0L ||
-                            compose.onAllNodes(hasText(stale.name)).fetchSemanticsNodes().isNotEmpty()
-                    }
-                    staleEntry.assertDoesNotExist()
-                    assertEquals(0L, newListRequested.count)
-                    releaseNewList.countDown()
-                    waitFor(hasText(fresh.name))
-                    compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                    waitFor(keyboard)
-                    tapVideo()
-                    task.get(15, TimeUnit.SECONDS)
-                }
-            } finally {
-                releaseSecondList.countDown()
-                releaseNewList.countDown()
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun reconnectRestoresTheStreamingApplicationListAndSearch() = reconnectStreamingApplicationList()
-
-    @Test fun backFromApplicationPickerDuringResumeCheckRestoresSharing() =
-        reconnectStreamingApplicationList(cancelAt = ApplicationPickerCancelPoint.RESUME_CHECK)
-
-    @Test fun backFromApplicationPickerDuringReloadRestoresSharing() =
-        reconnectStreamingApplicationList(cancelAt = ApplicationPickerCancelPoint.LIST_REQUEST)
-
     private enum class ApplicationPickerCancelPoint { RESUME_CHECK, LIST_REQUEST }
 
-    private fun reconnectStreamingApplicationList(cancelAt: ApplicationPickerCancelPoint? = null) {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        val replacement = ApplicationInfo(43, "Editor Second")
-        val other = ApplicationInfo(44, "Terminal")
-        val waitingForBack = CountDownLatch(1)
-        val backSent = CountDownLatch(1)
-        fun pauseAt(point: ApplicationPickerCancelPoint) {
-            if (cancelAt != point) return
-            waitingForBack.countDown()
-            assertTrue(backSent.await(15, TimeUnit.SECONDS))
-        }
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
-                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
-                            socket.close()
-                        }
-                    }
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                        pauseAt(ApplicationPickerCancelPoint.RESUME_CHECK)
-                        sendSignal(socket, SignalMessage.ResumeAllowed)
-                        if (cancelAt != ApplicationPickerCancelPoint.RESUME_CHECK) {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            pauseAt(ApplicationPickerCancelPoint.LIST_REQUEST)
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(replacement, other)))
-                        }
-                        val start = if (cancelAt == null) SignalMessage.StartApplicationControl(replacement.id)
-                            else SignalMessage.StartControl
-                        assertEquals(start, receiveWithoutApplicationIcons(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals(1L, click.captureRevision)
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
-                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
-                    fun waitFor(text: String) {
-                        compose.waitUntil(20_000) {
-                            task.isDone || compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
-                        }
-                        if (task.isDone) task.get()
-                    }
-                    waitForControls()
-                    click(R.string.target)
-                    click(R.string.select_whole_application)
-                    waitFor(app.name)
-                    val search = compose.onNode(hasSetTextAction())
-                    search.performTextReplacement("Edit")
-                    compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
-                    click(R.string.refresh)
-                    if (cancelAt == null) {
-                        waitFor(replacement.name)
-                        search.assertTextContains("Edit")
-                        compose.onNodeWithText(app.name).assertDoesNotExist()
-                        compose.onNodeWithText(other.name).assertDoesNotExist()
-                        compose.onNodeWithText(replacement.name).performClick()
-                    } else {
-                        assertTrue(waitingForBack.await(15, TimeUnit.SECONDS))
-                        compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                        backSent.countDown()
-                    }
-                    waitForControls()
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    task.get(15, TimeUnit.SECONDS)
-                }
-            } finally {
-                backSent.countDown()
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun applicationListFailureCanBeRetriedWithoutChangingListOrConnection() {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        val other = ApplicationInfo(43, "Terminal")
-                        fun respondAfterRetry() {
-                            sendSignal(socket, SignalMessage.CatalogUnavailable)
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
-                        }
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            respondAfterRetry()
-                            assertEquals(SignalMessage.ListApplications(0), receiveWithoutApplicationIcons(socket))
-                            respondAfterRetry()
-                            assertEquals(SignalMessage.StopMedia, receiveWithoutApplicationIcons(socket))
-                            sendSignal(socket, SignalMessage.MediaStopped)
-                        }
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, listOf(app, other)))
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals(1L, click.captureRevision)
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
-                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
-                    fun waitFor(text: String) {
-                        compose.waitUntil(15_000) {
-                            task.isDone || compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
-                        }
-                        if (task.isDone) task.get()
-                    }
-                    val unavailable = context.getString(R.string.capture_catalog_unavailable)
-                    waitForControls()
-                    click(R.string.target)
-                    click(R.string.select_whole_application)
-                    waitFor(unavailable)
-                    click(R.string.retry_capture_catalog)
-                    waitFor(app.name)
-                    val search = compose.onNode(hasSetTextAction())
-                    search.performTextReplacement("Edit")
-                    compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
-                    click(R.string.refresh)
-                    waitFor(unavailable)
-                    search.assertTextContains("Edit")
-                    click(R.string.retry_capture_catalog)
-                    waitFor(app.name)
-                    search.assertTextContains("Edit")
-                    compose.onNodeWithText("Terminal").assertDoesNotExist()
-                    compose.onNodeWithText(app.name).performClick()
-                    waitForControls()
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    task.get(15, TimeUnit.SECONDS)
-                }
-            } finally {
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun reopenedDisplayListCanBeRetriedWithoutStoppingSharing() {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        val firstListRequested = CountDownLatch(1)
-        val releaseFirstList = CountDownLatch(1)
-        val newListRequested = CountDownLatch(1)
-        val releaseNewList = CountDownLatch(1)
-        val stale = display.copy(name = "Previous Display")
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            firstListRequested.countDown()
-                            assertTrue(releaseFirstList.await(15, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.Displays(listOf(stale)))
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            newListRequested.countDown()
-                            assertTrue(releaseNewList.await(15, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.CatalogUnavailable)
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                            val input = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals(1L, input.captureRevision)
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
-                    waitForControls()
-                    fun clickLabel(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                    fun openDisplays() {
-                        clickLabel(R.string.target)
-                        clickLabel(R.string.select_screen)
-                    }
-                    openDisplays()
-                    assertTrue(firstListRequested.await(10, TimeUnit.SECONDS))
-                    clickLabel(R.string.cancel)
-                    waitForControls()
-                    openDisplays()
-                    releaseFirstList.countDown()
-                    val oldName = context.getString(R.string.screen_option, 1, stale.name, stale.width, stale.height)
-                    compose.waitUntil(10_000) {
-                        newListRequested.count == 0L || compose.onAllNodes(hasText(oldName)).fetchSemanticsNodes().isNotEmpty()
-                    }
-                    compose.onNodeWithText(oldName).assertDoesNotExist()
-                    assertEquals(0L, newListRequested.count)
-                    releaseNewList.countDown()
-                    val unavailable = hasText(context.getString(R.string.screen_list_unavailable))
-                    compose.waitUntil(10_000) { compose.onAllNodes(unavailable).fetchSemanticsNodes().isNotEmpty() }
-                    clickLabel(R.string.retry_capture_catalog)
-                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
-                    clickLabel(R.string.cancel)
-                    waitForControls()
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    task.get(12, TimeUnit.SECONDS)
-                }
-            } finally {
-                releaseFirstList.countDown()
-                releaseNewList.countDown()
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun reconnectReloadsAnOpenDisplayList() = restoreDisplayListAfterReconnect(cancel = false)
-
-    @Test fun cancellingAnOpenDisplayListDuringReconnectKeepsSharing() = restoreDisplayListAfterReconnect(cancel = true)
-
-    private fun restoreDisplayListAfterReconnect(cancel: Boolean) {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        val disconnect = CountDownLatch(1)
-        val resuming = CountDownLatch(1)
-        val allowResume = CountDownLatch(1)
-        val oldDisplay = display.copy(name = "Previous display")
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(oldDisplay)))
-                            assertTrue(disconnect.await(15, TimeUnit.SECONDS))
-                            socket.close()
-                        }
-                    }
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                        resuming.countDown()
-                        assertTrue(allowResume.await(15, TimeUnit.SECONDS))
-                        sendSignal(socket, SignalMessage.ResumeAllowed)
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            if (!cancel) {
-                                assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                                sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                            }
-                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
-                    .putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use {
-                    fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                    fun label(item: DisplayInfo) = context.getString(R.string.screen_option, 1, item.name, item.width, item.height)
-                    fun waitFor(text: String) {
-                        compose.waitUntil(15_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
-                    }
-                    waitForControls()
-                    click(R.string.target)
-                    click(R.string.select_screen)
-                    waitFor(label(oldDisplay))
-                    disconnect.countDown()
-                    assertTrue(resuming.await(15, TimeUnit.SECONDS))
-                    compose.onNodeWithText(label(oldDisplay)).assertDoesNotExist()
-                    compose.onNodeWithText(context.getString(R.string.screen_list_waiting)).assertIsDisplayed()
-                    if (cancel) click(R.string.cancel)
-                    allowResume.countDown()
-                    if (!cancel) {
-                        waitFor(label(display))
-                        click(R.string.cancel)
-                    }
-                    waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.select_screen)).assertDoesNotExist()
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    task.get(15, TimeUnit.SECONDS)
-                }
-            } finally {
-                disconnect.countDown()
-                allowResume.countDown()
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun reconnectOpensSelectedDisplayWhenOldSharingStops() = reconnectDuringDisplaySwitch(afterStop = false)
-    @Test fun reconnectOpensSelectedDisplayWhenNewSharingStarts() = reconnectDuringDisplaySwitch(afterStop = true)
+    @Test fun reconnectOpensTheDisplaySelectedFromTheList() = reconnectDuringDisplaySwitch()
     @Test fun firstWindowReopensAfterDisconnectBeforeOffer() = reconnectDuringFirstWindow(afterAnswer = false)
     @Test fun firstWindowReopensAfterDisconnectBeforeFirstFrame() = reconnectDuringFirstWindow(afterAnswer = true)
     @Test fun firstWindowCanResumeAfterLeavingDuringReconnect() =
@@ -619,8 +172,7 @@ class TargetSelectionTest {
                         compose.waitUntil(10_000) { compose.onAllNodes(reconnecting).fetchSemanticsNodes().isNotEmpty() }
                         allowResume.countDown()
                     } else {
-                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                         compose.waitUntil(10_000) { compose.onAllNodes(hasText(window.title)).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(window.title).performClick()
                     }
@@ -647,80 +199,6 @@ class TargetSelectionTest {
     @Test fun toolbarBackBeforeTheFirstFrameReturnsToApps() = cancelWhileOpening(beforeOffer = false)
     @Test fun secondBackClosesTheConnectionBeforeTheOffer() = cancelWhileOpening(beforeOffer = true, leaveAfterBack = true)
     @Test fun secondBackClosesTheConnectionBeforeTheStopResponse() = cancelWhileOpening(beforeOffer = false, leaveAfterBack = true)
-
-    @Test fun backWhileStoppingThePreviousShareReturnsToApps() {
-        val device = UUID.randomUUID()
-        val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
-        val key = DeviceSigningKey(alias)
-        val store = HostStore(context)
-        val executor = Executors.newSingleThreadExecutor()
-        val stopRequested = CountDownLatch(1)
-        val acknowledgeStop = CountDownLatch(1)
-        TestTlsServer().use { server ->
-            val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
-                Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val task = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            stopRequested.countDown()
-                            assertTrue(acknowledgeStop.await(12, TimeUnit.SECONDS))
-                            sendSignal(socket, SignalMessage.MediaStopped)
-                        }
-                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
-                        assertEquals(SignalMessage.WatchWindows, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.WindowsWatching)
-                        assertEquals(SignalMessage.StopWatchingWindows, receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.WindowsWatchStopped)
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
-                            assertEquals(1L, click.captureRevision)
-                        }
-                    }
-                }
-                val intent = Intent(context, VideoActivity::class.java)
-                    .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
-                ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
-                    waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
-                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(name).performClick()
-                    assertTrue(stopRequested.await(10, TimeUnit.SECONDS))
-                    var focused = false
-                    compose.waitUntil(4_000) {
-                        scenario.onActivity { focused = it.hasWindowFocus() }
-                        focused && compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
-                    }
-                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    val returning = hasText(context.getString(R.string.returning_to_apps))
-                    compose.waitUntil(4_000) { compose.onAllNodes(returning).fetchSemanticsNodes().isNotEmpty() }
-                    acknowledgeStop.countDown()
-                    val search = hasText(context.getString(R.string.window_search))
-                    compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
-                    waitForControls()
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    task.get(15, TimeUnit.SECONDS)
-                }
-            } finally {
-                acknowledgeStop.countDown()
-                executor.shutdownNow()
-                store.remove(host)
-                key.delete()
-            }
-        }
-    }
 
     private fun cancelWhileOpening(beforeOffer: Boolean, leaveAfterBack: Boolean = false) {
         val device = UUID.randomUUID()
@@ -782,9 +260,9 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(intent).use screen@{ scenario ->
-                    val search = hasText(context.getString(R.string.window_search))
+                    val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     assertTrue(requested.await(10, TimeUnit.SECONDS))
                     if (beforeOffer) {
                         compose.onNode(hasText(context.getString(R.string.screen_waiting))).assertIsDisplayed()
@@ -806,7 +284,7 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) {
                         runCatching { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
                     }
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
@@ -857,9 +335,9 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     if (entry != PickerEntry.CAPTURE_TIMEOUT) chooseAppsBeforeInput(entry)
-                    val search = hasText(context.getString(R.string.window_search))
+                    val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(32_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
@@ -885,10 +363,7 @@ class TargetSelectionTest {
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText(context.getString(R.string.keyboard)).assertIsNotEnabled()
         when (entry) {
-            PickerEntry.APPLICATIONS -> {
-                compose.onNode(hasText(context.getString(R.string.target)) and isEnabled()).performClick()
-                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
-            }
+            PickerEntry.APPLICATIONS -> compose.onNode(hasText(context.getString(R.string.applications)) and isEnabled()).performClick()
             PickerEntry.TOOLBAR_BACK -> compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
             PickerEntry.SYSTEM_BACK -> instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             PickerEntry.CAPTURE_TIMEOUT -> Unit
@@ -928,7 +403,7 @@ class TargetSelectionTest {
                 }
                 val intent = Intent(context, VideoActivity::class.java).putExtra(VideoActivity.HOST_ID, host.id)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    val applications = hasText(context.getString(R.string.target)) and isEnabled()
+                    val applications = hasText(context.getString(R.string.applications)) and isEnabled()
                     compose.waitUntil(20_000) { compose.onAllNodes(applications).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.more)).performClick()
                     val statistics = hasText(context.getString(R.string.statistics_title))
@@ -1036,8 +511,7 @@ class TargetSelectionTest {
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     if (afterSharing) {
                         waitForControls()
-                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                     }
                     val before = hasText(original.title)
                     if (!beforeResponse) {
@@ -1085,6 +559,7 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val launchable = ApplicationInfo(70, "Test Launchable App")
         val replacement = ApplicationInfo(71, "New Launchable App")
+        val draft = WindowInfo(5, 320, 240, app.name, "Draft", true, app.id)
         val waitingForBack = CountDownLatch(1)
         val backSent = CountDownLatch(1)
         fun pauseAt(point: ApplicationPickerCancelPoint) {
@@ -1104,20 +579,17 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.LaunchableApplications(0, listOf(choice)))
-                        val request = receiveSignal(socket)
-                        if (request != SignalMessage.LaunchableApplicationIcon(choice.id)) return request
-                        sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(choice.id, ByteArray(0)))
-                        return receiveSignal(socket)
+                        return nextRequest(socket)
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        assertEquals(SignalMessage.ListLaunchableApplications(0), receiveSignal(socket))
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(draft)))
+                        assertEquals(SignalMessage.ListLaunchableApplications(0), nextRequest(socket))
                     }
                     if (cancelAt == null) {
                         server.acceptAuthenticated(device).use { socket ->
@@ -1126,7 +598,7 @@ class TargetSelectionTest {
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         if (cancelAt == null) {
-                            assertEquals(SignalMessage.ListApplications(0), launchableList(socket, replacement))
+                            assertEquals(SignalMessage.ListWindows(0), launchableList(socket, replacement))
                         } else {
                             assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                             pauseAt(ApplicationPickerCancelPoint.RESUME_CHECK)
@@ -1136,15 +608,10 @@ class TargetSelectionTest {
                                 pauseAt(ApplicationPickerCancelPoint.LIST_REQUEST)
                                 sendSignal(socket, SignalMessage.LaunchableApplications(0, listOf(launchable)))
                             }
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
+                            assertEquals(SignalMessage.ListWindows(0), nextRequest(socket))
                         }
-                        sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
-                        var request = receiveSignal(socket)
-                        if (request == SignalMessage.ApplicationIcon(app.id)) {
-                            sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
-                            request = receiveSignal(socket)
-                        }
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), request)
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(draft)))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextRequest(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
@@ -1159,11 +626,10 @@ class TargetSelectionTest {
                         compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
                     }
                     waitForControls()
-                    click(R.string.target)
-                    click(R.string.select_whole_application)
-                    waitForText(context.getString(R.string.application_search))
+                    click(R.string.applications)
+                    waitForText(draft.title)
                     val search = compose.onNode(hasSetTextAction())
-                    search.performTextReplacement("Edit")
+                    search.performTextReplacement("Dra")
                     compose.onNode(hasContentDescription(context.getString(R.string.connection_menu))).performClick()
                     click(R.string.launch_application)
                     if (cancelAt == null) {
@@ -1175,9 +641,11 @@ class TargetSelectionTest {
                     } else assertTrue(waitingForBack.await(15, TimeUnit.SECONDS))
                     compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
                     backSent.countDown()
-                    waitForText(app.name)
-                    search.assertTextContains("Edit")
-                    compose.onNodeWithText(app.name).performClick()
+                    waitForText(draft.title)
+                    if (cancelAt != null) search.assertTextContains("Dra")
+                    compose.onNode(hasContentDescription(context.getString(R.string.window_action_title, draft.application, draft.title)))
+                        .performClick()
+                    click(R.string.show_application_windows)
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
@@ -1389,16 +857,14 @@ class TargetSelectionTest {
                                     compose.onAllNodes(status).fetchSemanticsNodes().isNotEmpty()
                                 }
                                 compose.onNodeWithText(context.getString(R.string.keyboard)).assertDoesNotExist()
-                                compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                                 compose.waitUntil(15_000) { compose.onAllNodes(hasText(visible.title)).fetchSemanticsNodes().isNotEmpty() }
                             } else {
-                                compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                                compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+                                compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                                 compose.waitUntil(15_000) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
                             }
                         }
-                        compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     }
                     if (retryAfterBackground) {
                         val controls = hasText(context.getString(R.string.keyboard)) and isEnabled()
@@ -1457,10 +923,10 @@ class TargetSelectionTest {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
-                    val search = hasText(context.getString(R.string.window_search))
+                    val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(35_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.first_frame_unavailable)).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     waitForControls()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
@@ -1479,8 +945,6 @@ class TargetSelectionTest {
     @Test fun returningDoesNotRestartSharingStoppedOnMac() = resumeSharing(recreate = false, denied = true)
     @Test fun canResumeAfterActivityRecreation() = resumeSharing(recreate = true)
     @Test fun canRetryAfterFailedResume() = resumeSharing(recreate = false, failFirstAttempt = true)
-    @Test fun canResumeAfterLeavingWithDisplayPickerOpen() = resumeSharing(recreate = false, picker = TargetOption.DISPLAY)
-    @Test fun canResumeAfterRecreationWithApplicationPickerOpen() = resumeSharing(recreate = true, picker = TargetOption.APPLICATIONS)
 
     @Test fun canResumeTheSelectedWindowBeforeTheFirstFrame() {
         val device = UUID.randomUUID()
@@ -1549,7 +1013,7 @@ class TargetSelectionTest {
         }
     }
 
-    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false, picker: TargetOption? = null,
+    private fun resumeSharing(recreate: Boolean, failFirstAttempt: Boolean = false,
                               denied: Boolean = false, keyboardOpen: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
@@ -1569,17 +1033,6 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device) { sharingID = it }.use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
-                            when (picker) {
-                                TargetOption.DISPLAY -> {
-                                    assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                                    sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                                }
-                                TargetOption.APPLICATIONS -> {
-                                    assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                                    sendSignal(socket, SignalMessage.Applications(0, emptyList()))
-                                }
-                                else -> Unit
-                            }
                             assertEquals(-1, socket.inputStream.read())
                             disconnected.countDown()
                         }
@@ -1611,20 +1064,6 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     waitForControls()
-                    if (picker != null) {
-                        fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                        click(R.string.target)
-                        val label = if (picker == TargetOption.DISPLAY) {
-                            click(R.string.select_screen)
-                            context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                        } else {
-                            click(R.string.select_whole_application)
-                            context.getString(R.string.application_search)
-                        }
-                        val visible = hasText(label)
-                        compose.waitUntil(15_000) { compose.onAllNodes(visible).fetchSemanticsNodes().isNotEmpty() }
-                        compose.onNode(visible).assertIsDisplayed()
-                    }
                     if (keyboardOpen) {
                         openKeyboard(scenario)
                         scenario.onActivity { assertTrue(it.moveTaskToBack(true)) }
@@ -1853,11 +1292,11 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                        sendSignal(socket, SignalMessage.Applications(0, listOf(ApplicationInfo(49, "Other App"), app)))
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(title = newTitle))))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextRequest(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
-                            sendSignal(socket, SignalMessage.WindowTitle(window.id, newTitle))
+                            sendSignal(socket, SignalMessage.WindowTitle(window.id, "Later document"))
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
                         }
@@ -1874,11 +1313,14 @@ class TargetSelectionTest {
                     compose.waitUntil(10_000) { compose.onAllNodes(hasText(newTitle)).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(window.title).assertDoesNotExist()
                     compose.onNodeWithText(newTitle).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).assertIsDisplayed()
-                    compose.onNodeWithText(context.getString(R.string.show_current_application)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    val actions = hasContentDescription(context.getString(R.string.window_action_title, app.name, newTitle))
+                    compose.waitUntil(15_000) { compose.onAllNodes(actions).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNode(actions).performClick()
+                    compose.onNodeWithText(context.getString(R.string.show_application_windows)).performClick()
                     waitForControls()
-                    compose.onNodeWithText(newTitle).assertDoesNotExist()
+                    compose.onNodeWithText(app.name).assertIsDisplayed()
+                    compose.onNodeWithText("Later document").assertDoesNotExist()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
                         .performTouchInput { click(center) }
                     task.get(15, TimeUnit.SECONDS)
@@ -1965,7 +1407,7 @@ class TargetSelectionTest {
         }
     }
 
-    private fun reconnectDuringDisplaySwitch(afterStop: Boolean) {
+    private fun reconnectDuringDisplaySwitch() {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
@@ -1981,13 +1423,12 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            if (afterStop) sendSignal(socket, SignalMessage.MediaStopped)
-                            else socket.close()
+                            sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        if (afterStop) respondWithSelectedDisplay(socket)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.StartDisplayControl(display.id), answerDisplays(socket, listOf(display)))
                     }
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
@@ -2003,11 +1444,8 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
-                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(name).performClick()
+                    compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    chooseDisplay()
                     waitForControls()
                     compose.onNodeWithText(display.name).assertIsDisplayed()
                     compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
@@ -2023,7 +1461,7 @@ class TargetSelectionTest {
     }
 
     private fun respondWithSelectedDisplay(socket: SSLSocket) {
-        assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+        assertEquals(SignalMessage.ListDisplays, receiveRawSignal(socket))
         sendSignal(socket, SignalMessage.Displays(listOf(display)))
         assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
     }
@@ -2142,10 +1580,9 @@ class TargetSelectionTest {
                             if (task.isDone) task.get()
                             error("The clipboard request did not reach the host")
                         }
-                        compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                        compose.onNodeWithText(context.getString(R.string.select_window)).performClick()
+                        compose.onNodeWithText(context.getString(R.string.applications)).performClick()
                     }
-                    val search = hasText(context.getString(R.string.window_search))
+                    val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) {
                         if (task.isDone) task.get()
                         compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty()
@@ -2154,7 +1591,7 @@ class TargetSelectionTest {
                         val contents = activity.getSystemService(ClipboardManager::class.java).primaryClip
                         assertEquals(initial, contents?.getItemAt(0)?.text?.toString())
                     }
-                    compose.onNodeWithText(context.getString(R.string.open_desktop)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     waitForControls()
                     if (!automatic) {
                         requestClipboard()
@@ -2193,13 +1630,7 @@ class TargetSelectionTest {
     @Test fun recreatingThePickerAfterCaptureFailureKeepsTheUnconfirmedTextWarning() =
         recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, TextLossAction.RECREATE_PICKER)
 
-    @Test fun disconnectingInTheApplicationPickerKeepsTheOriginalWindowAndTextWarning() =
-        recoverAfterUnconfirmedText(null, R.string.text_delivery_unconfirmed, TextLossAction.PICK_APPLICATION)
-
-    @Test fun captureFailureInTheApplicationPickerShowsTheTextWarningBeforeAnotherSelection() =
-        recoverAfterUnconfirmedText(SignalMessage.CaptureFailed, R.string.capture_failed_text_unconfirmed, TextLossAction.PICK_APPLICATION)
-
-    private enum class TextLossAction { NONE, RELOAD_CATALOG, RECREATE_PICKER, PICK_APPLICATION }
+    private enum class TextLossAction { NONE, RELOAD_CATALOG, RECREATE_PICKER }
 
     private fun recoverAfterUnconfirmedText(failure: SignalMessage?, notice: Int, action: TextLossAction = TextLossAction.NONE) {
         val device = UUID.randomUUID()
@@ -2235,10 +1666,6 @@ class TargetSelectionTest {
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val text = TestHost.read<KeyboardText>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals("元の入力", text.text)
-                            if (action == TextLossAction.PICK_APPLICATION) {
-                                assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                                if (failure != null) sendSignal(socket, SignalMessage.Applications(0, emptyList()))
-                            }
                             if (failure == null) {
                                 socket.close()
                                 return@streamTestVideo
@@ -2296,7 +1723,6 @@ class TargetSelectionTest {
                     }
                     open(original)
                     type("元の入力")
-                    if (action == TextLossAction.PICK_APPLICATION) openApplicationList()
                     val warning = context.getString(notice)
                     val status = if (action == TextLossAction.RELOAD_CATALOG) context.getString(R.string.capture_catalog_unavailable) else warning
                     compose.waitUntil(15_000) {
@@ -2356,12 +1782,12 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
                             assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        respondWithSelectedDisplay(socket)
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, emptyList()))
+                        assertEquals(SignalMessage.StartDisplayControl(display.id), answerDisplays(socket, listOf(display)))
                         streamTestVideo(socket, codec = "VP8") {
                             assertTrue(change.await(25, TimeUnit.SECONDS))
                             sendSignal(socket, if (removed) SignalMessage.TargetUnavailable else SignalMessage.CaptureChanged)
@@ -2377,7 +1803,7 @@ class TargetSelectionTest {
                             sendSignal(socket, SignalMessage.WindowsWatchStopped)
                             assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         } else {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            assertEquals(SignalMessage.ListDisplays, receiveRawSignal(socket))
                             sendSignal(socket, SignalMessage.Displays(listOf(rotated)))
                             assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
                         }
@@ -2394,16 +1820,13 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use {
                     waitForControls()
-                    compose.onNodeWithText(context.getString(R.string.target)).performClick()
-                    compose.onNodeWithText(context.getString(R.string.select_screen)).performClick()
-                    val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                    compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText(name).performClick()
+                    compose.onNodeWithText(context.getString(R.string.applications)).performClick()
+                    chooseDisplay()
                     waitForControls()
                     change.countDown()
-                    val label = if (removed) context.getString(R.string.open_desktop) else display.name
+                    val label = if (removed) context.getString(R.string.whole_screen) else display.name
                     if (removed) {
-                        val search = hasText(context.getString(R.string.window_search))
+                        val search = hasText(context.getString(R.string.application_search))
                         compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNodeWithText(label).performClick()
                     }
@@ -2433,6 +1856,7 @@ class TargetSelectionTest {
         val executor = Executors.newSingleThreadExecutor()
         val drop = CountDownLatch(1)
         val zoomedTapReceived = CountDownLatch(1)
+        val appWindow = WindowInfo(7, 320, 240, app.name, "Document", true, app.id)
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -2444,32 +1868,14 @@ class TargetSelectionTest {
                     server.acceptAuthenticated(device).use { socket ->
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
                         streamTestVideo(socket) {
-                            if (displayTarget) {
-                                repeat(2) { attempt ->
-                                    assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                                    sendSignal(socket, SignalMessage.Displays(if (attempt == 0) emptyList() else listOf(display)))
-                                }
-                            } else {
-                                assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                                sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
-                            }
-                            assertEquals(SignalMessage.StopMedia, receiveWithoutApplicationIcons(socket))
+                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
                             sendSignal(socket, SignalMessage.MediaStopped)
                         }
-                        if (displayTarget) {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Displays(listOf(display)))
-                            assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
-                        } else {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
-                            var message = receiveSignal(socket)
-                            if (message == SignalMessage.ApplicationIcon(app.id)) {
-                                sendSignal(socket, SignalMessage.ApplicationIconResult(app.id, ByteArray(0)))
-                                message = receiveSignal(socket)
-                            }
-                            assertEquals(SignalMessage.StartApplicationControl(app.id), message)
-                        }
+                        assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
+                        sendSignal(socket, SignalMessage.Windows(0, listOf(appWindow)))
+                        val start = answerDisplays(socket, listOf(display))
+                        if (displayTarget) assertEquals(SignalMessage.StartDisplayControl(display.id), start)
+                        else assertEquals(SignalMessage.StartApplicationControl(app.id), start)
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val point = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
@@ -2482,7 +1888,7 @@ class TargetSelectionTest {
                         assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
                         sendSignal(socket, SignalMessage.ResumeAllowed)
                         if (displayTarget) {
-                            assertEquals(SignalMessage.ListDisplays, receiveSignal(socket))
+                            assertEquals(SignalMessage.ListDisplays, receiveRawSignal(socket))
                             sendSignal(socket, SignalMessage.Displays(if (removal == Removal.BEFORE_LIST) emptyList() else listOf(display)))
                             if (removal != Removal.BEFORE_LIST) {
                                 assertEquals(SignalMessage.StartDisplayControl(display.id), receiveSignal(socket))
@@ -2520,28 +1926,13 @@ class TargetSelectionTest {
                     .putExtra(VideoActivity.HOST_ID, host.id).putExtra(VideoActivity.CONTROL_MODE, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performClick()
-                    fun choices() {
-                        click(R.string.target)
-                        click(if (displayTarget) R.string.select_screen else R.string.select_whole_application)
-                    }
                     waitForControls()
-                    choices()
-                    if (displayTarget) {
-                        val name = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-                        fun waitForDisplay() = compose.waitUntil(10_000) {
-                            compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty()
-                        }
-                        compose.waitUntil(10_000) {
-                            compose.onAllNodes(hasText(context.getString(R.string.no_available_screens))).fetchSemanticsNodes().isNotEmpty()
-                        }
-                        click(R.string.cancel)
-                        waitForControls()
-                        choices()
-                        waitForDisplay()
-                        compose.onNodeWithText(name).performClick()
-                    } else {
-                        compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.name)).fetchSemanticsNodes().isNotEmpty() }
-                        compose.onNodeWithText(app.name).performClick()
+                    click(R.string.applications)
+                    if (displayTarget) chooseDisplay() else {
+                        val actions = hasContentDescription(context.getString(R.string.window_action_title, app.name, appWindow.title))
+                        compose.waitUntil(15_000) { compose.onAllNodes(actions).fetchSemanticsNodes().isNotEmpty() }
+                        compose.onNode(actions).performClick()
+                        click(R.string.show_application_windows)
                     }
                     waitForControls()
                     val video = compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
@@ -2561,8 +1952,8 @@ class TargetSelectionTest {
                     tapVideo()
                     assertTrue(zoomedTapReceived.await(10, TimeUnit.SECONDS))
                     drop.countDown()
-                    val desktop = context.getString(R.string.open_desktop)
-                    compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.window_search))).fetchSemanticsNodes().isNotEmpty() }
+                    val desktop = context.getString(R.string.whole_screen)
+                    compose.waitUntil(30_000) { compose.onAllNodes(hasText(context.getString(R.string.application_search))).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(desktop).assertIsDisplayed().performClick()
                     waitForControls()
                     tapVideo()
@@ -2676,13 +2067,6 @@ class TargetSelectionTest {
         }
     }
 
-    private fun openApplicationList() {
-        val changeTarget = hasText(context.getString(R.string.target)) and isEnabled()
-        compose.waitUntil(5_000) { compose.onAllNodes(changeTarget).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(changeTarget).performClick()
-        compose.onNodeWithText(context.getString(R.string.select_whole_application)).performClick()
-    }
-
     private fun openKeyboard(scenario: ActivityScenario<VideoActivity>) {
         compose.onNode(hasText(context.getString(R.string.keyboard)) and isEnabled()).performClick()
         compose.waitUntil(5_000) {
@@ -2698,12 +2082,34 @@ class TargetSelectionTest {
         compose.waitUntil(30_000) { compose.onAllNodes(keyboard).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun receiveWithoutApplicationIcons(socket: SSLSocket): SignalMessage {
-        var request = receiveSignal(socket)
-        while (request is SignalMessage.ApplicationIcon) {
-            sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
-            request = receiveSignal(socket)
-        }
-        return request
+    private fun chooseDisplay() {
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText(display.name)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(display.name).performClick()
     }
+
+    private fun answerDisplays(socket: SSLSocket, displays: List<DisplayInfo>): SignalMessage {
+        while (true) {
+            when (val request = receiveRawSignal(socket)) {
+                SignalMessage.ListDisplays -> sendSignal(socket, SignalMessage.Displays(displays))
+                SignalMessage.WatchWindows -> sendSignal(socket, SignalMessage.WindowsWatching)
+                SignalMessage.StopWatchingWindows -> sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                is SignalMessage.ApplicationIcon -> sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
+                else -> return request
+            }
+        }
+    }
+
+    private fun nextRequest(socket: SSLSocket): SignalMessage {
+        while (true) {
+            when (val request = receiveSignal(socket)) {
+                SignalMessage.WatchWindows -> sendSignal(socket, SignalMessage.WindowsWatching)
+                SignalMessage.StopWatchingWindows -> sendSignal(socket, SignalMessage.WindowsWatchStopped)
+                is SignalMessage.ApplicationIcon -> sendSignal(socket, SignalMessage.ApplicationIconResult(request.id, ByteArray(0)))
+                is SignalMessage.LaunchableApplicationIcon ->
+                    sendSignal(socket, SignalMessage.LaunchableApplicationIconResult(request.id, ByteArray(0)))
+                else -> return request
+            }
+        }
+    }
+
 }

@@ -94,7 +94,7 @@ class VideoActivityRotationTest {
                     .putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(intent).use { scenario ->
                     compose.withRestoredOrientation {
-                        val desktop = hasText(context.getString(R.string.open_desktop))
+                        val desktop = hasText(context.getString(R.string.whole_screen))
                         compose.waitUntil(10_000) { compose.onAllNodes(desktop).fetchSemanticsNodes().isNotEmpty() }
                         compose.onNode(desktop).performClick()
                         val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
@@ -130,7 +130,7 @@ class VideoActivityRotationTest {
         val before = findVisibleMark(scenario, video)
         openKeyboard(scenario, video)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val apps = compose.onNodeWithText(context.getString(R.string.target)).fetchSemanticsNode().boundsInWindow
+        val apps = compose.onNodeWithText(context.getString(R.string.applications)).fetchSemanticsNode().boundsInWindow
         assertTrue(apps.top >= video.fetchSemanticsNode().boundsInWindow.bottom)
         assertEquals(before.width, findVisibleMark(scenario, video).width, 3f)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -163,7 +163,7 @@ class VideoActivityRotationTest {
         instrumentation.uiAutomation.waitForIdle(500, 5_000)
         compose.onNodeWithText("Esc").assertIsDisplayed()
         val minimumSize = 48f * context.resources.displayMetrics.density
-        for (label in listOf(R.string.back, R.string.target, R.string.keyboard, R.string.trackpad, R.string.more)) {
+        for (label in listOf(R.string.back, R.string.applications, R.string.keyboard, R.string.trackpad, R.string.more)) {
             val description = context.getString(label)
             val button = compose.onNode((hasText(description) or hasContentDescription(description)) and hasClickAction())
             button.assertIsDisplayed()

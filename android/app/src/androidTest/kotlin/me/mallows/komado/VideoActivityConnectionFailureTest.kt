@@ -80,7 +80,7 @@ class VideoActivityConnectionFailureTest {
                     }
                 }
                 ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use { scenario ->
-                    val picker = hasText(context.getString(R.string.window_search))
+                    val picker = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     result.get(15, TimeUnit.SECONDS)
@@ -178,7 +178,7 @@ class VideoActivityConnectionFailureTest {
                     }
                 }
                 ActivityScenario.launch<VideoActivity>(intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)).use {
-                    val picker = hasText(context.getString(R.string.window_search))
+                    val picker = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     val rejected = hasText(context.getString(R.string.host_certificate_untrusted))
@@ -259,7 +259,7 @@ class VideoActivityConnectionFailureTest {
         val authenticating = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val reopened = CountDownLatch(1)
-        val picker = hasText(context.getString(R.string.window_search))
+        val picker = hasText(context.getString(R.string.application_search))
         TestTlsServer().use { server ->
             val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
             val pairing = host.pairing
@@ -428,7 +428,7 @@ class VideoActivityConnectionFailureTest {
                     }
                     compose.onNodeWithText(context.getString(R.string.resume_sharing)).assertDoesNotExist()
                     compose.onNodeWithText(context.getString(R.string.retry_application_selection)).performClick()
-                    val desktop = hasText(context.getString(R.string.open_desktop)) and hasClickAction()
+                    val desktop = hasText(context.getString(R.string.whole_screen)) and hasClickAction()
                     compose.waitUntil(15_000) { compose.onAllNodes(desktop).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNode(desktop).performClick()
                     val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
@@ -561,7 +561,7 @@ class VideoActivityConnectionFailureTest {
                 }
                 val picker = intent(host).putExtra(VideoActivity.CHOOSE_APPLICATION, true)
                 ActivityScenario.launch<VideoActivity>(picker).use {
-                    val search = hasText(context.getString(R.string.window_search))
+                    val search = hasText(context.getString(R.string.application_search))
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     disconnect.countDown()
                     val notice = hasText(context.getString(if (needsPermission) R.string.local_network_connection_failed else R.string.reconnect_waiting))
@@ -574,78 +574,6 @@ class VideoActivityConnectionFailureTest {
                     compose.onNodeWithText(context.getString(R.string.retry_connection)).assertIsDisplayed()
                     compose.onNodeWithText(context.getString(R.string.screen_reconnecting)).assertDoesNotExist()
                     request.get(10, TimeUnit.SECONDS)
-                }
-            } finally {
-                disconnect.countDown()
-                executor.shutdownNow()
-                store.snapshot().hosts.firstOrNull { it.id == host.id }?.let(store::remove)
-                key.delete()
-            }
-        }
-    }
-
-    @Test fun retryAfterLosingConnectionInApplicationPickerResumesSharing() {
-        val needsPermission = context.needsLocalNetworkPermission()
-        val executor = Executors.newSingleThreadExecutor()
-        val disconnect = CountDownLatch(1)
-        TestTlsServer().use { server ->
-            val host = host(server.listener.localPort, server.fingerprint.joinToString("") { "%02X".format(it) })
-            val pairing = host.pairing
-            val key = DeviceSigningKey(pairing.keyAlias)
-            val device = UUID.fromString(pairing.deviceID)
-            key.getOrCreatePublicKeyDER()
-            assertTrue(store.add(host))
-            try {
-                val request = executor.submit {
-                    server.acceptAuthenticated(device).use { socket ->
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") {
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
-                            assertTrue(disconnect.await(20, TimeUnit.SECONDS))
-                        }
-                    }
-                    (server.listener.accept() as SSLSocket).use { socket ->
-                        socket.soTimeout = 10_000
-                        assertEquals(device, (receiveSignal(socket) as SignalMessage.Authenticate).deviceID)
-                    }
-                    server.acceptAuthenticated(device).use { socket ->
-                        if (!needsPermission) {
-                            assertEquals(SignalMessage.ResumeCheck, receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.ResumeAllowed)
-                            assertEquals(SignalMessage.ListApplications(0), receiveSignal(socket))
-                            sendSignal(socket, SignalMessage.Applications(0, emptyList()))
-                        }
-                        assertEquals(SignalMessage.StartControl, receiveSignal(socket))
-                        streamTestVideo(socket, codec = "VP8") { channel ->
-                            assertEquals(1L, TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS)).captureRevision)
-                        }
-                    }
-                }
-                ActivityScenario.launch<VideoActivity>(intent(host)).use {
-                    fun waitFor(node: SemanticsMatcher) {
-                        compose.waitUntil(20_000) {
-                            request.isDone || runCatching { compose.onAllNodes(node).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
-                        }
-                        if (request.isDone) request.get()
-                    }
-                    fun click(label: Int) = compose.onNodeWithText(context.getString(label)).performClick()
-                    val keyboard = hasText(context.getString(R.string.keyboard)) and isEnabled()
-                    waitFor(keyboard)
-                    click(R.string.target)
-                    click(R.string.select_whole_application)
-                    waitFor(hasText(context.getString(R.string.application_search)))
-                    disconnect.countDown()
-                    waitFor(hasText(context.getString(if (needsPermission) R.string.local_network_connection_failed else R.string.reconnect_waiting)))
-                    click(R.string.retry_connection)
-                    if (!needsPermission) {
-                        waitFor(hasText(context.getString(R.string.application_search)))
-                        compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                    }
-                    waitFor(keyboard)
-                    compose.onNode(hasContentDescription(context.getString(R.string.control_tap), substring = true))
-                        .performTouchInput { click(center) }
-                    request.get(15, TimeUnit.SECONDS)
                 }
             } finally {
                 disconnect.countDown()

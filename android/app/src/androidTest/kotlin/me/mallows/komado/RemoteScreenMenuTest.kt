@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import me.mallows.komado.protocol.DisplayInfo
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,21 +29,11 @@ class RemoteScreenMenuTest {
         trackpadEnabled = true
     }
     private val events = mutableListOf<String>()
-    private val display = DisplayInfo(1, 1920, 1080, "Built-in")
 
     private fun show() {
         val actions = RemoteScreenActions(
             back = {}, close = {}, recover = {}, keyboard = {}, trackpad = {},
-            target = { state.choosingTarget = true },
-            chooseTarget = { option ->
-                events.add("target:$option")
-                state.choosingTarget = false
-                if (option == TargetOption.DISPLAY) state.displayPicker = DisplayPicker.Ready(listOf(display))
-            },
-            dismissTarget = { events.add("dismissTarget"); state.choosingTarget = false },
-            chooseDisplay = { events.add("display:${it.id}"); state.displayPicker = null },
-            reloadDisplays = {},
-            dismissDisplays = { events.add("dismissDisplays"); state.displayPicker = null },
+            applications = { events.add("applications") },
             sendClipboard = {}, receiveClipboard = {}, automaticClipboard = {}, resizeWindow = {},
             zoom = { events.add("zoom:$it") },
             fullscreen = {}, statistics = {}, dismissStatistics = {},
@@ -70,22 +59,10 @@ class RemoteScreenMenuTest {
         compose.runOnIdle { assertEquals(listOf("zoom:1", "zoom:0", "zoom:-1"), events) }
     }
 
-    @Test fun choosingAScreenContinuesInTheSameDialog() {
+    @Test fun theApplicationsButtonReturnsToTheList() {
         show()
-        text(R.string.target).performClick()
-        text(R.string.change_target).assertIsDisplayed()
-        text(R.string.select_screen).performClick()
-        val option = context.getString(R.string.screen_option, 1, display.name, display.width, display.height)
-        compose.onNodeWithText(option).assertIsDisplayed()
-        text(R.string.select_screen).assertIsDisplayed()
-        text(R.string.cancel).performClick()
-        text(R.string.select_screen).assertDoesNotExist()
-        text(R.string.target).performClick()
-        text(R.string.select_screen).performClick()
-        compose.onNodeWithText(option).performClick()
-        compose.runOnIdle {
-            assertEquals(listOf("target:DISPLAY", "dismissDisplays", "target:DISPLAY", "display:1"), events)
-        }
+        text(R.string.applications).performClick()
+        compose.runOnIdle { assertEquals(listOf("applications"), events) }
     }
 
     @Test fun trackpadSensitivityCanReturnToTheStandardValues() {

@@ -61,12 +61,23 @@ internal class TestTlsServer(bindAddress: InetAddress = InetAddress.getByName("1
     }
 }
 
+// 一覧を表示するたびに届く画面の一覧の問い合わせは、画面を確かめるテスト以外では取得できないと答えて読み飛ばす。
+// このとき一覧には「画面全体」だけが出て、選ぶとメインの画面を共有する。
 internal fun receiveSignal(socket: SSLSocket): SignalMessage {
+    while (true) {
+        val message = receiveRawSignal(socket)
+        if (message != SignalMessage.ListDisplays) return message
+        sendSignal(socket, SignalMessage.CatalogUnavailable)
+    }
+}
+
+internal fun receiveRawSignal(socket: SSLSocket): SignalMessage {
     val input = DataInputStream(socket.inputStream)
     val length = input.readInt()
     require(length in 1..SignalFrame.MAXIMUM_PAYLOAD)
     return SignalMessageCodec.decode(ByteArray(length).also { input.readFully(it) })
 }
+
 
 internal fun sendSignal(socket: SSLSocket, message: SignalMessage) {
     socket.outputStream.write(SignalFrame.encode(SignalMessageCodec.encode(message)))

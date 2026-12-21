@@ -85,18 +85,13 @@ internal fun ConnectingScreen(hostName: String, status: Int, onBack: () -> Unit)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ApplicationSelectionScreen(
-    hostName: String,
     applications: List<ApplicationInfo>?,
     icons: Map<Long, Bitmap>,
     loading: Boolean,
-    launchable: Boolean,
-    canLaunch: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onLaunch: () -> Unit,
-    onDesktop: () -> Unit,
     onApplication: (ApplicationInfo) -> Unit,
     onIcon: (ApplicationInfo) -> Unit,
     gridState: LazyGridState = rememberLazyGridState(),
@@ -107,12 +102,11 @@ internal fun ApplicationSelectionScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     var menuExpanded by remember { mutableStateOf(false) }
     val menu: @Composable () -> Unit = {
-        SelectionMenu(enabled = !loading, expanded = menuExpanded, onExpandedChange = { menuExpanded = it }, onRefresh = onRefresh, onLaunch = onLaunch.takeIf { canLaunch && !launchable },
-            onDesktop = onDesktop.takeIf { condensed && !launchable })
+        SelectionMenu(enabled = !loading, expanded = menuExpanded, onExpandedChange = { menuExpanded = it }, onRefresh = onRefresh, onLaunch = null)
     }
     val visible = applications.orEmpty().filter { it.name.contains(query.trim(), ignoreCase = true) }
     Scaffold(snackbarHost = { ScreenMessageHost() }, topBar = {
-        if (!condensed) TopAppBar(title = { Text(if (launchable) stringResource(R.string.launch_picker_title) else hostName) },
+        if (!condensed) TopAppBar(title = { Text(stringResource(R.string.launch_picker_title)) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
@@ -140,17 +134,7 @@ internal fun ApplicationSelectionScreen(
                 if (condensed && !shortLandscape) item(key = "navigation", span = { GridItemSpan(maxLineSpan) }) {
                     SelectionNavigation(onBack, menu)
                 }
-                if (!launchable && !shortLandscape && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(8.dp)) {}
-                        Text(stringResource(R.string.host_connected), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
                 if (!shortLandscape) item(span = { GridItemSpan(maxLineSpan) }) { search() }
-                if (!launchable && !shortLandscape && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(stringResource(R.string.applications), style = MaterialTheme.typography.titleMedium)
-                }
                 if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (applications == null && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
@@ -190,17 +174,6 @@ internal fun ApplicationSelectionScreen(
                         }
                     }
                 }
-                if (!launchable && !condensed) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        TextButton(onClick = onDesktop, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(painterResource(R.drawable.ic_computer), contentDescription = null)
-                                Text(stringResource(R.string.open_desktop))
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -218,8 +191,8 @@ internal fun SelectionNavigation(onBack: () -> Unit, menu: @Composable () -> Uni
 
 @Composable
 internal fun SelectionMenu(enabled: Boolean, expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
-                           onLaunch: (() -> Unit)?, onDesktop: (() -> Unit)?, onRefresh: (() -> Unit)? = null) {
-    if (onLaunch == null && onDesktop == null && onRefresh == null) return
+                           onLaunch: (() -> Unit)?, onRefresh: (() -> Unit)? = null) {
+    if (onLaunch == null && onRefresh == null) return
     Box {
         IconButton(onClick = { onExpandedChange(true) }, enabled = enabled) {
             Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.connection_menu))
@@ -232,10 +205,6 @@ internal fun SelectionMenu(enabled: Boolean, expanded: Boolean, onExpandedChange
             if (onLaunch != null) DropdownMenuItem(text = { Text(stringResource(R.string.launch_application)) }, onClick = {
                 onExpandedChange(false)
                 onLaunch()
-            })
-            if (onDesktop != null) DropdownMenuItem(text = { Text(stringResource(R.string.open_desktop)) }, onClick = {
-                onExpandedChange(false)
-                onDesktop()
             })
         }
     }

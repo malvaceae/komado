@@ -15,7 +15,7 @@ internal sealed interface ShareTarget
 
 internal sealed interface Picker : ShareTarget {
     data class Windows(val notice: Int? = null, val failedWindow: WindowInfo? = null) : Picker
-    class Applications(val returnTo: ShareTarget, val returnSize: WindowSize? = null) : Picker {
+    class Applications(val returnTo: Windows) : Picker {
         var query by mutableStateOf("")
         // 共有画面へ移ると一覧の画面を作り直すため、スクロール位置を選択先と一緒に持つ。
         val grid = LazyGridState()
@@ -36,14 +36,12 @@ internal data class TargetState(val target: ShareTarget, val size: WindowSize?, 
     val resumableSelection: Selection?
         get() {
             if (returnToApps) return null
-            var source = target
-            while (source is Picker.Applications) source = source.returnTo
-            return source as? Selection
+            return target as? Selection
         }
 
-    fun afterDisconnect(applications: Picker.Applications?, pendingCapture: ShareTarget?, unconfirmedText: Boolean): TargetState? {
-        val next = applications ?: pendingCapture ?: if (returnToApps) Picker.Windows() else target
-        if (unconfirmedText && (next is Selection || applications != null)) return null
+    fun afterDisconnect(pendingCapture: ShareTarget?, unconfirmedText: Boolean): TargetState? {
+        val next = pendingCapture ?: if (returnToApps) Picker.Windows() else target
+        if (unconfirmedText && next is Selection) return null
         val nextSize = if (next is Selection && next == target) size else null
         return TargetState(next, nextSize, TargetPhase.RECONNECTING)
     }
