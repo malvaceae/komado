@@ -49,7 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -166,7 +166,7 @@ class PairingScannerActivity : ComponentActivity() {
     @Composable
     private fun CameraPreview(modifier: Modifier) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Box(Modifier.padding(12.dp).aspectRatio(1f).clipToBounds()) {
+            Box(Modifier.padding(12.dp).aspectRatio(1f).clip(RoundedCornerShape(16.dp))) {
                 AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
                 if (status == R.string.scan_pairing_instruction) {
                     Box(Modifier.matchParentSize().border(2.dp, Color.White, RoundedCornerShape(16.dp)))
