@@ -19,9 +19,9 @@ version="$mac_version"
 
 # 未署名のAPKは端末に入れられないため、署名の設定がなければビルドを始めない。
 gradle_properties="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-for name in KOMADO_RELEASE_STORE_FILE KOMADO_RELEASE_STORE_PASSWORD KOMADO_RELEASE_KEY_ALIAS KOMADO_RELEASE_KEY_PASSWORD; do
-    if [[ -z "${!name:-}" ]] && ! grep -q "^$name=." "$gradle_properties" 2>/dev/null; then
-        printf '%s is not set in the environment or %s\n' "$name" "$gradle_properties" >&2
+for name in komado.release.storeFile komado.release.keyAlias komado.release.storePassword; do
+    if ! grep -q "^$name=." "$gradle_properties" 2>/dev/null; then
+        printf '%s is not set in %s\n' "$name" "$gradle_properties" >&2
         exit 1
     fi
 done

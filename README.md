@@ -72,7 +72,13 @@ mainへのpushとプルリクエストでは、GitHub Actions (`.github/workflow
 
 - Mac版はApple SiliconとIntelに対応し、標準ではアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
 - Android版はARM64・ARM32・x86_64を含み、R8で縮小します。Google Play向けには `./android/gradlew -p android :app:bundleRelease` で `android/app/build/outputs/bundle/release/app-release.aab` を作成します。
-- Androidのリリース版に署名するには、`KOMADO_RELEASE_STORE_FILE`、`KOMADO_RELEASE_STORE_PASSWORD`、`KOMADO_RELEASE_KEY_ALIAS`、`KOMADO_RELEASE_KEY_PASSWORD` を環境変数か `~/.gradle/gradle.properties` に設定します。同じ鍵で署名しないと上書きでアップデートできないため、鍵は失わないように保管し、リポジトリには置きません。
+- Androidのリリース版に署名するには、`~/.gradle/gradle.properties` に鍵の場所とパスワードを書きます。この設定はリポジトリに入れません。書かれていない場合、リリース版は署名せずにビルドします。同じ鍵で署名しないと上書きでアップデートできないため、鍵は失わないように保管します。
+
+```
+komado.release.storeFile=/path/to/komado-release.jks
+komado.release.keyAlias=komado
+komado.release.storePassword=...
+```
 - Androidの依存は `android/gradle/verification-metadata.xml` のSHA-256で検証します。依存を更新したら、`./android/gradlew -p android --write-verification-metadata sha256 --rerun-tasks :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug :app:assembleDebugAndroidTest :app:bundleRelease :app:assembleRelease` で更新し、差分を確認します。
 
 Android実機と別端末間のLAN・VPN接続は未検証です。

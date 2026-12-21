@@ -26,10 +26,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-// 署名鍵と合言葉はリポジトリに置かず、Gradleのプロパティか環境変数で渡す。
-val releaseSigning = listOf("KOMADO_RELEASE_STORE_FILE", "KOMADO_RELEASE_STORE_PASSWORD", "KOMADO_RELEASE_KEY_ALIAS", "KOMADO_RELEASE_KEY_PASSWORD")
-    .associateWith { providers.gradleProperty(it).orElse(providers.environmentVariable(it)).orNull }
-
 android {
     namespace = "me.mallows.komado"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -42,12 +38,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
+    // 鍵の場所とパスワードは `~/.gradle/gradle.properties` に書く。無ければ署名しない (CIなど)
+    val releaseStoreFile = providers.gradleProperty("komado.release.storeFile").orNull
     signingConfigs {
-        if (releaseSigning.values.all { !it.isNullOrEmpty() }) create("release") {
-            storeFile = file(releaseSigning.getValue("KOMADO_RELEASE_STORE_FILE")!!)
-            storePassword = releaseSigning.getValue("KOMADO_RELEASE_STORE_PASSWORD")
-            keyAlias = releaseSigning.getValue("KOMADO_RELEASE_KEY_ALIAS")
-            keyPassword = releaseSigning.getValue("KOMADO_RELEASE_KEY_PASSWORD")
+        if (releaseStoreFile != null) create("release") {
+            storeFile = file(releaseStoreFile)
+            storePassword = providers.gradleProperty("komado.release.storePassword").get()
+            keyAlias = providers.gradleProperty("komado.release.keyAlias").get()
+            // PKCS12の鍵は、鍵のパスワードがキーストアのパスワードと同じ
+            keyPassword = providers.gradleProperty("komado.release.keyPassword").orElse(providers.gradleProperty("komado.release.storePassword")).get()
         }
     }
     buildTypes {
