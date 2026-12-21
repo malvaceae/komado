@@ -27,6 +27,12 @@ for name in komado.release.storeFile komado.release.keyAlias komado.release.stor
 done
 command -v apksigner >/dev/null || { printf 'apksigner from Android SDK Build-Tools is required.\n' >&2; exit 1; }
 
+# 同じ証明書で署名し続けると、更新後も画面収録とアクセシビリティの許可が引き継がれる。
+identity="$(git -C "$root" config --local --get komado.developmentIdentity || true)"
+if [[ " $* " != *" --sign "* ]]; then
+    [[ -n "$identity" ]] || { printf 'Set komado.developmentIdentity or pass --sign.\n' >&2; exit 1; }
+    set -- --sign "$identity" "$@"
+fi
 "$root/macos/build-app.sh" --dmg "$@"
 "$root/android/gradlew" -p "$root/android" --quiet :app:assembleRelease
 apk="$root/android/app/build/outputs/apk/release/app-release.apk"

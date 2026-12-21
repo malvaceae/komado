@@ -70,7 +70,7 @@ mainへのpushとプルリクエストでは、GitHub Actions (`.github/workflow
 
 `build/release` に配布用の `Komado-<バージョン>.dmg` と `komado-v<バージョン>.apk` を作成し、SHA-256を表示します。MacとAndroidのバージョンが一致しないとき、追跡中のファイルに未コミットの変更があるとき、Androidの署名の設定がないときは止まります。バージョンを上げるときは、`macos/app/Info.plist` の `CFBundleShortVersionString` と `android/app/build.gradle.kts` の `versionName` をそろえ、`versionCode` を1つ増やします。引数は `macos/build-app.sh` に渡します。
 
-- Mac版はApple SiliconとIntelに対応し、標準ではアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
+- Mac版はApple SiliconとIntelに対応し、`komado.developmentIdentity` の証明書で署名します。同じ証明書で署名し続けると、更新後も画面収録とアクセシビリティの許可が引き継がれます。`--sign` で別の証明書を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
 - Android版はARM64・ARM32・x86_64を含み、R8で縮小します。Google Play向けには `./android/gradlew -p android :app:bundleRelease` で `android/app/build/outputs/bundle/release/app-release.aab` を作成します。
 - Androidのリリース版に署名するには、`~/.gradle/gradle.properties` に鍵の場所とパスワードを書きます。この設定はリポジトリに入れません。書かれていない場合、リリース版は署名せずにビルドします。同じ鍵で署名しないと上書きでアップデートできないため、鍵は失わないように保管します。
 

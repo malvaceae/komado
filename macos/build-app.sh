@@ -80,7 +80,8 @@ if [[ "$universal" == true ]]; then
     done
 fi
 sign=(--force --sign "$identity")
-if [[ "$identity" != - && "$configuration" == release ]]; then sign+=(--options runtime --timestamp); fi
+# 公証にはHardened Runtimeと時刻の記録が必要になる。自己署名の証明書ではTeam IDがなくライブラリの検証で読み込めないため付けない。
+if [[ -n "$notary_profile" ]]; then sign+=(--options runtime --timestamp); fi
 codesign "${sign[@]}" "$framework"
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
