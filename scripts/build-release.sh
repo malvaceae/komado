@@ -40,7 +40,7 @@ apksigner verify "$apk"
 
 rm -rf "$output"
 mkdir -p "$output"
-cp "$root/macos/.build/Komado.dmg" "$output/Komado-$version.dmg"
+cp "$root/macos/.build/Komado.dmg" "$output/komado-v$version.dmg"
 cp "$apk" "$output/komado-v$version.apk"
-(cd "$output" && shasum -a 256 "Komado-$version.dmg" "komado-v$version.apk")
+(cd "$output" && shasum -a 256 "komado-v$version.dmg" "komado-v$version.apk")
 printf 'Built release v%s in %s\n' "$version" "$output"
