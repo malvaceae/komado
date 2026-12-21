@@ -2,6 +2,25 @@
 
 Android端末からMacの画面を見たり操作したりするためのアプリです。デスクトップ全体を表示するほか、使いたいアプリのウインドウだけを開けます。Macと端末が互いに通信できるネットワークで使います。
 
+## インストール
+
+[Releases](https://github.com/malvaceae/komado/releases)から、MacとAndroidで同じバージョンのものを入れます。
+
+### Mac
+
+1. `Komado-<バージョン>.dmg` をダウンロードします。
+2. `.dmg` を開いて `Komado.app` をApplicationsへドラッグします。
+3. `Komado.app` を開きます。
+
+アプリはDeveloper IDで署名・公証していないため、初回はmacOSに止められます。
+
+- macOS 15以降: 一度開こうとしてから、システム設定の「プライバシーとセキュリティ」を開いて「このまま開く」を押します。
+- macOS 13・14: Finderで `Komado.app` を右クリックし、「開く」を選びます。
+
+### Android
+
+`komado-v<バージョン>.apk` を端末にダウンロードして開きます。提供元不明のアプリのインストールを求められたら、ダウンロードに使ったアプリに許可します。前のバージョンを入れている場合は、そのまま上書きでアップデートできます。
+
 ## 使い方
 
 1. Macのメニューバーから「Komadoを開く」を選びます。ツールバーのスイッチで接続の受付をオンにし、案内に従って画面収録を許可します。端末からMacを操作するには、アクセシビリティも許可します。
@@ -45,9 +64,15 @@ mainへのpushとプルリクエストでは、GitHub Actions (`.github/workflow
 
 ### リリースビルド
 
-- `./macos/build-app.sh --dmg` でApple SiliconとIntelに対応した `macos/.build/Komado-release.app` と `macos/.build/Komado.dmg` を作成します。標準はローカル用のアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
-- `./android/gradlew -p android :app:bundleRelease` でGoogle Play向けの `android/app/build/outputs/bundle/release/app-release.aab` を、`:app:assembleRelease` でARM64・ARM32・x86_64を含むAPKを作成します。リリース版はR8で縮小します。
-- Androidのリリース版に署名するには、`KOMADO_RELEASE_STORE_FILE`、`KOMADO_RELEASE_STORE_PASSWORD`、`KOMADO_RELEASE_KEY_ALIAS`、`KOMADO_RELEASE_KEY_PASSWORD` を環境変数か `~/.gradle/gradle.properties` に設定します。設定しないと `app-release-unsigned.apk` になります。署名鍵はリポジトリに置きません。
+```sh
+./scripts/build-release.sh
+```
+
+`build/release` に配布用の `Komado-<バージョン>.dmg` と `komado-v<バージョン>.apk` を作成し、SHA-256を表示します。MacとAndroidのバージョンが一致しないとき、追跡中のファイルに未コミットの変更があるとき、Androidの署名の設定がないときは止まります。バージョンを上げるときは、`macos/app/Info.plist` の `CFBundleShortVersionString` と `android/app/build.gradle.kts` の `versionName` をそろえ、`versionCode` を1つ増やします。引数は `macos/build-app.sh` に渡します。
+
+- Mac版はApple SiliconとIntelに対応し、標準ではアドホック署名です。`--sign` に署名用の証明書名を指定できます。Developer IDで署名するときは `--notarize` に `xcrun notarytool store-credentials` で保存したプロファイル名を指定すると、公証してディスクイメージとアプリに記録を付けます。ビルド番号は既定でコミット数になり、`--build-number` で指定できます。
+- Android版はARM64・ARM32・x86_64を含み、R8で縮小します。Google Play向けには `./android/gradlew -p android :app:bundleRelease` で `android/app/build/outputs/bundle/release/app-release.aab` を作成します。
+- Androidのリリース版に署名するには、`KOMADO_RELEASE_STORE_FILE`、`KOMADO_RELEASE_STORE_PASSWORD`、`KOMADO_RELEASE_KEY_ALIAS`、`KOMADO_RELEASE_KEY_PASSWORD` を環境変数か `~/.gradle/gradle.properties` に設定します。同じ鍵で署名しないと上書きでアップデートできないため、鍵は失わないように保管し、リポジトリには置きません。
 - Androidの依存は `android/gradle/verification-metadata.xml` のSHA-256で検証します。依存を更新したら、`./android/gradlew -p android --write-verification-metadata sha256 --rerun-tasks :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug :app:assembleDebugAndroidTest :app:bundleRelease :app:assembleRelease` で更新し、差分を確認します。
 
 Android実機と別端末間のLAN・VPN接続は未検証です。
