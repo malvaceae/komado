@@ -277,20 +277,19 @@ private struct HostView: View {
     }
 
     private var listeningControl: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Toggle("接続を受け付ける", isOn: model.listeningBinding)
                 .toggleStyle(.switch)
+                .controlSize(.small)
                 .labelsHidden()
                 .disabled(model.busy)
                 .help("接続を受け付ける")
-            VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
                 Text(Self.computerName).font(.headline)
-                HStack(spacing: 4) {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(model.connectionStatus)
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
+                Circle().fill(statusColor).frame(width: 7, height: 7)
+                Text(model.connectionStatus).foregroundStyle(.secondary)
             }
+            .lineLimit(1)
             .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, 6)
@@ -608,7 +607,7 @@ private struct HostView: View {
     }
 
     private var pairingSheet: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("端末を追加").font(.title2.bold())
                 Text("接続する端末のKomadoでQRコードを読み取ってください。信頼できる端末だけで読み取ってください。")
@@ -624,15 +623,15 @@ private struct HostView: View {
                     )) {
                         ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
                     }
-                    Text("このMacには接続先が複数あります。端末が接続しているネットワークのアドレスを選んでください。端末から接続できない場合は、ほかのアドレスを試してください。")
+                    Text("端末と同じネットワークのアドレスを選んでください。")
                         .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             // 状態が変わってもシートの高さが変わらないよう、QRコードの枠と期限の行を常に同じ大きさで置く。
             VStack(spacing: 10) {
                 pairingCode
-                    .frame(width: 256, height: 256)
+                    .frame(width: 200, height: 200)
                 pairingCodeCaption
                     .font(.callout).foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -780,7 +779,8 @@ private struct PermissionRow: View {
                 Text(title)
                 Text(description)
             } icon: {
-                Image(systemName: symbol)
+                // 記号ごとに幅が違うため、項目名の位置を揃える。
+                Image(systemName: symbol).frame(width: 20)
             }
         }
     }

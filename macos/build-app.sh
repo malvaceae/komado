@@ -66,6 +66,12 @@ cp "$project_dir/app/Info.plist" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$app/Contents/Info.plist"
 cp "$project_dir/app/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$binary_dir/KomadoHost" "$app/Contents/MacOS/KomadoHost"
+# SwiftPMの既定のビルドシステムはSDKの版に対応OSの下限を記録し、macOSが古いSDK向けの互換表示で描くため、実際に使ったSDKの版に直す。
+minimum_system="$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist")"
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+xcrun vtool -set-build-version macos "$minimum_system" "$sdk_version" -replace \
+    -output "$app/Contents/MacOS/KomadoHost" "$app/Contents/MacOS/KomadoHost" \
+    2> >(grep -v "code signature will be invalid" >&2)
 ditto "$binary_dir/LiveKitWebRTC.framework" "$framework"
 if [[ "$universal" == true ]]; then
     for arch in arm64 x86_64; do
