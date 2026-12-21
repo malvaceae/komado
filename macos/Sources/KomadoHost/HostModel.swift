@@ -135,7 +135,7 @@ final class HostModel: ObservableObject {
         didSet {
             if allowAudioSharing != oldValue { audioSettingRevision &+= 1 }
             if allowAudioSharing { audioSharingFailed = false }
-            else { mediaSession?.audioCapture.setEnabled(false) }
+            else { media?.session?.audioCapture.setEnabled(false) }
             updateAudioCapture()
         }
     }
@@ -178,8 +178,12 @@ final class HostModel: ObservableObject {
     private var invitationExpiry: Task<Void, Never>?
     private var invitationCleanup: Task<Void, Never>?
     private var listenerRevision: UInt64 = 0
-    private var mediaID = UUID()
-    private var mediaPreparationID: UUID?
+    private var preparingMedia: MediaShare?
+    private var media: MediaShare? {
+        didSet { observeScreenChanges() }
+    }
+    // 共有の開始と停止のたびに進め、停止後の片付けが次の共有に影響しないようにする。
+    private var mediaRevision: UInt64 = 0
     private var connectedSession: UUID? {
         didSet {
             guard oldValue != connectedSession else { return }
@@ -190,54 +194,29 @@ final class HostModel: ObservableObject {
     }
     private var windowElements: [CGWindowID: AXUIElement] = [:]
     private var mediaConnection: UUID?
-    private var mediaTarget: MediaTarget?
     private var windowResize: WindowResize?
     @Published private var pendingRestores: [CGWindowID: WindowResize] = [:]
     var hasPendingRestores: Bool { !pendingRestores.isEmpty }
 
     func retryWindowRestoration() {
         guard sessionActive, accessibilityStatus() else { return }
-        for (id, resize) in pendingRestores where id != controlWindow?.target.id {
+        for (id, resize) in pendingRestores where id != media?.controlWindow?.target.id {
             if resize.restore() != .retry { pendingRestores.removeValue(forKey: id) }
         }
     }
     private var manuallyResizedWindow: ControlWindowSnapshot?
-    private var mediaSession: HostMediaSession?
-    private var mediaGate: MediaSessionGate? {
-        didSet { observeScreenChanges() }
-    }
     private var screenMonitor: ScreenEnvironmentMonitor?
-    private var mediaTask: Task<Void, Never>?
     private var mediaCleanup: Task<Void, Never>?
     private enum AudioSource: Equatable {
         case system
         case application(processID: Int32, bundleIdentifier: String)
     }
     private var audioSource: AudioSource?
-    private var audioUpdate: Task<Void, Never>?
     private var audioSettingRevision: UInt64 = 0
-    private var capture: DisplayCapture?
-    private var captureDisplay: CaptureDisplay?
     private var selectedAppWindow: ControlWindowSnapshot?
-    private var captureInvalidated = false
-    private var applicationWindowWatch: Task<Void, Never>?
-    private var keyboardFieldWatch: Task<Void, Never>?
-    private var keyboardFocus: ConfirmedKeyboardFocus?
-    private var controlWindow: WindowControlSafety?
     private var refreshingWindow: ControlWindowSnapshot?
-    private var windowRefreshNotice: Task<Void, Never>?
-    private var controlApplication: (id: Int32, bundleIdentifier: String)?
-    private var pointerDispatcher: PointerDispatcher?
-    private var keyboardDispatcher: KeyboardDispatcher?
-    private var lastHandledControlSequence: UInt64 = 0
-    private var textBatch = KeyboardTextBatch.idle
-    private var controlTask: Task<Void, Never>?
-    // 移動のたびにウインドウ一覧とアクセシビリティを問い合わせないよう、直前に確かめた操作先を短い間だけ使う。
-    private var recentControlSurface: (id: UUID, revision: UInt64, checkedAt: ContinuousClock.Instant,
-                                       value: (ControlSurface, CaptureGeometry))?
     private static let controlSurfaceReuse: Duration = .milliseconds(100)
     private let clipboardTransfer: ClipboardTransfer
-    private var sleepActivity: IdleSleepActivity?
     private var waitingSleepActivity: IdleSleepActivity?
     private let port: NWEndpoint.Port
     private static let keepAwakeKey = "keepAwakeWhileListening"
@@ -350,7 +329,7 @@ final class HostModel: ObservableObject {
         if !preferences.audio { allowAudioSharing = false }
         if !preferences.clipboard { allowClipboardSharing = false }
         if !preferences.clipboardAutomatic { allowClipboardAutomatic = false }
-        applySharingPreferences(clipboard: mediaTarget?.isControl != false)
+        applySharingPreferences(clipboard: media?.target.isControl != false)
     }
 
     // 許可した項目だけをオンにする。表示だけの共有ではクリップボードを使わせず、ロック中は何もオンにしない。
@@ -457,11 +436,11 @@ final class HostModel: ObservableObject {
     private func stopListening() async {
         restoreListening = false
         if !listenerState.needsUserAction { listenerState = .stopped }
-        mediaPreparationID = nil
+        preparingMedia = nil
         clearResume()
-        let peer = mediaSession
+        let peer = media?.session
         peer?.audioCapture.setEnabled(false)
-        mediaSession = nil
+        media?.session = nil
         let cleanup = stopMedia()
         allowClipboardSharing = false
         let current = server
@@ -492,9 +471,9 @@ final class HostModel: ObservableObject {
     @discardableResult
     private func endDeviceConnection(_ connection: UUID, server: SignalingServer, notifying notice: SignalMessage) -> Task<Void, Never> {
         clearResume()
-        let peer = mediaSession
+        let peer = media?.session
         peer?.audioCapture.setEnabled(false)
-        mediaSession = nil
+        media?.session = nil
         let cleanup = stopMedia()
         allowClipboardSharing = false
         return Task {
@@ -679,20 +658,18 @@ final class HostModel: ObservableObject {
         case let .mediaRequested(id, device, target, resuming):
             Diagnostics.media.notice("共有を要求: \(target.diagnosticKind, privacy: .public) 再開=\(resuming, privacy: .public)")
             pausedSharing = nil
-            let preparation = UUID()
-            mediaPreparationID = preparation
-            Task { [weak self] in
-                await self?.startMedia(id: preparation, connection: id, device: device, target: target, resuming: resuming)
-            }
+            let share = MediaShare(connection: id, target: target)
+            preparingMedia = share
+            Task { [weak self] in await self?.startMedia(share, device: device, resuming: resuming) }
         case let .mediaStopRequested(id, _):
-            if connectedSession == id { mediaPreparationID = nil }
+            if connectedSession == id { preparingMedia = nil }
             Task { [weak self] in await self?.stopMediaForSwitch(connection: id) }
         case let .windowActionRequested(id, _, selection, action):
             Task { [weak self] in await self?.performWindowAction(connection: id, selection: selection, action: action) }
         case let .applicationLaunchRequested(id, _, applicationID, url):
             Task { [weak self] in await self?.launchApplication(connection: id, applicationID: applicationID, url: url) }
         case let .answer(id, _, sdp):
-            if mediaConnection == id { applyAnswer(sdp) }
+            if let share = media, share.connection == id { applyAnswer(sdp, share: share) }
         case let .disconnected(id):
             if pairingSession == id {
                 invalidateInvitation()
@@ -700,7 +677,7 @@ final class HostModel: ObservableObject {
             }
             if mediaConnection == id { stopMedia(.connectionLost) }
             if connectedSession == id {
-                mediaPreparationID = nil
+                preparingMedia = nil
                 refreshingWindow = nil
                 if let sharingID, let device = connectedDevice, device.id == resumeDeviceID,
                    sessionActive, allowClipboardSharing || allowAudioSharing {
@@ -714,7 +691,7 @@ final class HostModel: ObservableObject {
                 connectedDevice = nil
             }
         case .stopped:
-            mediaPreparationID = nil
+            preparingMedia = nil
             server = nil
             listenerState = .stopped
         }
@@ -772,26 +749,27 @@ final class HostModel: ObservableObject {
         }
     }
 
-    private func startMedia(id: UUID, connection: UUID, device: PairedDevice, target: MediaTarget, resuming: Bool) async {
+    private func startMedia(_ share: MediaShare, device: PairedDevice, resuming: Bool) async {
+        let connection = share.connection, target = share.target
         guard let server, await server.isActive(sessionID: connection), self.server === server,
-              running, mediaPreparationID == id else { return }
+              running, preparingMedia === share else { return }
         if let cleanup = mediaCleanup {
             await cleanup.value
             guard await server.isActive(sessionID: connection), self.server === server,
-                  running, mediaPreparationID == id else { return }
+                  running, preparingMedia === share else { return }
             mediaCleanup = nil
         }
         var limits = CaptureLimits(resolution: captureResolution, frameRate: captureFrameRate)
         if let currentConnection = mediaConnection {
             let reason: MediaStop
             if currentConnection == connection {
-                guard let window = controlWindow,
+                guard let current = media, let window = current.controlWindow,
                       case let .windowControl(selection, nil) = target,
                       selection.info.id == window.target.id, selection.processID == window.target.processID else {
                     await server.disconnect(sessionID: connection)
                     return
                 }
-                if let mediaSession { limits = mediaSession.requestedLimits }
+                if let session = current.session { limits = session.requestedLimits }
                 refreshingWindow = window.target
                 reason = .refreshWindow
             } else {
@@ -800,10 +778,10 @@ final class HostModel: ObservableObject {
             let cleanup = stopMedia(reason)
             await cleanup?.value
             guard await server.isActive(sessionID: connection), self.server === server,
-                  running, mediaPreparationID == id else { return }
+                  running, preparingMedia === share else { return }
             mediaCleanup = nil
         }
-        guard mediaSession == nil else { return }
+        guard media == nil else { return }
         if resuming && resumeDeviceID != device.id {
             await server.disconnect(sessionID: connection)
             return
@@ -824,25 +802,23 @@ final class HostModel: ObservableObject {
             await server.disconnect(sessionID: connection, notifying: .permissionRequired(.accessibility))
             return
         }
-        mediaID = id
-        mediaConnection = connection
         if resuming, let resized = manuallyResizedWindow,
            case let .windowControl(selection, _) = target,
            resized.id == selection.info.id, resized.processID == selection.processID {
             // サイズ変更の通知が届く前に切断すると、端末は以前の調整サイズを再送する。
-            mediaTarget = .windowControl(selection)
+            share.target = .windowControl(selection)
         } else {
             manuallyResizedWindow = nil
-            mediaTarget = target
         }
-        let route = MediaSessionGate()
+        mediaRevision &+= 1
+        mediaConnection = connection
+        media = share
         let failed: @Sendable (HostMediaSession.Failure) -> Void = { [weak self] reason in
-            Task { @MainActor [weak self] in self?.mediaFailed(id: id, reason: reason) }
+            Task { @MainActor [weak self] in self?.mediaFailed(share, reason: reason) }
         }
-        mediaGate = route
         // 通知では購読前から続くロックやユーザー切り替えを検知できない。
         guard sessionActive else {
-            stopInactiveSession(id: id)
+            stopInactiveSession(share)
             return
         }
         do {
@@ -850,49 +826,49 @@ final class HostModel: ObservableObject {
             if target.isControl {
                 let inputs = ControlInputQueue()
                 onControl = { input in inputs.push(input) }
-                controlTask = Task { [weak self] in
+                share.controlTask = Task { [weak self] in
                     while let input = await inputs.next() {
-                        guard let self, self.mediaID == id, !Task.isCancelled else { break }
-                        await self.receiveControl(input, id: id)
+                        guard let self, self.media === share, !Task.isCancelled else { break }
+                        await self.receiveControl(input, share: share)
                     }
                     inputs.finish()
                 }
             } else {
                 onControl = nil
             }
-            let session = try HostMediaSession(route: route, limits: limits,
+            let session = try HostMediaSession(route: share.gate, limits: limits,
                                                onControl: onControl, onFailure: failed)
-            mediaSession = session
+            share.session = session
             resumeDeviceID = device.id
             settings.set(device.id.uuidString, forKey: Self.resumeDeviceKey)
             await server.setResumeDeviceID(device.id)
-            guard await server.isActive(sessionID: connection), mediaID == id, self.server === server, running,
-                  mediaPreparationID == id, resumeDeviceID == device.id else { return }
-            mediaTask = Task { [weak self] in
+            guard await server.isActive(sessionID: connection), media === share, self.server === server, running,
+                  preparingMedia === share, resumeDeviceID == device.id else { return }
+            share.task = Task { [weak self] in
                 do {
                     let offer = try await session.makeOffer()
-                    guard let self, self.mediaID == id, !Task.isCancelled else { return }
+                    guard let self, self.media === share, !Task.isCancelled else { return }
                     try await server.sendOffer(offer, sessionID: connection)
                 } catch HostMediaSession.SessionError.creationFailed {
-                    self?.mediaFailed(id: id)
-                } catch { self?.mediaFailed(id: id, reason: .connection) }
+                    self?.mediaFailed(share)
+                } catch { self?.mediaFailed(share, reason: .connection) }
             }
-        } catch { mediaFailed(id: id) }
+        } catch { mediaFailed(share) }
     }
 
-    private func applyAnswer(_ sdp: String) {
-        guard let session = mediaSession, let route = mediaGate else { return }
-        let id = mediaID
+    private func applyAnswer(_ sdp: String, share: MediaShare) {
+        guard let session = share.session else { return }
+        let route = share.gate
         let onStopped: @Sendable (DisplayCapture.StopReason) -> Void = { [weak self] reason in
-            Task { @MainActor [weak self] in await self?.screenConfigurationChanged(id: id, stopped: reason) }
+            Task { @MainActor [weak self] in await self?.screenConfigurationChanged(share, stopped: reason) }
         }
-        mediaTask = Task { [weak self] in
+        share.task = Task { [weak self] in
             do {
                 try await session.applyAnswer(sdp)
                 // 接続待ちの間に閉じたウインドウを収録しないよう、接続後に対象を取り直す。
                 try await route.waitUntilConnected()
-                guard let self, self.mediaID == id, !Task.isCancelled else { return }
-                guard let target = self.mediaTarget else { throw HostMediaSession.SessionError.creationFailed }
+                guard let self, self.media === share, !Task.isCancelled else { return }
+                let target = share.target
                 let previousWindow = self.refreshingWindow
                 self.refreshingWindow = nil
                 let limits = session.captureLimits
@@ -902,7 +878,7 @@ final class HostModel: ObservableObject {
                 default: capturesDisplay = true
                 }
                 let content = try await ShareableContentQuery.content(excludingDesktopWindows: !capturesDisplay, onScreenWindowsOnly: capturesDisplay)
-                guard self.mediaID == id, !Task.isCancelled else { return }
+                guard self.media === share, !Task.isCancelled else { return }
                 let captured: DisplayCapture
                 switch target {
                 case .mainDisplay, .mainDisplayControl, .display, .displayControl:
@@ -915,7 +891,7 @@ final class HostModel: ObservableObject {
                           let state = CaptureDisplay.current(displayID) else {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
-                    self.captureDisplay = state
+                    share.captureDisplay = state
                     self.selectedAppWindow = nil
                     let screen = NSScreen.screens.first {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
@@ -934,26 +910,26 @@ final class HostModel: ObservableObject {
                     }) else { throw DisplayCapture.CaptureError.targetUnavailable }
                     let pid = application.processID
                     var windows = try await WindowCatalog.shareableWindows(for: pid, among: content.windows)
-                    guard self.mediaID == id, !Task.isCancelled else { return }
+                    guard self.media === share, !Task.isCancelled else { return }
                     if target.isControl, !windows.contains(where: \.isOnScreen),
                        let candidate = windows.first(where: { $0.windowID == self.selectedAppWindow?.id }) ?? windows.first,
                        let visible = try await FocusedWindow.bringOnScreen(candidate, windows: content.windows,
                                                                           retained: self.windowElements[candidate.windowID]) {
                         windows = [visible]
                     }
-                    guard self.mediaID == id, !Task.isCancelled else { return }
-                    guard let state = self.applicationDisplay(for: pid, windows: windows, displays: content.displays),
+                    guard self.media === share, !Task.isCancelled else { return }
+                    guard let state = self.applicationDisplay(for: pid, windows: windows, displays: content.displays, share: share),
                           let display = content.displays.first(where: { $0.displayID == state.id }) else {
                         throw DisplayCapture.CaptureError.targetUnavailable
                     }
-                    self.captureDisplay = state
+                    share.captureDisplay = state
                     self.sharingDisplayName = info.name
                     self.selectAudioSource(.application(processID: application.processID, bundleIdentifier: bundleIdentifier))
                     self.sharingWindow = false
                     self.sharingApplication = true
                     self.sharingScreen = true
                     if target.isControl {
-                        self.controlApplication = (application.processID, bundleIdentifier)
+                        share.controlApplication = (application.processID, bundleIdentifier)
                         FocusedWindow.activate(application.processID)
                     }
                     captured = try await DisplayCapture.start(application: application, display: display, source: session.videoSource,
@@ -980,14 +956,14 @@ final class HostModel: ObservableObject {
                         guard let visible = visibleWindow, selection.matches(visible) else {
                             throw DisplayCapture.CaptureError.targetUnavailable
                         }
-                        guard self.mediaID == id, !Task.isCancelled else { return }
+                        guard self.media === share, !Task.isCancelled else { return }
                         window = visible
                         if case let .windowControl(_, size?) = target, self.pendingRestores[info.id] == nil,
                            let resize = WindowResize.start(target: ControlWindowSnapshot(id: info.id, processID: processID, bounds: visible.frame),
                                                           desired: size) {
                             self.windowResize = resize
                             let updated = try await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: true)
-                            guard self.mediaID == id, !Task.isCancelled else { return }
+                            guard self.media === share, !Task.isCancelled else { return }
                             guard let resized = updated.windows.first(where: selection.matches) else {
                                 throw DisplayCapture.CaptureError.targetUnavailable
                             }
@@ -1001,7 +977,7 @@ final class HostModel: ObservableObject {
                               CaptureGeometry(revision: 1, bounds: window.frame) != nil else {
                             throw DisplayCapture.CaptureError.targetUnavailable
                         }
-                        self.controlWindow = safety
+                        share.controlWindow = safety
                     }
                     self.selectedAppWindow = ControlWindowSnapshot(id: info.id, processID: processID, bounds: window.frame)
                     self.sharingDisplayName = "\(info.application) — \(WindowCatalog.displayTitle(window.title))"
@@ -1009,60 +985,60 @@ final class HostModel: ObservableObject {
                     self.sharingWindow = true
                     self.sharingApplication = false
                     self.sharingScreen = true
-                    let element = self.controlWindow?.accessibilityElement ??
+                    let element = share.controlWindow?.accessibilityElement ??
                         (self.accessibilityPermission ? WindowActions.element(for: window, among: content.windows) : nil)
                     captured = try await DisplayCapture.start(window: window, displays: content.displays,
                                                               element: element,
                                                               source: session.videoSource, route: route,
                                                               limits: limits, audio: session.audioCapture, onLayoutChanged: { [weak self] in
                         Task { @MainActor in
-                            guard let self, self.mediaID == id, !self.captureInvalidated else { return }
-                            do { try self.updatePointerLayout() } catch { self.mediaFailed(id: id); return }
-                            if let window = self.controlWindow,
+                            guard let self, self.media === share, !share.captureInvalidated else { return }
+                            do { try self.updatePointerLayout(share) } catch { self.mediaFailed(share); return }
+                            if let window = share.controlWindow,
                                let windows = ControlWindowSnapshot.onScreen(), let current = window.currentTarget(in: windows),
-                               current.bounds.size != window.target.bounds.size || self.capture?.needsNewWindowMapping == true {
-                                self.scheduleWindowRefresh(current, id: id)
-                            } else if self.windowCaptureNeedsRefresh() {
-                                await self.invalidateCapture(id: id, notifying: .captureChanged)
+                               current.bounds.size != window.target.bounds.size || share.capture?.needsNewWindowMapping == true {
+                                self.scheduleWindowRefresh(current, share: share)
+                            } else if self.windowCaptureNeedsRefresh(share) {
+                                await self.invalidateCapture(share, notifying: .captureChanged)
                             }
                         }
                     }, onTitleChanged: { [weak self] title in
-                        guard let self, self.mediaID == id, !self.captureInvalidated, self.sessionActive,
-                              let connection = self.mediaConnection, let server = self.server else { return }
+                        guard let self, self.media === share, !share.captureInvalidated, self.sessionActive,
+                              let server = self.server else { return }
                         self.sharingDisplayName = "\(info.application) — \(title)"
-                        do { try await server.sendCaptureNotice(.windowTitle(info.id, title), sessionID: connection) }
-                        catch { self.mediaFailed(id: id, reason: .connection) }
+                        do { try await server.sendCaptureNotice(.windowTitle(info.id, title), sessionID: share.connection) }
+                        catch { self.mediaFailed(share, reason: .connection) }
                     }, onStopped: onStopped)
                 }
-                guard self.mediaID == id, !Task.isCancelled, !self.captureInvalidated else { try? await captured.stop(); return }
-                self.capture = captured
+                guard self.media === share, !Task.isCancelled, !share.captureInvalidated else { try? await captured.stop(); return }
+                share.capture = captured
                 if target.isControl {
-                    let keyboardProcessID = self.controlWindow?.target.processID ?? self.controlApplication?.id
-                    self.watchKeyboardField(processID: keyboardProcessID, id: id)
+                    let keyboardProcessID = share.controlWindow?.target.processID ?? share.controlApplication?.id
+                    self.watchKeyboardField(processID: keyboardProcessID, share: share)
                     // プロセスを指定しても、送信後に同じアプリ内でキーウインドウが変わると入力先も変わり得る。
                     let postKey: (CGEvent) -> Void = { event in
                         if let keyboardProcessID { event.postToPid(keyboardProcessID) }
                         else { event.post(tap: .cghidEventTap) }
                     }
-                    self.pointerDispatcher = PointerDispatcher()
-                    self.keyboardDispatcher = KeyboardDispatcher(post: postKey)
+                    share.pointerDispatcher = PointerDispatcher()
+                    share.keyboardDispatcher = KeyboardDispatcher(post: postKey)
                     self.controllingScreen = true
                 }
                 self.updateAudioCapture()
                 self.error = nil
                 // Macの前で誰も操作しなくても、Androidから見ている画面を消さない。
-                self.sleepActivity = IdleSleepActivity(reason: "Komado screen sharing", keepsDisplayAwake: true)
+                share.sleepActivity = IdleSleepActivity(reason: "Komado screen sharing", keepsDisplayAwake: true)
                 try session.announceCapture(revision: 1)
-                try self.updatePointerLayout()
-                if let window = self.controlWindow, captured.needsNewWindowMapping {
-                    self.scheduleWindowRefresh(window.target, id: id)
-                } else if self.windowCaptureNeedsRefresh() {
-                    await self.invalidateCapture(id: id, notifying: .captureChanged)
+                try self.updatePointerLayout(share)
+                if let window = share.controlWindow, captured.needsNewWindowMapping {
+                    self.scheduleWindowRefresh(window.target, share: share)
+                } else if self.windowCaptureNeedsRefresh(share) {
+                    await self.invalidateCapture(share, notifying: .captureChanged)
                     return
                 }
                 switch target {
                 case let .application(info, _), let .applicationControl(info, _):
-                    self.watchSharedApplication(processID: Int32(info.id), id: id)
+                    self.watchSharedApplication(processID: Int32(info.id), share: share)
                 default: break
                 }
             } catch {
@@ -1070,63 +1046,63 @@ final class HostModel: ObservableObject {
                 Diagnostics.media.error("収録が停止: \(String(describing: reason), privacy: .public) \(Diagnostics.describe(error), privacy: .public)")
                 switch reason {
                 case .sourceUnavailable:
-                    await self?.invalidateCapture(id: id, notifying: .targetUnavailable)
+                    await self?.invalidateCapture(share, notifying: .targetUnavailable)
                 case .userStopped, .permissionRequired:
                     route.endCapture()
                     onStopped(reason)
                 case .failed where error is SCStreamError || error is DisplayCapture.CaptureError || error is ShareableContentQuery.Failure:
-                    await self?.screenConfigurationChanged(id: id, stopped: .failed)
+                    await self?.screenConfigurationChanged(share, stopped: .failed)
                 case .failed where error is MediaSessionGate.ConnectionError:
-                    self?.mediaFailed(id: id, reason: .connection)
+                    self?.mediaFailed(share, reason: .connection)
                 case .audioUnavailable, .failed:
-                    if self?.captureInvalidated == false { self?.mediaFailed(id: id) }
+                    if !share.captureInvalidated { self?.mediaFailed(share) }
                 }
             }
         }
     }
 
-    private func applicationDisplay(for pid: Int32, windows: [SCWindow], displays: [SCDisplay]) -> CaptureDisplay? {
+    private func applicationDisplay(for pid: Int32, windows: [SCWindow], displays: [SCDisplay], share: MediaShare) -> CaptureDisplay? {
         let visible = windows.filter(\.isOnScreen).map { ControlWindowSnapshot(id: $0.windowID, processID: pid, bounds: $0.frame) }
         return ApplicationControlSafety(processID: pid).display(
             for: visible, among: displays.compactMap { CaptureDisplay.current($0.displayID) },
-            preferring: selectedAppWindow, keeping: captureDisplay)
+            preferring: selectedAppWindow, keeping: share.captureDisplay)
     }
 
-    private func watchKeyboardField(processID: pid_t?, id: UUID) {
-        keyboardFieldWatch?.cancel()
+    private func watchKeyboardField(processID: pid_t?, share: MediaShare) {
+        share.keyboardFieldWatch?.cancel()
         guard let pid = processID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
         FocusedWindow.prepareForInput(processID: pid)
-        keyboardFieldWatch = WindowChangeMonitor.watch(processID: pid, focusOnly: true) { [weak self] in
-            guard let self, self.mediaID == id, !self.captureInvalidated,
-                  let capture = self.capture, let route = self.mediaGate, route.isAllowed else { return true }
+        share.keyboardFieldWatch = WindowChangeMonitor.watch(processID: pid, focusOnly: true) { [weak self] in
+            guard let self, self.media === share, !share.captureInvalidated,
+                  let capture = share.capture, share.gate.isAllowed else { return true }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, self.sessionActive,
-                  let (surface, geometry) = await self.controlSurface(id: id, route: route, capture: capture, mapping: nil, action: nil),
-                  !Task.isCancelled, self.mediaID == id, route.isAllowed,
+                  let (surface, geometry) = await self.controlSurface(share: share, capture: capture, mapping: nil, action: nil),
+                  !Task.isCancelled, self.media === share, share.gate.isAllowed,
                   let field = surface.focusedField(bounds: geometry.bounds) else { return false }
-            let changed = self.keyboardFocus.map { $0.field != field } ?? false
-            if changed { self.keyboardFocus = nil }
-            do { try self.mediaSession?.updateKeyboardField(field.kind, focusChanged: changed) }
-            catch { self.mediaFailed(id: id) }
+            let changed = share.keyboardFocus.map { $0.field != field } ?? false
+            if changed { share.keyboardFocus = nil }
+            do { try share.session?.updateKeyboardField(field.kind, focusChanged: changed) }
+            catch { self.mediaFailed(share) }
             return false
         }
     }
 
-    private func watchSharedApplication(processID: Int32, id: UUID) {
-        applicationWindowWatch = WindowChangeMonitor.watch(processID: processID) { [weak self] in
-            guard let self, self.mediaID == id, !self.captureInvalidated else { return true }
+    private func watchSharedApplication(processID: Int32, share: MediaShare) {
+        share.applicationWindowWatch = WindowChangeMonitor.watch(processID: processID) { [weak self] in
+            guard let self, self.media === share, !share.captureInvalidated else { return true }
             guard let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
                   let windows = try? await WindowCatalog.shareableWindows(for: processID, among: content.windows) else { return false }
-            guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return true }
-            let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays)
-            guard display != self.captureDisplay else { return false }
-            self.applicationWindowWatch = nil
-            await self.invalidateCapture(id: id, notifying: display == nil ? .targetUnavailable : .captureChanged)
+            guard !Task.isCancelled, self.media === share, !share.captureInvalidated else { return true }
+            let display = self.applicationDisplay(for: processID, windows: windows, displays: content.displays, share: share)
+            guard display != share.captureDisplay else { return false }
+            share.applicationWindowWatch = nil
+            await self.invalidateCapture(share, notifying: display == nil ? .targetUnavailable : .captureChanged)
             return true
         }
     }
 
-    private func screenConfigurationChanged(id: UUID, stopped: DisplayCapture.StopReason? = nil) async {
-        guard mediaID == id else { return }
+    private func screenConfigurationChanged(_ share: MediaShare, stopped: DisplayCapture.StopReason? = nil) async {
+        guard media === share else { return }
         switch stopped {
         case .userStopped:
             await disconnectDevice()
@@ -1137,94 +1113,94 @@ final class HostModel: ObservableObject {
             await disconnectDevice(notifying: .permissionRequired(.screenRecording))
             return
         case .failed:
-            guard !captureInvalidated else { return }
+            guard !share.captureInvalidated else { return }
             guard sessionActive else {
-                stopInactiveSession(id: id)
+                stopInactiveSession(share)
                 return
             }
-            if let window = controlWindow, let windows = ControlWindowSnapshot.onScreen(),
+            if let window = share.controlWindow, let windows = ControlWindowSnapshot.onScreen(),
                window.currentTarget(in: windows) == nil {
-                await invalidateCapture(id: id, notifying: .targetUnavailable)
+                await invalidateCapture(share, notifying: .targetUnavailable)
                 return
             }
             // ウインドウを閉じたときに収録の失敗として通知されることがある。
-            if let selection = mediaTarget?.selectedWindow,
+            if let selection = share.target.selectedWindow,
                let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
                !windows.contains(where: {
                    ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == selection.info.id &&
                        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == selection.processID
                }) {
-                await invalidateCapture(id: id, notifying: .targetUnavailable)
+                await invalidateCapture(share, notifying: .targetUnavailable)
                 return
             }
             error = .capture
-            await invalidateCapture(id: id, notifying: .captureFailed)
+            await invalidateCapture(share, notifying: .captureFailed)
             return
         case .sourceUnavailable, .audioUnavailable, nil: break
         }
-        guard !captureInvalidated else { return }
+        guard !share.captureInvalidated else { return }
         if stopped == .audioUnavailable {
             audioCaptureFailed()
-            await invalidateCapture(id: id, notifying: .captureChanged)
+            await invalidateCapture(share, notifying: .captureChanged)
             return
         }
-        if let display = captureDisplay {
+        if let display = share.captureDisplay {
             let current = CaptureDisplay.current(display.id)
             if current != display {
-                await invalidateCapture(id: id, notifying: current == nil && !sharingApplication ? .targetUnavailable : .captureChanged)
+                await invalidateCapture(share, notifying: current == nil && !sharingApplication ? .targetUnavailable : .captureChanged)
                 return
             }
         }
         if stopped == .sourceUnavailable {
-            await invalidateCapture(id: id, notifying: .targetUnavailable)
-        } else if windowCaptureNeedsRefresh() {
-            await invalidateCapture(id: id, notifying: .captureChanged)
+            await invalidateCapture(share, notifying: .targetUnavailable)
+        } else if windowCaptureNeedsRefresh(share) {
+            await invalidateCapture(share, notifying: .captureChanged)
         }
     }
 
-    private func updatePointerLayout() throws {
-        guard controlWindow != nil, let layout = capture?.pointerLayout, let mediaSession,
-              layout != mediaSession.pointerLayout else { return }
-        pointerDispatcher?.cancel()
-        try mediaSession.updatePointerLayout(layout)
+    private func updatePointerLayout(_ share: MediaShare) throws {
+        guard share.controlWindow != nil, let layout = share.capture?.pointerLayout, let session = share.session,
+              layout != session.pointerLayout else { return }
+        share.pointerDispatcher?.cancel()
+        try session.updatePointerLayout(layout)
     }
 
-    private func windowCaptureNeedsRefresh() -> Bool {
-        guard let capture, let selection = mediaTarget?.selectedWindow,
+    private func windowCaptureNeedsRefresh(_ share: MediaShare) -> Bool {
+        guard let capture = share.capture, let selection = share.target.selectedWindow,
               let window = ControlWindowSnapshot.window(withID: selection.info.id),
               window.processID == selection.processID else { return false }
         return capture.needsRefreshForWindowScale(at: window.bounds)
     }
 
-    private func invalidateCapture(id: UUID, notifying message: SignalMessage) async {
-        guard mediaID == id, !captureInvalidated, let connection = mediaConnection, let server else { return }
+    private func invalidateCapture(_ share: MediaShare, notifying message: SignalMessage) async {
+        guard media === share, !share.captureInvalidated, let server else { return }
         guard sessionActive else {
-            stopInactiveSession(id: id)
+            stopInactiveSession(share)
             return
         }
-        captureInvalidated = true
-        applicationWindowWatch?.cancel()
-        applicationWindowWatch = nil
-        mediaGate?.endCapture()
-        windowRefreshNotice?.cancel()
-        pointerDispatcher?.close()
-        keyboardDispatcher?.close()
-        mediaSession?.audioCapture.setEnabled(false)
-        do { try await server.sendCaptureNotice(message, sessionID: connection) }
-        catch { mediaFailed(id: id, reason: .connection) }
+        share.captureInvalidated = true
+        share.applicationWindowWatch?.cancel()
+        share.applicationWindowWatch = nil
+        share.gate.endCapture()
+        share.windowRefreshNotice?.cancel()
+        share.pointerDispatcher?.close()
+        share.keyboardDispatcher?.close()
+        share.session?.audioCapture.setEnabled(false)
+        do { try await server.sendCaptureNotice(message, sessionID: share.connection) }
+        catch { mediaFailed(share, reason: .connection) }
     }
 
-    private func scheduleWindowRefresh(_ current: ControlWindowSnapshot, id: UUID) {
-        guard refreshingWindow?.bounds.size != current.bounds.size, let connection = mediaConnection, let server else { return }
-        pointerDispatcher?.cancel()
+    private func scheduleWindowRefresh(_ current: ControlWindowSnapshot, share: MediaShare) {
+        guard refreshingWindow?.bounds.size != current.bounds.size, let server else { return }
+        share.pointerDispatcher?.cancel()
         refreshingWindow = current
-        windowRefreshNotice?.cancel()
-        windowRefreshNotice = Task {
+        share.windowRefreshNotice?.cancel()
+        share.windowRefreshNotice = Task {
             // Macでサイズを変えている間は最後の変更を待ち、映像の再交渉を繰り返さない。
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            guard mediaID == id else { return }
-            do { try await server.sendCaptureNotice(.captureChanged, sessionID: connection) }
-            catch { mediaFailed(id: id, reason: .connection) }
+            guard media === share else { return }
+            do { try await server.sendCaptureNotice(.captureChanged, sessionID: share.connection) }
+            catch { mediaFailed(share, reason: .connection) }
         }
     }
 
@@ -1243,26 +1219,26 @@ final class HostModel: ObservableObject {
     }
 
     private func updateAudioCapture() {
-        guard !captureInvalidated, audioUpdate == nil, let captured = capture, let session = mediaSession else { return }
-        let id = mediaID
-        audioUpdate = Task { [weak self] in
+        guard let share = media, !share.captureInvalidated, share.audioUpdate == nil,
+              let captured = share.capture, let session = share.session else { return }
+        share.audioUpdate = Task { [weak self] in
             guard let self else { return }
-            defer { if self.mediaID == id { self.audioUpdate = nil } }
-            while !Task.isCancelled && self.mediaID == id && !self.captureInvalidated {
+            defer { if self.media === share { share.audioUpdate = nil } }
+            while !Task.isCancelled && self.media === share && !share.captureInvalidated {
                 let enabled = self.allowAudioSharing
                 let revision = self.audioSettingRevision
                 do { try await captured.setAudioEnabled(enabled) }
                 catch {
-                    guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
+                    guard !Task.isCancelled, self.media === share, !share.captureInvalidated else { return }
                     let superseded = revision != self.audioSettingRevision
                     // 設定の応答が途絶えると音声の収録状態が不明になるため、収録をやり直す。
                     let needsNewCapture = !enabled || (error as? DisplayCapture.CaptureError) == .audioUpdateTimedOut
                     if superseded && !needsNewCapture { continue }
                     if !superseded { self.audioCaptureFailed() }
-                    if needsNewCapture { await self.invalidateCapture(id: id, notifying: .captureChanged) }
+                    if needsNewCapture { await self.invalidateCapture(share, notifying: .captureChanged) }
                     return
                 }
-                guard !Task.isCancelled, self.mediaID == id, !self.captureInvalidated else { return }
+                guard !Task.isCancelled, self.media === share, !share.captureInvalidated else { return }
                 if enabled == self.allowAudioSharing {
                     session.audioCapture.setEnabled(enabled)
                     return
@@ -1281,7 +1257,7 @@ final class HostModel: ObservableObject {
     private func observeScreenChanges() {
         let connection = connectedSession
         guard connection != nil || pausedSharing != nil else { screenMonitor = nil; return }
-        let id = mediaID, route = mediaGate
+        let share = media, route = share?.gate
         screenMonitor = ScreenEnvironmentMonitor { [weak self] change in
             if change == .displaySleep || change == .inactiveSession { route?.close() }
             Task { @MainActor [weak self] in
@@ -1294,89 +1270,90 @@ final class HostModel: ObservableObject {
                     return
                 }
                 switch change {
-                case .inactiveSession: self.stopInactiveSession(id: self.mediaID)
-                case .displaySleep: if route != nil { self.stopForDisplaySleep(id: id) }
-                case .configurationChanged: if route != nil { await self.screenConfigurationChanged(id: id) }
+                case .inactiveSession: self.stopInactiveSession(self.media)
+                case .displaySleep: if let share { self.stopForDisplaySleep(share) }
+                case .configurationChanged: if let share { await self.screenConfigurationChanged(share) }
                 case .applicationActivated:
-                    if self.mediaID == id, route?.isAllowed == true, self.controllingScreen,
-                       self.controlWindow == nil, self.controlApplication == nil {
-                        self.watchKeyboardField(processID: nil, id: id)
+                    if let share, self.media === share, share.gate.isAllowed, self.controllingScreen,
+                       share.controlWindow == nil, share.controlApplication == nil {
+                        self.watchKeyboardField(processID: nil, share: share)
                     }
                 }
             }
         }
     }
 
-    private func stopInactiveSession(id: UUID) {
-        guard mediaID == id, let connection = connectedSession, let server else { return }
-        mediaPreparationID = nil
+    private func stopInactiveSession(_ share: MediaShare?) {
+        guard media === share, let connection = connectedSession, let server else { return }
+        preparingMedia = nil
         error = .sessionInactive
         endDeviceConnection(connection, server: server, notifying: .sessionInactive)
     }
 
-    private func stopForDisplaySleep(id: UUID) {
-        guard mediaID == id, let connection = connectedSession, let server else { return }
+    private func stopForDisplaySleep(_ share: MediaShare) {
+        guard media === share, let connection = connectedSession, let server else { return }
         guard sessionActive else {
-            stopInactiveSession(id: id)
+            stopInactiveSession(share)
             return
         }
-        mediaPreparationID = nil
+        preparingMedia = nil
         error = .displaySleep
         endDeviceConnection(connection, server: server, notifying: .sessionEnded(.displaySleep))
     }
 
-    private func mediaFailed(id: UUID, reason: HostMediaSession.Failure = .media) {
-        guard mediaID == id else { return }
+    private func mediaFailed(_ share: MediaShare, reason: HostMediaSession.Failure = .media) {
+        guard media === share else { return }
         guard sessionActive else {
-            stopInactiveSession(id: id)
+            stopInactiveSession(share)
             return
         }
-        let connection = mediaConnection
+        let connection = share.connection
         let current = server
-        if reason == .media, let connection, let current, connectedSession == connection {
+        if reason == .media, let current, connectedSession == connection {
             error = .capture
-            // 終了処理がmediaTaskの完了を待つため、別のタスクから切断する。
+            // 終了処理が共有のタスクの完了を待つため、別のタスクから切断する。
             endDeviceConnection(connection, server: current, notifying: .sessionEnded(.captureFailed))
             return
         }
         stopMedia(.connectionLost)
         if reason == .media { error = .capture }
         else if error == .capture { error = nil }
-        if let connection { Task { await current?.disconnect(sessionID: connection) } }
+        Task { await current?.disconnect(sessionID: connection) }
     }
 
     private func visibleWindow(_ window: WindowControlSafety, action: PointerInput.Action?,
-                               id: UUID, route: MediaSessionGate) async -> (ControlWindowSnapshot, [ControlWindowSnapshot])? {
+                               share: MediaShare) async -> (ControlWindowSnapshot, [ControlWindowSnapshot])? {
+        let route = share.gate
         if let action, !window.canStart(action) {
-            await invalidateCapture(id: id, notifying: .targetUnavailable)
+            await invalidateCapture(share, notifying: .targetUnavailable)
             return nil
         }
         guard let windows = ControlWindowSnapshot.onScreen() else { return nil }
         if let current = window.currentTarget(in: windows) { return (current, windows) }
         // ポインターの移動や文字入力だけで別のデスクトップに切り替えない。
-        guard case .click = action, let selection = mediaTarget?.selectedWindow,
+        guard case .click = action, let selection = share.target.selectedWindow,
               let content = try? await ShareableContentQuery.content(excludingDesktopWindows: true, onScreenWindowsOnly: false),
-              mediaID == id, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
+              media === share, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
         guard let target = content.windows.first(where: selection.matches) else {
-            await invalidateCapture(id: id, notifying: .targetUnavailable)
+            await invalidateCapture(share, notifying: .targetUnavailable)
             return nil
         }
         let raised = try? await FocusedWindow.bringOnScreen(target, windows: content.windows, retained: window.accessibilityElement)
-        guard mediaID == id, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
+        guard media === share, route.isAllowed, sessionActive, accessibilityStatus() else { return nil }
         guard let raised, selection.matches(raised), let visible = ControlWindowSnapshot.onScreen(),
               let current = window.currentTarget(in: visible) else {
-            mediaSession?.notifyInputBlocked(.pointerClick)
+            share.session?.notifyInputBlocked(.pointerClick)
             return nil
         }
         return (current, visible)
     }
 
-    private func controlSurface(id: UUID, route: MediaSessionGate, capture: DisplayCapture,
+    private func controlSurface(share: MediaShare, capture: DisplayCapture,
                                 mapping: CaptureFrameMapping?, action: PointerInput.Action?) async -> (ControlSurface, CaptureGeometry)? {
-        if let window = controlWindow {
-            guard let (current, windows) = await visibleWindow(window, action: action, id: id, route: route) else { return nil }
+        if let window = share.controlWindow {
+            guard let (current, windows) = await visibleWindow(window, action: action, share: share) else { return nil }
             if current.bounds.size != window.target.bounds.size || capture.needsNewWindowMapping {
-                scheduleWindowRefresh(current, id: id)
+                scheduleWindowRefresh(current, share: share)
             }
             let bounds: CGRect?
             if let mapping {
@@ -1386,31 +1363,32 @@ final class HostModel: ObservableObject {
             guard let bounds, let geometry = CaptureGeometry(revision: revision, bounds: bounds) else { return nil }
             return (.window(window, current, windows, panel: capture.attachedPanel), geometry)
         }
-        guard let display = captureDisplay, CGDisplayIsActive(display.id) != 0,
+        guard let display = share.captureDisplay, CGDisplayIsActive(display.id) != 0,
               CGDisplayBounds(display.id) == display.bounds, CGDisplayRotation(display.id) == display.rotation,
               let geometry = CaptureGeometry(revision: 1, bounds: display.bounds) else {
-            Task { await screenConfigurationChanged(id: id) }
+            Task { await screenConfigurationChanged(share) }
             return nil
         }
-        guard let application = controlApplication else { return (.desktop, geometry) }
+        guard let application = share.controlApplication else { return (.desktop, geometry) }
         guard let running = NSRunningApplication(processIdentifier: application.id), !running.isTerminated,
               (running.bundleIdentifier ?? "") == application.bundleIdentifier else {
-            route.endCapture()
-            Task { [weak self] in await self?.invalidateCapture(id: id, notifying: .targetUnavailable) }
+            share.gate.endCapture()
+            Task { [weak self] in await self?.invalidateCapture(share, notifying: .targetUnavailable) }
             return nil
         }
         return (.application(ApplicationControlSafety(processID: application.id)), geometry)
     }
 
-    private func receiveControl(_ input: ControlInput, id: UUID) async {
-        guard mediaID == id, let route = mediaGate, !route.captureEnded else { return }
+    private func receiveControl(_ input: ControlInput, share: MediaShare) async {
+        let route = share.gate
+        guard media === share, !route.captureEnded else { return }
         let confirmedText: KeyboardText?
         if case let .text(value) = input { confirmedText = value } else { confirmedText = nil }
-        guard mediaTarget?.isControl == true,
+        guard share.target.isControl,
               sharingScreen, sessionActive,
-              let capture,
-              input.sequence > lastHandledControlSequence else {
-            if mediaID == id, confirmedText != nil || pointerDispatcher?.isDragging == true { mediaFailed(id: id) }
+              let capture = share.capture,
+              input.sequence > share.lastHandledControlSequence else {
+            if media === share, confirmedText != nil || share.pointerDispatcher?.isDragging == true { mediaFailed(share) }
             return
         }
         guard accessibilityStatus() else {
@@ -1418,71 +1396,71 @@ final class HostModel: ObservableObject {
             accessibilityPermission = false
             error = .accessibilityPermission
             Task { [weak self] in
-                guard let self, self.mediaID == id else { return }
+                guard let self, self.media === share else { return }
                 await self.disconnectDevice(notifying: .permissionRequired(.accessibility))
             }
             return
         }
-        lastHandledControlSequence = input.sequence
+        share.lastHandledControlSequence = input.sequence
         var fieldAfterAction: ControlSurface.Field?
         defer {
-            if input.requestsKeyboardFocus, mediaID == id, route.isAllowed {
-                keyboardFocus = fieldAfterAction.map { ConfirmedKeyboardFocus(sequence: input.sequence, field: $0) }
+            if input.requestsKeyboardFocus, media === share, route.isAllowed {
+                share.keyboardFocus = fieldAfterAction.map { ConfirmedKeyboardFocus(sequence: input.sequence, field: $0) }
                 let result = KeyboardFocus(sequence: input.sequence, field: fieldAfterAction?.kind)
-                if mediaSession?.sendKeyboardFocus(result) != true { mediaFailed(id: id) }
+                if share.session?.sendKeyboardFocus(result) != true { mediaFailed(share) }
             }
         }
-        if let pointer = input.pointer, mediaSession?.acknowledgeDrag(pointer) != true {
-            mediaFailed(id: id)
+        if let pointer = input.pointer, share.session?.acknowledgeDrag(pointer) != true {
+            mediaFailed(share)
             return
         }
         if case let .clipboard(request) = input {
             let result = route.whileConnected {
                 clipboardTransfer.execute(request.operation, allowed: allowClipboardSharing,
-                                          busy: pointerDispatcher?.isDragging == true, automaticAllowed: allowClipboardAutomatic)
+                                          busy: share.pointerDispatcher?.isDragging == true, automaticAllowed: allowClipboardAutomatic)
             }
             if let result, route.isAllowed,
-               mediaSession?.sendClipboardResponse(ClipboardResponse(sequence: request.sequence, result: result)) != true {
-                mediaFailed(id: id)
+               share.session?.sendClipboardResponse(ClipboardResponse(sequence: request.sequence, result: result)) != true {
+                mediaFailed(share)
             }
             return
         }
         guard capture.hasFrame else {
-            pointerDispatcher?.cancel()
-            rejectUnfocusedKeyboard(input, route: route, id: id)
+            share.pointerDispatcher?.cancel()
+            rejectUnfocusedKeyboard(input, share: share)
             return
         }
-        if case .preview = input, pointerDispatcher?.isDragging == true { return }
-        if let confirmedText, case .discarding = textBatch {
-            respondToText(confirmedText, posted: false, route: route, id: id)
+        if case .preview = input, share.pointerDispatcher?.isDragging == true { return }
+        if let confirmedText, case .discarding = share.textBatch {
+            respondToText(confirmedText, posted: false, share: share)
             return
         }
 
         if let pointer = input.pointer, pointer.captureRevision != capture.pointerRevision { return }
         let mapping = input.pointer.flatMap { _ in capture.frameMapping }
         let targetSurface: (ControlSurface, CaptureGeometry)?
-        if let action = input.pointer?.action, action.reusesRecentSurface, mapping != nil, let recent = recentControlSurface,
-           recent.id == id, recent.revision == capture.pointerRevision,
+        if let action = input.pointer?.action, action.reusesRecentSurface, mapping != nil, let recent = share.recentControlSurface,
+           recent.revision == capture.pointerRevision,
            ContinuousClock.now - recent.checkedAt < Self.controlSurfaceReuse {
             targetSurface = recent.value
         } else {
-            targetSurface = await controlSurface(id: id, route: route, capture: capture, mapping: mapping,
+            targetSurface = await controlSurface(share: share, capture: capture, mapping: mapping,
                                                  action: mapping == nil ? nil : input.pointer?.action)
             if mapping != nil, let targetSurface {
-                recentControlSurface = (id, capture.pointerRevision, .now, targetSurface)
+                share.recentControlSurface = (capture.pointerRevision, .now, targetSurface)
             } else if mapping != nil {
-                recentControlSurface = nil
+                share.recentControlSurface = nil
             }
         }
-        guard mediaID == id, route.isAllowed else { return }
+        guard media === share, route.isAllowed else { return }
         guard let (surface, geometry) = targetSurface else {
-            if confirmedText == nil { pointerDispatcher?.cancel() }
-            rejectUnfocusedKeyboard(input, route: route, id: id)
+            if confirmedText == nil { share.pointerDispatcher?.cancel() }
+            rejectUnfocusedKeyboard(input, share: share)
             return
         }
         if case let .pointer(pointer) = input {
-            guard refreshingWindow == nil, let mapping else { pointerDispatcher?.cancel(); return }
-            if let point = dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, route: route, id: id),
+            guard refreshingWindow == nil, let mapping else { share.pointerDispatcher?.cancel(); return }
+            if let point = dispatchPointer(pointer, on: surface, geometry: geometry, mapping: mapping, capture: capture, share: share),
                let field = await FocusedWindow.focusAfterClick(at: point) {
                 fieldAfterAction = surface.focusedField(bounds: geometry.bounds, matching: field)
             }
@@ -1492,68 +1470,70 @@ final class HostModel: ObservableObject {
             let unrestricted = surface.allowsKeyWithoutWindow(displayCount: NSScreen.screens.count)
             let target = unrestricted && !input.requestsKeyboardFocus ? nil : surface.keyboardTarget(isKey: true, bounds: geometry.bounds)
             guard unrestricted || target != nil else {
-                pointerDispatcher?.cancel()
-                rejectUnfocusedKeyboard(input, route: route, id: id)
+                share.pointerDispatcher?.cancel()
+                rejectUnfocusedKeyboard(input, share: share)
                 return
             }
             let previous = input.requestsKeyboardFocus ? target.flatMap { FocusedWindow.focusedField(in: $0.element) } : nil
-            if dispatchKey(key, sheet: unrestricted ? nil : target?.sheetOwner, geometry: geometry, route: route),
+            if dispatchKey(key, sheet: unrestricted ? nil : target?.sheetOwner, geometry: geometry, share: share),
                let previous, let field = await FocusedWindow.focusAfterTab(from: previous) {
                 fieldAfterAction = surface.focusedField(bounds: geometry.bounds, matching: field)
             }
             return
         }
         guard let target = surface.keyboardTarget(isKey: false, bounds: geometry.bounds) else {
-            rejectUnfocusedKeyboard(input, route: route, id: id)
+            rejectUnfocusedKeyboard(input, share: share)
             return
         }
         switch input {
         case let .preview(preview):
             if let field = FocusedWindow.focusedField(in: target.element),
-               acceptsFocus(preview.focus, window: target.element, field: field),
-               textBatch.track(preview, window: target.element, field: field),
+               acceptsFocus(preview.focus, window: target.element, field: field, share: share),
+               share.textBatch.track(preview, window: target.element, field: field),
                FocusedWindow.keyboardField(field, in: target.element) == .text, route.isAllowed {
-                mediaSession?.confirmKeyboardPreview(preview)
+                share.session?.confirmKeyboardPreview(preview)
             }
         case let .text(text):
             let posted = route.whileConnected {
                 let field = FocusedWindow.focusedField(in: target.element)
-                guard acceptsFocus(text.focus, window: target.element, field: field),
-                      textBatch.accepts(text, window: target.element, field: field) else { return false }
+                guard acceptsFocus(text.focus, window: target.element, field: field, share: share),
+                      share.textBatch.accepts(text, window: target.element, field: field) else { return false }
                 return FocusedWindow.sendText(text.text, in: target.element, field: field, sheet: target.resolvedSheet) {
-                    keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
+                    share.keyboardDispatcher?.send(text, captureRevision: geometry.revision) == true
                 }
             }
-            if let posted { respondToText(text, posted: posted, route: route, id: id) }
+            if let posted { respondToText(text, posted: posted, share: share) }
         case .pointer, .clipboard, .key: break
         }
     }
 
-    private func acceptsFocus(_ reference: UInt64?, window: AXUIElement, field: AXUIElement?) -> Bool {
+    private func acceptsFocus(_ reference: UInt64?, window: AXUIElement, field: AXUIElement?, share: MediaShare) -> Bool {
         guard let reference else { return true }
-        return keyboardFocus?.matches(reference, window: window, element: field) == true
+        return share.keyboardFocus?.matches(reference, window: window, element: field) == true
     }
 
-    private func dispatchKey(_ key: KeyboardKey, sheet: AXUIElement?, geometry: CaptureGeometry, route: MediaSessionGate) -> Bool {
+    private func dispatchKey(_ key: KeyboardKey, sheet: AXUIElement?, geometry: CaptureGeometry, share: MediaShare) -> Bool {
+        let route = share.gate
         let posted = route.whileConnected {
             let post: ((CGEvent) -> Void)?
             if let sheet {
-                let displayBounds = controlApplication == nil ? nil : geometry.bounds
+                let displayBounds = share.controlApplication == nil ? nil : geometry.bounds
                 guard FocusedWindow.hasFocusedSheet(of: sheet, displayBounds: displayBounds) else { return false }
                 // 保存パネルは別プロセスで動くため、macOSにキーの配送を任せる。
                 post = { $0.post(tap: .cghidEventTap) }
             } else {
                 post = nil
             }
-            return keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
+            return share.keyboardDispatcher?.send(key, captureRevision: geometry.revision, post: post) == true
         }
-        if posted == false, route.isAllowed { mediaSession?.notifyInputBlocked(.keyboardKey) }
+        if posted == false, route.isAllowed { share.session?.notifyInputBlocked(.keyboardKey) }
         return posted == true
     }
 
     private func dispatchPointer(_ pointer: PointerInput, on surface: ControlSurface, geometry: CaptureGeometry,
-                                 mapping: CaptureFrameMapping, capture: DisplayCapture, route: MediaSessionGate, id: UUID) -> CGPoint? {
-        guard let dispatcher = pointerDispatcher else { return nil }
+                                 mapping: CaptureFrameMapping, capture: DisplayCapture, share: MediaShare) -> CGPoint? {
+        let route = share.gate
+        guard let dispatcher = share.pointerDispatcher else { return nil }
         guard let event = dispatcher.resolve(pointer, geometry: geometry, mapping: mapping) else {
             switch pointer.action {
             case .drag(.move), .drag(.end): dispatcher.cancel()
@@ -1565,7 +1545,7 @@ final class HostModel: ObservableObject {
         guard access == .allowed, pointer.captureRevision == capture.pointerRevision,
               capture.frameMapping?.hasSameCoordinates(as: mapping) == true else {
             dispatcher.cancel()
-            if access == .covered, route.isAllowed { mediaSession?.notifyInputBlocked(.pointerClick) }
+            if access == .covered, route.isAllowed { share.session?.notifyInputBlocked(.pointerClick) }
             return nil
         }
         let posted = route.whileConnected { dispatcher.send(event) }
@@ -1574,25 +1554,25 @@ final class HostModel: ObservableObject {
         }
         if case .drag = pointer.action, posted != true {
             dispatcher.cancel()
-            if !route.captureEnded { mediaFailed(id: id) }
+            if !route.captureEnded { mediaFailed(share) }
         }
         return nil
     }
 
-    private func rejectUnfocusedKeyboard(_ input: ControlInput, route: MediaSessionGate, id: UUID) {
+    private func rejectUnfocusedKeyboard(_ input: ControlInput, share: MediaShare) {
         if case let .text(text) = input {
-            respondToText(text, posted: false, route: route, id: id)
-        } else if case .key = input, route.isAllowed {
-            mediaSession?.notifyInputBlocked(.keyboardKey)
+            respondToText(text, posted: false, share: share)
+        } else if case .key = input, share.gate.isAllowed {
+            share.session?.notifyInputBlocked(.keyboardKey)
         }
     }
 
-    private func respondToText(_ text: KeyboardText, posted: Bool, route: MediaSessionGate, id: UUID) {
-        guard route.isAllowed else { return }
+    private func respondToText(_ text: KeyboardText, posted: Bool, share: MediaShare) {
+        guard share.gate.isAllowed else { return }
         // フォーカスが戻っても、途中で拒否した入力の残りは送らない。
-        if !posted { textBatch.reject(text) }
+        if !posted { share.textBatch.reject(text) }
         let result = KeyboardTextResult(sequence: text.sequence, status: posted ? .posted : .rejected)
-        if mediaSession?.sendTextResult(result) != true, !route.captureEnded { mediaFailed(id: id) }
+        if share.session?.sendTextResult(result) != true, !share.gate.captureEnded { mediaFailed(share) }
     }
 
     private func stopMediaForSwitch(connection: UUID) async {
@@ -1613,69 +1593,38 @@ final class HostModel: ObservableObject {
     private func stopMedia(_ reason: MediaStop = .finish) -> Task<Void, Never>? {
         let refreshing = reason == .refreshWindow
         let preserveControl = reason != .finish
-        let wasControl = mediaTarget?.isControl == true
-        let stoppedID = UUID()
-        mediaID = stoppedID
+        let share = media
+        let wasControl = share?.target.isControl == true
+        mediaRevision &+= 1
+        let stoppedRevision = mediaRevision
+        media = nil
         if !refreshing { mediaConnection = nil }
-        mediaTarget = nil
         if reason != .connectionLost { manuallyResizedWindow = nil }
         if wasControl && !preserveControl { allowClipboardSharing = false }
-        pointerDispatcher?.close()
-        keyboardDispatcher?.close()
-        pointerDispatcher = nil
-        keyboardDispatcher = nil
-        lastHandledControlSequence = 0
-        controlTask?.cancel()
-        controlTask = nil
-        keyboardFieldWatch?.cancel()
-        keyboardFieldWatch = nil
-        keyboardFocus = nil
-        textBatch = .idle
         clipboardTransfer.reset()
-        captureDisplay = nil
-        captureInvalidated = false
-        applicationWindowWatch?.cancel()
-        applicationWindowWatch = nil
-        controlWindow = nil
-        windowRefreshNotice?.cancel()
-        windowRefreshNotice = nil
         if !refreshing { refreshingWindow = nil }
-        controlApplication = nil
         let resize = refreshing ? nil : windowResize
         if !refreshing { windowResize = nil }
-        let previousTask = mediaTask
-        previousTask?.cancel()
-        mediaTask = nil
-        let previousAudioUpdate = audioUpdate
-        previousAudioUpdate?.cancel()
-        audioUpdate = nil
-        mediaGate?.close()
-        mediaGate = nil
         sharingScreen = false
         controllingScreen = false
         sharingWindow = false
         sharingApplication = false
         sharingDisplayName = nil
-        mediaSession?.close()
-        mediaSession = nil
-        sleepActivity?.end()
-        sleepActivity = nil
-        let current = capture
-        capture = nil
+        let stopped = share?.stop()
         if !preserveControl { resetAudioSharing() }
         let priorCleanup = mediaCleanup
-        if previousTask != nil || current != nil || resize != nil {
+        if stopped?.task != nil || stopped?.capture != nil || resize != nil {
             let cleanup = Task {
                 await priorCleanup?.value
-                await previousTask?.value
-                await previousAudioUpdate?.value
+                await stopped?.task?.value
+                await stopped?.audioUpdate?.value
                 // 映像と入力は停止済みなので、収録の終了エラーが出ても接続を続けられる。
-                try? await current?.stop()
+                try? await stopped?.capture?.stop()
                 if let resize {
                     switch resize.restore() {
                     case .finished: break
                     case let .changed(window):
-                        if reason == .connectionLost && mediaID == stoppedID { manuallyResizedWindow = window }
+                        if reason == .connectionLost && mediaRevision == stoppedRevision { manuallyResizedWindow = window }
                     case .retry:
                         pendingRestores[resize.target.id] = resize
                     }
@@ -1691,6 +1640,71 @@ final class HostModel: ObservableObject {
         data.map { String(format: "%02X", $0) }.joined(separator: separator)
     }
 
+}
+
+// 共有1回分の状態。停止した共有の処理が遅れて届いても、現在の共有と同じオブジェクトでなければ何もしない。
+@MainActor
+private final class MediaShare {
+    let connection: UUID
+    var target: MediaTarget
+    let gate = MediaSessionGate()
+    var session: HostMediaSession?
+    var task: Task<Void, Never>?
+    var controlTask: Task<Void, Never>?
+    var audioUpdate: Task<Void, Never>?
+    var capture: DisplayCapture?
+    var captureDisplay: CaptureDisplay?
+    var captureInvalidated = false
+    var controlWindow: WindowControlSafety?
+    var controlApplication: (id: Int32, bundleIdentifier: String)?
+    var pointerDispatcher: PointerDispatcher?
+    var keyboardDispatcher: KeyboardDispatcher?
+    var lastHandledControlSequence: UInt64 = 0
+    var textBatch = KeyboardTextBatch.idle
+    var keyboardFocus: ConfirmedKeyboardFocus?
+    // 移動のたびにウインドウ一覧とアクセシビリティを問い合わせないよう、直前に確かめた操作先を短い間だけ使う。
+    var recentControlSurface: (revision: UInt64, checkedAt: ContinuousClock.Instant, value: (ControlSurface, CaptureGeometry))?
+    var keyboardFieldWatch: Task<Void, Never>?
+    var applicationWindowWatch: Task<Void, Never>?
+    var windowRefreshNotice: Task<Void, Never>?
+    var sleepActivity: IdleSleepActivity?
+
+    init(connection: UUID, target: MediaTarget) {
+        self.connection = connection
+        self.target = target
+    }
+
+    // 入力と監視を止め、片付けを待つ必要があるものを返す。参照を外して、タスクとの循環参照も断つ。
+    func stop() -> (task: Task<Void, Never>?, audioUpdate: Task<Void, Never>?, capture: DisplayCapture?) {
+        pointerDispatcher?.close()
+        keyboardDispatcher?.close()
+        pointerDispatcher = nil
+        keyboardDispatcher = nil
+        controlTask?.cancel()
+        controlTask = nil
+        keyboardFieldWatch?.cancel()
+        keyboardFieldWatch = nil
+        keyboardFocus = nil
+        applicationWindowWatch?.cancel()
+        applicationWindowWatch = nil
+        windowRefreshNotice?.cancel()
+        windowRefreshNotice = nil
+        controlWindow = nil
+        controlApplication = nil
+        recentControlSurface = nil
+        let stopped = (task: task, audioUpdate: audioUpdate, capture: capture)
+        task?.cancel()
+        task = nil
+        audioUpdate?.cancel()
+        audioUpdate = nil
+        gate.close()
+        session?.close()
+        session = nil
+        sleepActivity?.end()
+        sleepActivity = nil
+        capture = nil
+        return stopped
+    }
 }
 
 private extension PointerInput.Action {
