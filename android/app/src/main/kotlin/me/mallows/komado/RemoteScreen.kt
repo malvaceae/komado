@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +75,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -99,6 +104,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -584,14 +592,16 @@ private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (In
         listOf("Home" to SpecialKey.HOME, "End" to SpecialKey.END, "PgUp" to SpecialKey.PAGEUP, "PgDn" to SpecialKey.PAGEDOWN)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         val gap = 4.dp
+        // 端のキーを半分だけ見せ、横にスクロールできることが分かるようにする。
         val keyWidth = with(LocalDensity.current) {
-            val spacing = gap.roundToPx()
+            val spacing = gap.toPx()
             val total = constraints.maxWidth + spacing
-            val columns = (total / (48.dp.roundToPx() + spacing)).coerceAtLeast(1)
-            (total / columns - spacing).toDp()
+            val columns = (total / (48.dp.toPx() + spacing) - 0.6f).toInt().coerceAtLeast(1)
+            (total / (columns + 0.6f) - spacing).toDp()
         }
         val keySize = Modifier.widthIn(min = keyWidth)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        val scroll = rememberScrollState()
+        Row(Modifier.horizontalScroll(scroll).fadingEdges(scroll), horizontalArrangement = Arrangement.spacedBy(gap)) {
             listOf("Esc" to SpecialKey.ESCAPE, "Tab" to SpecialKey.TAB).forEach { (label, key) ->
                 RemoteKey(label, available, keySize) { onKey(key) }
             }
@@ -609,6 +619,18 @@ private fun RemoteKeyBar(available: Boolean, modifiers: Int, toggleModifier: (In
         }
     }
 }
+
+private fun Modifier.fadingEdges(scroll: ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val width = 12.dp.toPx()
+        val left = scroll.value.toFloat()
+        val right = left + size.width - scroll.maxValue.toFloat()
+        if (scroll.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), left, left + width),
+            topLeft = Offset(left, 0f), size = Size(width, size.height), blendMode = BlendMode.DstIn)
+        if (scroll.canScrollForward) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), right - width, right),
+            topLeft = Offset(right - width, 0f), size = Size(width, size.height), blendMode = BlendMode.DstIn)
+    }
 
 @Composable
 private fun RemoteKey(label: String, enabled: Boolean, modifier: Modifier, active: Boolean = false,
