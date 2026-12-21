@@ -216,9 +216,11 @@ private struct HostView: View {
     @State private var selectedEndpoint = ""
 
     var body: some View {
-        NavigationSplitView {
+        // 端末の一覧と追加はサイドバーにしかないため、隠せないようにする。
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+                .removingSidebarToggle()
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -606,46 +608,34 @@ private struct HostView: View {
     }
 
     private var pairingSheet: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("端末を追加").font(.title2.bold())
-            if model.pairingSession != nil {
-                ProgressView("端末を登録しています…")
-            } else if !model.ready {
-                Text(model.connectionDetail)
+        VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("端末を追加").font(.title2.bold())
+                Text("接続する端末のKomadoでQRコードを読み取ってください。信頼できる端末だけで読み取ってください。")
                     .foregroundStyle(.secondary)
-            } else if let invitation = model.invitation, let fingerprint = model.fingerprint,
-                      let endpoint = model.pairingEndpoints.first(where: { $0.id == selectedEndpoint }) ?? model.pairingEndpoints.first {
-                Text("接続する端末のKomadoでQRコードを読み取ってください。")
-                if model.pairingEndpoints.count > 1 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Picker("接続先", selection: Binding(
-                            get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
-                            set: { selectedEndpoint = $0 }
-                        )) {
-                            ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
-                        }
-                        Text("このMacには接続先が複数あります。端末が接続しているネットワークのアドレスを選んでください。端末から接続できない場合は、ほかのアドレスを試してください。")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if model.pairingEndpoints.count > 1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("接続先", selection: Binding(
+                        get: { model.pairingEndpoints.first(where: { $0.id == selectedEndpoint })?.id ?? model.pairingEndpoints.first?.id ?? "" },
+                        set: { selectedEndpoint = $0 }
+                    )) {
+                        ForEach(model.pairingEndpoints) { endpoint in Text(endpoint.displayName).tag(endpoint.id) }
                     }
+                    Text("このMacには接続先が複数あります。端末が接続しているネットワークのアドレスを選んでください。端末から接続できない場合は、ほかのアドレスを試してください。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                PairingQRCodeImage(invitation: invitation, endpoint: endpoint, fingerprint: fingerprint)
+            }
+            // 状態が変わってもシートの高さが変わらないよう、QRコードの枠と期限の行を常に同じ大きさで置く。
+            VStack(spacing: 10) {
+                pairingCode
                     .frame(width: 256, height: 256)
-                if let expiresAt = model.invitationExpiresAt {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let remaining = max(0, Int(expiresAt.timeIntervalSince(context.date).rounded(.up)))
-                        Text("有効期限まで残り\(remaining / 60)分\(String(format: "%02d", remaining % 60))秒")
-                            .monospacedDigit()
-                    }
-                }
-                Text("信頼できる端末で読み取ってください。期限が切れたら「QRコードを再発行」を押してください。")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if model.busy {
-                ProgressView("QRコードを作成しています…")
-            } else if model.error == .invitation || model.invitation != nil {
-                Text("QRコードを作成できませんでした。")
-            } else {
-                Text("QRコードは使用済みか、有効期限が切れています。「QRコードを再発行」を押してください。")
+                pairingCodeCaption
+                    .font(.callout).foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
             HStack {
                 Spacer()
@@ -661,7 +651,61 @@ private struct HostView: View {
             }
         }
         .padding(24)
-        .frame(minWidth: 340)
+        .frame(width: 420)
+    }
+
+    private var pairingEndpoint: PairingEndpoint? {
+        model.pairingEndpoints.first(where: { $0.id == selectedEndpoint }) ?? model.pairingEndpoints.first
+    }
+
+    @ViewBuilder
+    private var pairingCode: some View {
+        if model.pairingSession != nil {
+            ProgressView("端末を登録しています…")
+        } else if !model.ready {
+            pairingCodeMessage(model.connectionDetail)
+        } else if let invitation = model.invitation, let fingerprint = model.fingerprint, let endpoint = pairingEndpoint {
+            PairingQRCodeImage(invitation: invitation, endpoint: endpoint, fingerprint: fingerprint)
+        } else if model.busy {
+            ProgressView("QRコードを作成しています…")
+        } else if model.error == .invitation || model.invitation != nil {
+            pairingCodeMessage("QRコードを作成できませんでした。")
+        } else {
+            pairingCodeMessage("QRコードは使用済みか、有効期限が切れています。「QRコードを再発行」を押してください。")
+        }
+    }
+
+    private func pairingCodeMessage(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private var pairingCodeCaption: some View {
+        if model.pairingSession == nil, model.ready, model.invitation != nil, let expiresAt = model.invitationExpiresAt {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = max(0, Int(expiresAt.timeIntervalSince(context.date).rounded(.up)))
+                Text("有効期限まで残り\(remaining / 60)分\(String(format: "%02d", remaining % 60))秒")
+            }
+        } else {
+            // 期限を出さないときも1行分の高さを保つ。
+            Text(" ")
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func removingSidebarToggle() -> some View {
+        if #available(macOS 14.0, *) {
+            toolbar(removing: .sidebarToggle)
+        } else {
+            self
+        }
     }
 }
 
