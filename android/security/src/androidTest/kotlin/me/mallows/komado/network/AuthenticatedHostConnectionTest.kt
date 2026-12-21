@@ -444,8 +444,6 @@ class AuthenticatedHostConnectionTest {
                                 "a=candidate:1 1 udp 1 127.0.0.1 54321 typ host\r\n" +
                                 "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n"
                             assertEquals(expected, (receive(socket) as SignalMessage.Answer).sdp)
-                            assertEquals(SignalMessage.ListDisplays, receive(socket))
-                            send(socket, SignalMessage.Displays(listOf(DisplayInfo(1, 1920, 1080, "Display"))))
                             assertEquals(SignalMessage.StopMedia, receive(socket))
                             send(socket, SignalMessage.MediaStopped)
                             assertEquals(SignalMessage.ListApplications(0), receive(socket))
@@ -473,16 +471,9 @@ class AuthenticatedHostConnectionTest {
                     "a=candidate:1 1 udp 1 127.0.0.1 54321 typ host\r\n" +
                     "a=candidate:2 1 udp 1 192.0.2.5 54322 typ host\r\n")
                 assertThrows(IOException::class.java) { paired.sendAnswer("v=0\r\ns=answer\r\n") }
-                var displayLists = 0
-                paired.requestStreamingDisplays { displays ->
-                    assertEquals(listOf(DisplayInfo(1, 1920, 1080, "Display")), displays)
-                    displayLists++
-                }
-                paired.requestStreamingDisplays { error("Queued display request was not discarded") }
                 paired.requestMediaStop()
                 assertThrows(IOException::class.java) { paired.requestMedia() }
                 assertTrue(paired.awaitClosure({ error("Unexpected window resize") }, { error("Unexpected missing target") }))
-                assertEquals(1, displayLists)
                 assertEquals(listOf(ApplicationInfo(123, "Test application")), paired.listApplications())
                 paired.requestMedia(applicationId = 123)
                 assertEquals("v=0\r\ns=second offer\r\n", paired.receiveOffer())
@@ -545,13 +536,12 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
-    @Test fun listsApplicationsLoadsIconAndStartsSelectedApp() {
+    @Test fun listsApplicationsAndStartsSelectedApp() {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()
             val id = UUID.randomUUID()
             val applications = (1..33).map { ApplicationInfo(it.toLong(), "Application $it") }
             val refreshed = applications + ApplicationInfo(34, "New application")
-            val icon = byteArrayOf(1, 2, 3, 4)
             val task = executor.submit {
                 (server.accept() as SSLSocket).use { socket ->
                     socket.soTimeout = 10_000
@@ -561,26 +551,14 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.Applications(32, applications.take(32)))
                     assertEquals(SignalMessage.ListApplications(32), receive(socket))
                     send(socket, SignalMessage.Applications(0, applications.drop(32)))
-                    assertEquals(SignalMessage.ApplicationIcon(33), receive(socket))
-                    send(socket, SignalMessage.ApplicationIconResult(33, icon))
                     assertEquals(SignalMessage.ListApplications(0), receive(socket))
                     send(socket, SignalMessage.Applications(32, refreshed.take(32)))
                     assertEquals(SignalMessage.ListApplications(32), receive(socket))
                     send(socket, SignalMessage.Applications(0, refreshed.drop(32)))
-                    assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
-                    send(socket, SignalMessage.ApplicationIconResult(34, icon))
                     assertEquals(SignalMessage.StartApplicationControl(34), receive(socket))
                     send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
                     receive(socket) as SignalMessage.Answer
-                    assertEquals(SignalMessage.ListApplications(0), receive(socket))
-                    send(socket, SignalMessage.Applications(32, refreshed.take(32)))
-                    assertEquals(SignalMessage.ListApplications(32), receive(socket))
                     send(socket, SignalMessage.CaptureChanged)
-                    send(socket, SignalMessage.Applications(0, refreshed.drop(32)))
-                    assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
-                    send(socket, SignalMessage.ApplicationIconResult(34, icon))
-                    assertEquals(SignalMessage.ListDisplays, receive(socket))
-                    send(socket, SignalMessage.Displays(emptyList()))
                     assertEquals(SignalMessage.StopMedia, receive(socket))
                     send(socket, SignalMessage.MediaStopped)
                 }
@@ -589,77 +567,20 @@ class AuthenticatedHostConnectionTest {
                 val connection = AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
                     "Android test", ByteArray(32), key) {}
                 assertEquals(applications, connection.listApplications())
-                assertTrue(icon.contentEquals(connection.applicationIcon(33)))
                 assertEquals(refreshed, connection.listApplications())
-                assertTrue(icon.contentEquals(connection.applicationIcon(34)))
                 connection.requestMedia(control = true, applicationId = 34)
                 connection.receiveOffer()
                 connection.sendAnswer("v=0\r\ns=answer\r\n")
-                var captureChanged = false
-                var displaysReceived = false
-                connection.requestStreamingApplications { streamed ->
-                    assertTrue(captureChanged)
-                    assertEquals(refreshed, streamed)
-                    connection.requestStreamingApplicationIcon(34)
-                    connection.requestStreamingApplicationIcon(33)
-                    connection.requestStreamingDisplays { displays ->
-                        assertEquals(emptyList<DisplayInfo>(), displays)
-                        displaysReceived = true
-                    }
-                    connection.discardQueuedStreamingApplicationRequests()
-                }
                 assertTrue(connection.awaitClosure(
-                    onCaptureChanged = { captureChanged = true },
+                    onCaptureChanged = { connection.requestMediaStop() },
                     onCaptureUnavailable = { error("Unexpected capture error") },
-                    onApplicationIcon = { appID, bytes ->
-                        assertEquals(34L, appID)
-                        assertTrue(icon.contentEquals(bytes))
-                        connection.requestMediaStop()
-                    },
                 ))
-                assertTrue(displaysReceived)
                 connection.close()
                 task.get(20, TimeUnit.SECONDS)
             } finally {
                 server.close()
                 executor.shutdownNow()
                 executor.awaitTermination(10, TimeUnit.SECONDS)
-            }
-        }
-    }
-
-    @Test fun unansweredIconCannotBlockTheNextPickerForever() {
-        withServer { server, fingerprint ->
-            val executor = Executors.newSingleThreadExecutor()
-            val task = executor.submit {
-                (server.accept() as SSLSocket).use { socket ->
-                    socket.soTimeout = 40_000
-                    socket.startHandshake()
-                    acceptPairing(socket)
-                    assertEquals(SignalMessage.StartMedia, receive(socket))
-                    send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
-                    receive(socket) as SignalMessage.Answer
-                    assertEquals(SignalMessage.ApplicationIcon(34), receive(socket))
-                    assertEquals(-1, socket.inputStream.read())
-                }
-            }
-            try {
-                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
-                    "Android test", ByteArray(32), key) {}.use { connection ->
-                    connection.requestMedia()
-                    connection.receiveOffer()
-                    connection.sendAnswer("v=0\r\ns=answer\r\n")
-                    connection.requestStreamingApplicationIcon(34)
-                    connection.discardQueuedStreamingApplicationRequests()
-                    connection.requestStreamingDisplays { error("No display response was sent") }
-                    try {
-                        assertFalse(connection.awaitClosure({}, {}))
-                    } catch (_: IOException) { }
-                    task.get(5, TimeUnit.SECONDS)
-                }
-            } finally {
-                server.close()
-                executor.shutdownNow()
             }
         }
     }
@@ -703,8 +624,6 @@ class AuthenticatedHostConnectionTest {
                     send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
                     receive(socket) as SignalMessage.Answer
                     send(socket, SignalMessage.CaptureChanged)
-                    assertEquals(SignalMessage.ListDisplays, receive(socket))
-                    send(socket, SignalMessage.Displays(emptyList()))
                     assertEquals(SignalMessage.RefreshWindow, receive(socket))
                     send(socket, SignalMessage.MediaStopped)
                     send(socket, SignalMessage.Offer("v=0\r\ns=refresh\r\n"))
@@ -721,7 +640,6 @@ class AuthenticatedHostConnectionTest {
                     it.requestMedia(windowId = 123, control = true, windowSize = WindowSize(1080, 1920))
                     assertEquals("v=0\r\ns=offer\r\n", it.receiveOffer())
                     it.sendAnswer("v=0\r\ns=answer\r\n")
-                    it.requestStreamingDisplays {}
                     assertTrue(it.awaitClosure(onCaptureChanged = { connection.requestMediaStop(refreshWindow = true) },
                         onCaptureUnavailable = { error("Unexpected missing target") }))
                     it.cancelPendingOffer { true }
