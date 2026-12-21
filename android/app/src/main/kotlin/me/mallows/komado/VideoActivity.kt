@@ -693,7 +693,7 @@ class VideoActivity : ComponentActivity() {
             back = ::backFromRemote,
             close = { finish() },
             recover = ::recover,
-            keyboard = { keyboard?.showKeyboard() },
+            keyboard = { keyboard?.run { if (isKeyboardVisible()) hideKeyboard() else showKeyboard() } },
             trackpad = {
                 trackpadSelected = !trackpadSelected
                 configureControlFeatures()

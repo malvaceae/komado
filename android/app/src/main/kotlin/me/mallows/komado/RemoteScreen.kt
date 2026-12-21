@@ -244,7 +244,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { keyBar() }
                             VerticalDivider(Modifier.height(28.dp))
-                            CompactToolbar(state, actions, { more = true }, Modifier.width(240.dp))
+                            CompactToolbar(state, actions, keyboardOpen, { more = true }, Modifier.width(240.dp))
                         }
                     } else keyBar()
                 }
@@ -253,7 +253,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                         Column(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth()) {
                                 RemoteTextButton(R.string.applications, state.videoReady, actions.applications, Modifier.weight(1f))
-                                if (state.controlMode) RemoteTextButton(R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f))
+                                if (state.controlMode) RemoteTextButton(R.string.keyboard, state.available, actions.keyboard, Modifier.weight(1f), checked = keyboardOpen)
                                 else RemoteTextButton(R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                             }
                             if (state.controlMode) Row(Modifier.fillMaxWidth()) {
@@ -263,7 +263,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                             }
                         }
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RemoteShareButtons(state, actions, Modifier.weight(1f))
+                        RemoteShareButtons(state, actions, keyboardOpen, Modifier.weight(1f))
                         RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.weight(1f))
                     }
                 }
@@ -301,7 +301,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                       val labeledButtonHeight = maxOf(48.dp, 32.dp + lineHeight)
                       val requiredHeight = if (showRecovery) labeledButtonHeight else labeledButtonHeight * 2
                       if (maxHeight < requiredHeight) {
-                          CompactToolbar(state, actions, { more = true },
+                          CompactToolbar(state, actions, keyboardOpen, { more = true },
                               Modifier.widthIn(max = maxOf(96.dp, maxWidth / 2)).align(Alignment.CenterEnd))
                       } else Column(Modifier.width(92.dp).fillMaxHeight()) {
                           Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -310,7 +310,7 @@ internal fun RemoteScreen(state: RemoteScreenState, renderer: RemoteVideoRendere
                                   modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
                                   color = MaterialTheme.colorScheme.onSurfaceVariant)
                               RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier.fillMaxWidth())
-                              if (!showRecovery) RemoteShareButtons(state, actions, Modifier.fillMaxWidth())
+                              if (!showRecovery) RemoteShareButtons(state, actions, keyboardOpen, Modifier.fillMaxWidth())
                           }
                           if (!showRecovery) {
                               RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, { more = true }, Modifier.fillMaxWidth())
@@ -472,12 +472,12 @@ private fun HideSystemBars(bars: Int, keyboardOpen: Boolean) {
 }
 
 @Composable
-private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenActions, showMore: () -> Unit, modifier: Modifier) {
+private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenActions, keyboardOpen: Boolean, showMore: () -> Unit, modifier: Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         RemoteToolbarButton(R.drawable.ic_arrow_back, R.string.back, true, actions.back, Modifier, iconOnly = true)
         if (!state.ended) {
             Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
-                RemoteShareButtons(state, actions, Modifier, iconOnly = true)
+                RemoteShareButtons(state, actions, keyboardOpen, Modifier, iconOnly = true)
             }
             RemoteToolbarButton(R.drawable.ic_more, R.string.more, state.videoReady, showMore, Modifier, iconOnly = true)
         }
@@ -485,10 +485,11 @@ private fun CompactToolbar(state: RemoteScreenState, actions: RemoteScreenAction
 }
 
 @Composable
-private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenActions, modifier: Modifier, iconOnly: Boolean = false) {
+private fun RemoteShareButtons(state: RemoteScreenState, actions: RemoteScreenActions, keyboardOpen: Boolean, modifier: Modifier, iconOnly: Boolean = false) {
     RemoteToolbarButton(R.drawable.ic_apps, R.string.applications, state.videoReady, actions.applications, modifier, iconOnly)
     if (state.controlMode) {
-        RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly)
+        RemoteToolbarButton(R.drawable.ic_keyboard, R.string.keyboard, state.available, actions.keyboard, modifier, iconOnly,
+            checked = keyboardOpen)
         RemoteToolbarButton(R.drawable.ic_trackpad, R.string.trackpad, state.trackpadAvailable, actions.trackpad, modifier, iconOnly,
             checked = state.trackpadEnabled)
     }

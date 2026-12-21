@@ -11,6 +11,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -128,7 +130,7 @@ class SpecialKeyBarTest {
         assertKeyName(R.string.modifier_shift)
         assertKeyName(R.string.key_up)
         assertKeyName(R.string.key_right)
-        compose.onNode(keyboard).performClick()
+        compose.onNode(keyboard).assertIsOff().performClick()
         waitForKeyboard(true)
         if (landscape) {
             val escape = compose.onNodeWithText("Esc")
@@ -162,7 +164,8 @@ class SpecialKeyBarTest {
         }
         control.performClick().assertIsNotSelected()
         waitForKeyboard(true)
-        scenario.onActivity { (it.currentFocus as RemoteKeyboardView).hideKeyboard() }
+        if (landscape) scenario.onActivity { (it.currentFocus as RemoteKeyboardView).hideKeyboard() }
+        else compose.onNode(keyboard).assertIsOn().performClick()
         waitForKeyboard(false)
         pressCommand()
         waitForKeyboard(true)
