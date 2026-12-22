@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import KomadoProtocol
 
 struct ApplicationSelection: Sendable {
     let info: ApplicationInfo

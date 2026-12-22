@@ -1,4 +1,5 @@
 import Foundation
+import KomadoProtocol
 
 public enum MediaTarget: Equatable, Sendable {
     case mainDisplay

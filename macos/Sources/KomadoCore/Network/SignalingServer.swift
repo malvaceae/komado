@@ -1,4 +1,5 @@
 import Foundation
+import KomadoProtocol
 import Network
 import Security
 import dnssd

@@ -6,6 +6,36 @@ public struct ClipboardRequest: Equatable, Sendable {
     public let captureRevision: UInt64
     public let operation: Operation
 
+    public init(sequence: UInt64, captureRevision: UInt64, operation: Operation) {
+        self.sequence = sequence
+        self.captureRevision = captureRevision
+        self.operation = operation
+    }
+
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence),
+              (1...ControlInput.maximumSequence).contains(captureRevision) else { throw ControlInput.MessageError.invalid }
+        var fields = ["1", "", String(sequence), String(captureRevision)]
+        switch operation {
+        case .get: fields[1] = "clipboard.get"
+        case .prepare: fields[1] = "clipboard.prepare"
+        case .autoStart: fields[1] = "clipboard.auto.start"
+        case .autoPoll: fields[1] = "clipboard.auto.poll"
+        case .autoPrepare: fields[1] = "clipboard.auto.prepare"
+        case let .set(text):
+            guard ClipboardCodec.validText(text) else { throw ControlInput.MessageError.invalid }
+            fields[1] = "clipboard.set"
+            fields.append(text)
+        case let .autoSet(text):
+            guard ClipboardCodec.validText(text) else { throw ControlInput.MessageError.invalid }
+            fields[1] = "clipboard.auto.set"
+            fields.append(text)
+        }
+        let data = try ClipboardCodec.encode(fields)
+        guard ControlInput.decode(data) == .clipboard(self) else { throw ControlInput.MessageError.invalid }
+        return data
+    }
+
     static func operation(_ fields: [String]) -> Operation? {
         switch (fields[1], fields.count) {
         case ("clipboard.get", 4): .get

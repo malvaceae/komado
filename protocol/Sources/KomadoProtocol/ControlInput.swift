@@ -1,6 +1,7 @@
 import Foundation
 
 public enum ControlInput: Equatable, Sendable {
+    public enum MessageError: Error, Equatable { case invalid }
     public static let maximumSequence: UInt64 = 9_007_199_254_740_991
 
     case pointer(PointerInput)
@@ -55,6 +56,16 @@ public enum ControlInput: Equatable, Sendable {
         default:
             guard let operation = ClipboardRequest.operation(fields) else { return nil }
             return .clipboard(ClipboardRequest(sequence: sequence, captureRevision: revision, operation: operation))
+        }
+    }
+
+    public func encode() throws -> Data {
+        switch self {
+        case let .pointer(value): try value.encode()
+        case let .text(value): try value.encode()
+        case let .preview(value): try value.encode()
+        case let .key(value): try value.encode()
+        case let .clipboard(value): try value.encode()
         }
     }
 }

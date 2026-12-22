@@ -1,4 +1,5 @@
 import Foundation
+import KomadoProtocol
 
 public actor ServerHandshake {
     private enum Mode { case pairing, authentication(UUID) }

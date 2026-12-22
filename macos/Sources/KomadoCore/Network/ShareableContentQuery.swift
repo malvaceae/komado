@@ -1,3 +1,4 @@
+import KomadoProtocol
 @preconcurrency import ScreenCaptureKit
 
 @MainActor

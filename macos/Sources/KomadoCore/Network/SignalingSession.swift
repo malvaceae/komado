@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import KomadoProtocol
 import os
 import Network
 

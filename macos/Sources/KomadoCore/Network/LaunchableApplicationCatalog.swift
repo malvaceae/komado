@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import Foundation
+import KomadoProtocol
 
 struct LaunchableApplication: Sendable {
     let info: ApplicationInfo
