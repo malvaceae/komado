@@ -5,4 +5,8 @@
 .kotlin/
 local.properties
 **/build/
+ios/*.xcodeproj
+ios/Komado/Info.plist
+ios/.derived*/
+xcuserdata/
 __pycache__/

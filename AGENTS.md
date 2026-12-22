@@ -1,12 +1,12 @@
 # 開発エージェント向けの決まり
 
-KomadoはMacをホスト、Android端末をクライアントとして使うアプリです。使い方とビルド方法は[README](README.md)にあります。アプリ名はKomado、アプリIDと名前空間の基点は `me.mallows.komado` です。
+KomadoはMacをホスト、AndroidまたはiOSの端末をクライアントとして使うアプリです。使い方とビルド方法は[README](README.md)にあります。アプリ名はKomado、アプリIDと名前空間の基点は `me.mallows.komado` です。
 
 ## 実装
 
-- Macの画面はSwiftUI、Androidの画面はJetpack ComposeとMaterial 3で作る。画面収録や入力にはOSの公開APIを使い、対応するOSで利用できることを確かめる。
+- MacとiOSの画面はSwiftUI、Androidの画面はJetpack ComposeとMaterial 3で作る。画面収録や入力にはOSの公開APIを使い、対応するOSで利用できることを確かめる。
 - すべての画面で各OSの標準的な操作と用語を優先する。同じ操作には一貫した表示と挙動を使い、次に何が起きるか分かるようにして、余分な手順を省く。
-- 通信仕様を変えるときは、MacとAndroidの実装、`protocol/schemas/` のスキーマ、`protocol/fixtures/` の共通テストデータを一緒に確認する。
+- 通信仕様を変えるときは、Mac、Android、iOSの実装、`protocol/schemas/` のスキーマ、`protocol/fixtures/` の共通テストデータを一緒に確認する。
 - 依存バージョンを固定し、更新時には両端の互換性を確認する。未配布の旧版との互換処理、将来のためだけの抽象化、テストだけで使う製品向けAPIは追加しない。
 - OSやCPUの対応範囲を狭めるときや、利用者の操作を独自に制限するときは、必要な理由と影響を確認する。
 - 端末認証、通信の暗号化、入力の検証を行う。認証情報や署名鍵をコミットしない。画面の内容、入力文字列、クリップボードの内容をログに残さない。
@@ -24,10 +24,12 @@ KomadoはMacをホスト、Android端末をクライアントとして使うア�
 
 ## 検証
 
-開発環境で変更箇所に合うテストを実行する。Macのテストには `swift test --package-path macos`、Androidの単体テストとlintには次のコマンドを使う。
+開発環境で変更箇所に合うテストを実行する。Macのテストには `swift test --package-path macos`、Androidの単体テストとlint、iOSのビルドには次のコマンドを使う。
 
 ```sh
 ./android/gradlew -p android :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug
+xcodegen --spec ios/project.yml
+xcodebuild -project ios/Komado.xcodeproj -scheme Komado -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath ios/.derived test
 ```
 
 Macの前面を切り替えたりウインドウを操作したりするテストは、利用者の操作を妨げないときに `KOMADO_GUI_TESTS=1 swift test --package-path macos` で実行する。
