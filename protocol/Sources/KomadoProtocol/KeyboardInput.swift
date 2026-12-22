@@ -35,6 +35,24 @@ public struct KeyboardKey: Equatable, Sendable {
     public let key: Key
     // 修飾キーのビットは両端でCommand、Option、Control、Shiftの順に割り当てる。
     public let modifiers: UInt8
+
+    public init(sequence: UInt64, captureRevision: UInt64, key: Key, modifiers: UInt8) {
+        self.sequence = sequence
+        self.captureRevision = captureRevision
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence),
+              (1...ControlInput.maximumSequence).contains(captureRevision),
+              modifiers <= 15 else { throw ControlInput.MessageError.invalid }
+        let data = try JSONSerialization.data(withJSONObject: ["1", "keyboard.key", String(sequence), String(captureRevision),
+                                                              key.rawValue, String(modifiers)],
+                                              options: [.withoutEscapingSlashes])
+        guard ControlInput.decode(data) == .key(self) else { throw ControlInput.MessageError.invalid }
+        return data
+    }
 }
 
 public struct KeyboardText: Equatable, Sendable {
@@ -45,14 +63,28 @@ public struct KeyboardText: Equatable, Sendable {
     public let composition: UInt64?
     public let focus: UInt64?
 
-    init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true, composition: UInt64? = nil,
-         focus: UInt64? = nil) {
+    public init(sequence: UInt64, captureRevision: UInt64, text: String, isLastChunk: Bool = true, composition: UInt64? = nil,
+                focus: UInt64? = nil) {
         self.sequence = sequence
         self.captureRevision = captureRevision
         self.text = text
         self.isLastChunk = isLastChunk
         self.composition = composition
         self.focus = focus
+    }
+
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence),
+              (1...ControlInput.maximumSequence).contains(captureRevision),
+              Self.validText(text) else { throw ControlInput.MessageError.invalid }
+        if let composition, composition == 0 || composition >= sequence { throw ControlInput.MessageError.invalid }
+        if let focus, focus == 0 || focus >= (composition ?? sequence) { throw ControlInput.MessageError.invalid }
+        let data = try JSONSerialization.data(withJSONObject: ["1", "keyboard.text", String(sequence), String(captureRevision),
+                                                              text, isLastChunk ? "last" : "more",
+                                                              String(composition ?? 0), String(focus ?? 0)],
+                                              options: [.withoutEscapingSlashes])
+        guard ControlInput.decode(data) == .text(self) else { throw ControlInput.MessageError.invalid }
+        return data
     }
 
     static func validText(_ value: String) -> Bool {
@@ -69,7 +101,7 @@ public struct KeyboardPreview: Equatable, Sendable {
     public let composition: UInt64
     public let focus: UInt64?
 
-    init(sequence: UInt64, captureRevision: UInt64, composition: UInt64, focus: UInt64? = nil) {
+    public init(sequence: UInt64, captureRevision: UInt64, composition: UInt64, focus: UInt64? = nil) {
         self.sequence = sequence
         self.captureRevision = captureRevision
         self.composition = composition

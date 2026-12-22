@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 public struct PointerInput: Equatable, Sendable {
@@ -34,9 +33,34 @@ public struct PointerInput: Equatable, Sendable {
         return Data(#"["1","pointer.drag.ack","\#(sequence)"]"#.utf8)
     }
 
-    public func point(in geometry: CaptureGeometry, mapping: CaptureFrameMapping) -> CGPoint? {
-        guard let normalized = mapping.normalizedContentPoint(x: Double(x) / 1_000_000, y: Double(y) / 1_000_000) else { return nil }
-        return geometry.point(x: normalized.x, y: normalized.y, captureRevision: captureRevision)
+    public func encode() throws -> Data {
+        guard (1...ControlInput.maximumSequence).contains(sequence),
+              (1...ControlInput.maximumSequence).contains(captureRevision),
+              x <= 1_000_000, y <= 1_000_000, modifiers <= 15 else { throw ControlInput.MessageError.invalid }
+        var fields = ["1", "", String(sequence), String(captureRevision), String(x), String(y)]
+        switch action {
+        case let .click(button, count):
+            guard count == 1 || count == 2 && button == .left else { throw ControlInput.MessageError.invalid }
+            fields[1] = "pointer.click"
+            fields.append(button.rawValue)
+            if count == 2 || modifiers != 0 { fields.append(String(count)) }
+            if modifiers != 0 { fields.append(String(modifiers)) }
+        case let .scroll(horizontal, vertical):
+            guard modifiers == 0, (-120...120).contains(horizontal), (-120...120).contains(vertical),
+                  horizontal != 0 || vertical != 0 else { throw ControlInput.MessageError.invalid }
+            fields[1] = "pointer.scroll"
+            fields.append(contentsOf: [String(horizontal), String(vertical)])
+        case let .drag(phase):
+            fields[1] = "pointer.drag"
+            fields.append(phase.rawValue)
+            if modifiers != 0 { fields.append(String(modifiers)) }
+        case .move:
+            guard modifiers == 0 else { throw ControlInput.MessageError.invalid }
+            fields[1] = "pointer.move"
+        }
+        let data = try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes])
+        guard ControlInput.decode(data) == .pointer(self) else { throw ControlInput.MessageError.invalid }
+        return data
     }
 
     static func action(_ fields: [String]) -> (Action, modifiers: UInt8)? {

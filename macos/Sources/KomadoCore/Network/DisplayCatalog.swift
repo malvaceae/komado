@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import KomadoProtocol
 
 enum DisplayCatalog {
     enum CatalogError: Error { case unavailable }

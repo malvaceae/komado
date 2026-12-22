@@ -17,4 +17,12 @@ public struct PointerLayout: Equatable, Sendable {
               (1...65_535).contains(width), (1...65_535).contains(height) else { throw MessageError.invalid }
         return try JSONSerialization.data(withJSONObject: ["1", "pointer.layout", String(revision), String(width), String(height)])
     }
+
+    public static func decode(_ data: Data) throws -> PointerLayout {
+        guard let fields = ControlFields.decode(data, type: "pointer.layout", count: 5...5, limit: 256),
+              let revision = ControlFields.sequence(fields[2]),
+              let width = ControlFields.integer(fields[3], max: 65_535), width > 0,
+              let height = ControlFields.integer(fields[4], max: 65_535), height > 0 else { throw MessageError.invalid }
+        return PointerLayout(revision: revision, width: Int(width), height: Int(height))
+    }
 }

@@ -366,7 +366,7 @@ private struct HostView: View {
             }
         } else if model.devices.isEmpty {
             emptyState(symbol: "smartphone", title: "端末を登録してください",
-                       message: "AndroidのKomadoでQRコードを読み取ると、このMacの画面やアプリを端末から使えます。") {
+                       message: "端末のKomadoでQRコードを読み取ると、このMacの画面やアプリを端末から使えます。") {
                 Button("端末を追加…", action: addDevice)
                     .controlSize(.large)
                     .disabled(!model.canIssueInvitation)

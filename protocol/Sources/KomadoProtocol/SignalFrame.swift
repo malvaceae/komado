@@ -25,7 +25,7 @@ public enum SignalFrame {
         private var closed = false
         private var payloadLength: Int { buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) } }
 
-        var bytesToNextFrame: Int {
+        public var bytesToNextFrame: Int {
             buffer.count < 4 ? 4 - buffer.count : 4 + payloadLength - buffer.count
         }
 
