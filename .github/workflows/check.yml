@@ -39,3 +39,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Test and lint
         run: ./android/gradlew -p android :core:test :app:testDebugUnitTest :app:lintDebug :security:lintDebug :app:assembleDebugAndroidTest :security:assembleDebugAndroidTest
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select Xcode
+        run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          swift --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test
+        run: |
+          xcodegen --spec ios/project.yml
+          destination=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')
+          xcodebuild -project ios/Komado.xcodeproj -scheme Komado -destination "platform=iOS Simulator,id=$destination" -derivedDataPath ios/.derived test
