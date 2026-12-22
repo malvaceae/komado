@@ -611,7 +611,7 @@ class TargetSelectionTest {
                             assertEquals(SignalMessage.ListWindows(0), nextRequest(socket))
                         }
                         sendSignal(socket, SignalMessage.Windows(0, listOf(draft)))
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextRequest(socket))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), applicationRequest(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(15, TimeUnit.SECONDS))
                             assertEquals(1L, click.captureRevision)
@@ -1294,7 +1294,7 @@ class TargetSelectionTest {
                         }
                         assertEquals(SignalMessage.ListWindows(0), receiveSignal(socket))
                         sendSignal(socket, SignalMessage.Windows(0, listOf(window.copy(title = newTitle))))
-                        assertEquals(SignalMessage.StartApplicationControl(app.id), nextRequest(socket))
+                        assertEquals(SignalMessage.StartApplicationControl(app.id), applicationRequest(socket))
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             sendSignal(socket, SignalMessage.WindowTitle(window.id, "Later document"))
                             val click = TestHost.read<PointerClick>(channel.nextMessage().get(20, TimeUnit.SECONDS))
@@ -1875,7 +1875,11 @@ class TargetSelectionTest {
                         sendSignal(socket, SignalMessage.Windows(0, listOf(appWindow)))
                         val start = answerDisplays(socket, listOf(display))
                         if (displayTarget) assertEquals(SignalMessage.StartDisplayControl(display.id), start)
-                        else assertEquals(SignalMessage.StartApplicationControl(app.id), start)
+                        else {
+                            assertEquals(SignalMessage.ListApplications(0), start)
+                            sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+                            assertEquals(SignalMessage.StartApplicationControl(app.id), receiveSignal(socket))
+                        }
                         streamTestVideo(socket, codec = "VP8") { channel ->
                             val point = TestHost.read<PointerClick>(channel.nextMessage().get(25, TimeUnit.SECONDS))
                             assertTrue("Expected the zoomed position, got $point", point.x in 645_000..665_000)
@@ -2096,6 +2100,13 @@ class TargetSelectionTest {
                 else -> return request
             }
         }
+    }
+
+    // Macは取得済みのアプリ一覧にあるIDだけを共有するため、要求の前に一覧を返す。
+    private fun applicationRequest(socket: SSLSocket): SignalMessage {
+        assertEquals(SignalMessage.ListApplications(0), nextRequest(socket))
+        sendSignal(socket, SignalMessage.Applications(0, listOf(app)))
+        return nextRequest(socket)
     }
 
     private fun nextRequest(socket: SSLSocket): SignalMessage {

@@ -425,10 +425,7 @@ class VideoActivity : ComponentActivity() {
         val size = if (selection is Selection.Window && canControl(selection)) desiredWindowSize() else null
         targetState = TargetState(selection, size, TargetPhase.OPENING)
         remote.status = R.string.screen_waiting
-        executor.execute {
-            if (selection is Selection.Application) startMedia(established, selection)
-            else prepareTarget(established, selection, size)
-        }
+        executor.execute { prepareTarget(established, selection, size) }
     }
 
     private fun stopWindowWatch() {
