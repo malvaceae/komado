@@ -4,6 +4,8 @@ struct HostListView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var fullscreen = false
     @State private var details: HostRecord?
     @State private var removing: HostRecord?
     @State private var discarding: HostRecord?
@@ -16,7 +18,7 @@ struct HostListView: View {
     private var navigation: some View {
         Group {
             if sizeClass == .regular {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: fullscreen ? .constant(.detailOnly) : $columns) {
                     sidebar
                 } detail: {
                     if let selected = model.selected {
@@ -26,6 +28,7 @@ struct HostListView: View {
                         ContentUnavailableView("Macを選択", systemImage: "desktopcomputer")
                     }
                 }
+                .onPreferenceChange(SessionFullscreenKey.self) { fullscreen = $0 }
             } else {
                 NavigationStack {
                     sidebar

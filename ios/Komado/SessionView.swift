@@ -2,6 +2,14 @@ import SwiftUI
 import KomadoProtocol
 @preconcurrency import LiveKitWebRTC
 
+struct SessionFullscreenKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 struct SessionView: View {
     @ObservedObject var session: SessionModel
     @EnvironmentObject private var model: AppModel
@@ -44,6 +52,7 @@ struct SessionView: View {
             }
         }
         .background(fullscreen ? Color.black : Color(uiColor: .systemBackground))
+        .preference(key: SessionFullscreenKey.self, value: fullscreen)
         // キーボードの表示に影響されない画面全体の大きさで縦横を判定する。
         .background {
             GeometryReader { proxy in

@@ -261,19 +261,28 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertFalse(app.navigationBars.buttons["戻る"].exists, app.debugDescription)
         XCTAssertTrue(app.switches["トラックパッド"].exists, app.debugDescription)
         attach(app, name: "landscape")
-        app.switches["キーボード"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        XCTAssertTrue(app.buttons["Esc"].exists, app.debugDescription)
+        // 映像が表示されても、共有開始の通知を受け取るまでは入力できない。
+        let keyboard = app.switches["キーボード"]
+        XCTAssertTrue(waitUntil(timeout: 10) { keyboard.exists && keyboard.isEnabled }, app.debugDescription)
+        keyboard.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { keyboard.exists && keyboard.value as? String == "1" }, app.debugDescription)
+        XCTAssertTrue(app.buttons["Esc"].isEnabled, app.debugDescription)
         attach(app, name: "landscape-keyboard")
-        app.switches["キーボード"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keyboard.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { keyboard.exists && keyboard.value as? String == "0" }, app.debugDescription)
 
+        let sidebar = app.navigationBars["Macを選択"]
+        let sidebarWasVisible = sidebar.exists && sidebar.isHittable
         app.buttons.matching(identifier: "その他").firstMatch.tap()
         XCTAssertTrue(app.buttons["全画面表示"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["全画面表示"].tap()
         XCTAssertTrue(app.buttons["全画面を終了"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitUntil(timeout: 5) { !sidebar.exists || !sidebar.isHittable }, app.debugDescription)
         attach(app, name: "fullscreen")
         app.buttons["全画面を終了"].tap()
+        if sidebarWasVisible {
+            XCTAssertTrue(waitUntil(timeout: 5) { sidebar.exists && sidebar.isHittable }, app.debugDescription)
+        }
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.navigationBars.buttons["戻る"].waitForExistence(timeout: 5), app.debugDescription)
         app.navigationBars.buttons["戻る"].tap()
