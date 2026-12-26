@@ -2,8 +2,11 @@ import Foundation
 import Network
 
 enum HostBrowser {
+    static func matches(_ serviceName: String, fingerprint: String) -> Bool {
+        serviceName.lowercased() == "komado-" + fingerprint.prefix(40).lowercased()
+    }
+
     static func discover(fingerprint: String) async -> [HostEndpoint] {
-        let name = "Komado-" + fingerprint.prefix(40).lowercased()
         let collector = DiscoveryCollector()
         let browser = NWBrowser(for: .bonjour(type: "_komado._tcp", domain: "local."), using: .tcp)
         browser.stateUpdateHandler = { state in
@@ -15,7 +18,7 @@ enum HostBrowser {
         browser.browseResultsChangedHandler = { results, _ in
             for result in results {
                 guard case let .service(serviceName, _, _, _) = result.endpoint,
-                      serviceName.lowercased() == name, collector.begin(result.endpoint) else { continue }
+                      matches(serviceName, fingerprint: fingerprint), collector.begin(result.endpoint) else { continue }
                 Task {
                     if let endpoint = await resolve(result.endpoint) { collector.add(endpoint) }
                 }
