@@ -68,8 +68,6 @@ final class MediaSession: NSObject, ObservableObject {
         peer = Self.makePeer(factory: factory)
         super.init()
         peer?.delegate = self
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     func reset() {
@@ -106,6 +104,13 @@ final class MediaSession: NSObject, ObservableObject {
         return factory.peerConnection(with: configuration, constraints: constraints, delegate: nil)
     }
 
+    // 音声出力の切り替えに時間がかかるため、共有開始時にメインスレッドの外で準備する。
+    private nonisolated static func preparePlayback() async {
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setCategory(.playback, mode: .moviePlayback)
+        try? audio.setActive(true)
+    }
+
     func acceptOffer(_ sdp: String) {
         guard let peer else {
             onSetupFailed?()
@@ -119,9 +124,11 @@ final class MediaSession: NSObject, ObservableObject {
         }
         let offer = LKRTCSessionDescription(type: .offer, sdp: sdp)
         Task { [weak self] in
+            await Self.preparePlayback()
+            guard let self, !self.closed, self.peer === peer else { return }
             do {
                 try await peer.setRemoteDescription(offer)
-                guard let self, !self.closed, self.peer === peer else { return }
+                guard !self.closed, self.peer === peer else { return }
                 let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
                 let answer = try await peer.answer(for: constraints)
                 guard !self.closed, self.peer === peer else { return }
@@ -129,7 +136,7 @@ final class MediaSession: NSObject, ObservableObject {
                 guard !self.closed, self.peer === peer else { return }
                 self.sendAnswerIfReady(localDescriptionSet: true)
             } catch {
-                guard let self, self.peer === peer else { return }
+                guard self.peer === peer else { return }
                 self.fail()
             }
         }
