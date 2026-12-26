@@ -7,17 +7,38 @@ import XCTest
 @testable import Komado
 
 final class ProtocolFixtureTests: XCTestCase {
-    func testPairingInvitations() throws {
+    private func loadFixture(_ name: String) throws -> [String: [String]] {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: root.appendingPathComponent("protocol/fixtures/pairing-invitations.json"))
-        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String]])
+        let data = try Data(contentsOf: root.appendingPathComponent("protocol/fixtures/\(name).json"))
+        return try JSONDecoder().decode([String: [String]].self, from: data)
+    }
+
+    func testPairingInvitations() throws {
+        let fixture = try loadFixture("pairing-invitations")
         for value in try XCTUnwrap(fixture["valid"]) {
             let invitation = try PairingInvitation.decode(Data(value.utf8))
             XCTAssertEqual(try PairingInvitation.decode(invitation.encode()), invitation)
         }
         for value in try XCTUnwrap(fixture["invalid"]) {
             XCTAssertThrowsError(try PairingInvitation.decode(Data(value.utf8)))
+        }
+    }
+
+    func testPointerMessagesMatchSharedFixtures() throws {
+        for name in ["pointer-click", "pointer-drag", "pointer-move", "pointer-scroll"] {
+            let fixture = try loadFixture(name)
+            for value in try XCTUnwrap(fixture["valid"]) {
+                let data = Data(value.utf8)
+                guard case let .pointer(input) = ControlInput.decode(data) else {
+                    XCTFail(name)
+                    continue
+                }
+                XCTAssertEqual(try input.encode(), data, name)
+            }
+            for value in try XCTUnwrap(fixture["invalid"]) {
+                XCTAssertNil(ControlInput.decode(Data(value.utf8)), name)
+            }
         }
     }
 

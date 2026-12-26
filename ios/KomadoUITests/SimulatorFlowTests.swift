@@ -34,24 +34,19 @@ final class SimulatorFlowTests: XCTestCase {
             let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
             XCTAssertTrue(photo.waitForExistence(timeout: 8), app.debugDescription)
             photo.tap()
-            if app.alerts.firstMatch.waitForExistence(timeout: 8) {
-                XCTFail(app.alerts.firstMatch.label + "\n" + app.debugDescription)
-            }
-            XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 40), app.debugDescription)
+            let result = app.alerts.firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 40), "登録結果が表示されませんでした。")
+            XCTAssertEqual(result.label, "登録しました。")
+            result.buttons["OK"].tap()
+            XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
             app.staticTexts["nakai"].tap()
         }
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25)
                       || app.staticTexts["アプリ"].waitForExistence(timeout: 5), app.debugDescription)
         attach(app, name: "catalog")
         openFirstTarget(in: app)
-        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        waitForSession(app)
         attach(app, name: "session")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        if app.switches["キーボード"].waitForExistence(timeout: 3) {
-            app.switches["キーボード"].tap()
-            app.switches["キーボード"].tap()
-        }
         app.buttons.matching(identifier: "その他").firstMatch.tap()
         revealInMoreSheet(app, "接続情報")
         XCTAssertTrue(app.buttons["接続情報"].waitForExistence(timeout: 5), app.debugDescription)
@@ -207,22 +202,25 @@ final class SimulatorFlowTests: XCTestCase {
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
         openScrollDocument(in: app)
-        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        let escape = app.buttons["Esc"]
+        XCTAssertTrue(waitUntil(timeout: 30) { escape.exists && escape.isEnabled }, app.debugDescription)
         attach(app, name: "before-mouse-right-click")
-        let text = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.45))
-        text.rightClick()
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // iPadでは左にMacの一覧が並ぶため、映像の領域を基準にする。
+        let video = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Macの画面。'")).firstMatch
+        XCTAssertTrue(video.exists, app.debugDescription)
+        let text = video.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.45))
+        try checkMouseAction("右クリック", on: video) { text.rightClick() }
         attach(app, name: "after-mouse-right-click")
-        app.buttons["Esc"].tap()
+        escape.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         attach(app, name: "before-mouse-wheel")
-        text.scroll(byDeltaX: 0, deltaY: -120)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        try checkMouseAction("ホイールの回転", on: video) { text.scroll(byDeltaX: 0, deltaY: 120) }
         attach(app, name: "after-mouse-wheel")
-        mouseClick(in: app, at: CGVector(dx: 0.62, dy: 0.45), button: 2)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
-        attach(app, name: "after-mouse-middle-click")
+        let start = video.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.41))
+        try checkMouseAction("ドラッグ", on: video) {
+            start.click(forDuration: 0.15, thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.52)))
+        }
+        attach(app, name: "after-mouse-drag")
         XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.exists, app.debugDescription)
         app.navigationBars.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
@@ -721,22 +719,29 @@ final class SimulatorFlowTests: XCTestCase {
         add(shot)
     }
 
-    private func mouseClick(in app: XCUIApplication, at offset: CGVector, button: Int) {
-        let point = app.coordinate(withNormalizedOffset: offset).screenPoint
-        let pathClass = NSClassFromString("XCPointerEventPath") as! NSObject.Type
-        let allocated = pathClass.perform(NSSelectorFromString("alloc")).takeUnretainedValue() as! NSObject
-        typealias PathInit = @convention(c) (NSObject, Selector, CGPoint) -> Unmanaged<NSObject>
-        let path = unsafeBitCast(msgSend, to: PathInit.self)(
-            allocated, NSSelectorFromString("initForMouseEventsAtLocation:"), point
-        ).takeRetainedValue()
-        typealias ButtonEvent = @convention(c) (NSObject, Selector, Int, Double, Int) -> Void
-        unsafeBitCast(msgSend, to: ButtonEvent.self)(
-            path, NSSelectorFromString("pressButton:atOffset:clickCount:"), button, 0.0, 1
-        )
-        unsafeBitCast(msgSend, to: ButtonEvent.self)(
-            path, NSSelectorFromString("releaseButton:atOffset:clickCount:"), button, 0.05, 1
-        )
-        synthesize(name: "mouse-click", paths: [path])
+    private func checkMouseAction(_ name: String, on video: XCUIElement, _ action: () -> Void) throws {
+        func luminance() -> [UInt8]? {
+            guard let image = video.screenshot().image.cgImage else { return nil }
+            let size = 128
+            var pixels = [UInt8](repeating: 0, count: size * size)
+            let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                              bitsPerComponent: 8, bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                context.interpolationQuality = .high
+                context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+                return true
+            }
+            return rendered ? pixels : nil
+        }
+        let before = try XCTUnwrap(luminance())
+        action()
+        // 映像の圧縮による濃淡の揺れやカーソルの点滅だけでは成功としない。
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            guard let after = luminance() else { return false }
+            let changed = zip(before, after).filter { abs(Int($0) - Int($1)) >= 16 }
+            return changed.count > before.count / 400
+        }, "\(name)の後もMacの映像が変わりませんでした。")
     }
 
     private func twoFingerTap(in app: XCUIApplication, at offset: CGVector) {
