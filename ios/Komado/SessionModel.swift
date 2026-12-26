@@ -652,6 +652,7 @@ final class SessionModel: ObservableObject {
         do {
             launchable = try await connection.listLaunchableApplications()
             launchState = .loaded
+            guard !Task.isCancelled else { return }
             let applications = launchable
             iconTask = Task { [weak self] in
                 for application in applications {
@@ -766,7 +767,8 @@ final class SessionModel: ObservableObject {
     // MARK: - 共有
 
     func open(_ target: ShareTarget, viewOnly: Bool = false) {
-        guard let connection, ended == nil else { return }
+        // 一覧の取得中に共有を始めると、取得の続きが共有中の接続に要求を送ってしまう。
+        guard connection != nil, ended == nil, !loading else { return }
         activeTarget = target
         self.viewOnly = viewOnly
         returning = false
@@ -784,9 +786,7 @@ final class SessionModel: ObservableObject {
         openTask?.cancel()
         openTask = Task {
             await stopWatch()
-            if case .application = target {
-                _ = try? await connection.listApplications()
-            }
+            guard !Task.isCancelled else { return }
             await startMedia(target)
         }
     }
