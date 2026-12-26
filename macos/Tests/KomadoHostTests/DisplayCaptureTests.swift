@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import Foundation
 import KomadoCore
@@ -287,6 +288,22 @@ private final class WindowMarkerView: NSView {
     }
 }
 
+enum CaptureTestFrame {
+    private static let context = CIContext()
+
+    // 収録したYUVの輝度と色差は別の面にある。色を比較するときだけBGRAに変換する。
+    static func bgra(_ input: CVPixelBuffer) -> CVPixelBuffer? {
+        if CVPixelBufferGetPixelFormatType(input) == kCVPixelFormatType_32BGRA { return input }
+        var output: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(input), CVPixelBufferGetHeight(input),
+                                  kCVPixelFormatType_32BGRA, attributes, &output) == kCVReturnSuccess,
+              let output else { return nil }
+        context.render(CIImage(cvPixelBuffer: input), to: output)
+        return output
+    }
+}
+
 final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var detected: CGPoint?
@@ -299,9 +316,8 @@ final class WindowMarkerRenderer: NSObject, LKRTCVideoRenderer, @unchecked Senda
 
     func renderFrame(_ frame: LKRTCVideoFrame?) {
         guard point == nil, let buffer = frame?.buffer as? LKRTCCVPixelBuffer else { return }
-        let image = buffer.pixelBuffer
-        guard CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA else { return }
-        CVPixelBufferLockBaseAddress(image, .readOnly)
+        guard let image = CaptureTestFrame.bgra(buffer.pixelBuffer),
+              CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return }
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         guard let bytes = CVPixelBufferGetBaseAddress(image)?.assumingMemoryBound(to: UInt8.self) else { return }
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)

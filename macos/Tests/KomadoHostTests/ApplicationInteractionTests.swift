@@ -18,8 +18,8 @@ private final class MenuFrameProbe: NSObject, LKRTCVideoRenderer, @unchecked Sen
         lock.withLock { image = buffer.pixelBuffer }
     }
     func pixel(at point: CGPoint) -> [UInt8]? {
-        guard let image = lock.withLock({ image }) else { return nil }
-        CVPixelBufferLockBaseAddress(image, .readOnly)
+        guard let buffer = lock.withLock({ image }), let image = CaptureTestFrame.bgra(buffer),
+              CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         guard let address = CVPixelBufferGetBaseAddress(image) else { return nil }
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
@@ -200,13 +200,28 @@ final class ApplicationInteractionTests: DesktopTestCase {
             let visible = try XCTUnwrap(ControlWindowSnapshot.onScreen())
             let bounds = try XCTUnwrap(safety.captureBounds(for: current, mapping: expanded, windows: visible, attachedPanel: panel))
             let geometry = try XCTUnwrap(CaptureGeometry(revision: capture.pointerRevision, bounds: bounds))
-            let click = PointerInput(sequence: revision, captureRevision: revision, x: UInt32((location.x * 1_000_000).rounded()),
-                                     y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
-            let mapped = try XCTUnwrap(click.point(in: geometry, mapping: expanded))
-            XCTAssertEqual(mapped.x, center.x, accuracy: 1)
-            XCTAssertEqual(mapped.y, center.y, accuracy: 1)
-            XCTAssertEqual(ControlSurface.window(safety, current, visible, panel: panel)
-                .access(at: mapped, for: .click(.left), mapping: expanded), .allowed)
+            let surface = ControlSurface.window(safety, current, visible, panel: panel)
+            // 変換候補だけを収録しても、実際のクリック先にはシステムのダイアログが重なることがある。
+            var checkedVisiblePoint = false
+            for fraction: CGFloat in [0.5, 0.25, 0.75] {
+                let x = panel.window.bounds.minX + panel.window.bounds.width * fraction
+                let point = CGPoint(x: x, y: center.y)
+                guard !parent.frame.contains(point) else { continue }
+                let normalizedX = (x - panel.captureBounds.minX) / panel.captureBounds.width
+                let click = PointerInput(sequence: revision, captureRevision: revision, x: UInt32((normalizedX * 1_000_000).rounded()),
+                                         y: UInt32((location.y * 1_000_000).rounded()), action: .click(.left))
+                let mapped = try XCTUnwrap(click.point(in: geometry, mapping: expanded))
+                XCTAssertEqual(mapped.x, point.x, accuracy: 1)
+                XCTAssertEqual(mapped.y, point.y, accuracy: 1)
+                let access = surface.access(at: mapped, for: .click(.left), mapping: expanded)
+                if ControlWindowSnapshot.at(point) == panel.window {
+                    XCTAssertEqual(access, .allowed)
+                    checkedVisiblePoint = true
+                } else {
+                    XCTAssertNotEqual(access, .allowed)
+                }
+            }
+            XCTAssertTrue(checkedVisiblePoint, "親ウインドウの外に表示された変換候補の位置を確認できませんでした。")
         }
         try await checkCandidate(at: NSPoint(x: 207, y: 140))
         for _ in 0..<2 {
