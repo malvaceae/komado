@@ -436,7 +436,10 @@ struct CaptureLayout {
         expectedSourceSize = next.size
         expectedFrameSize = frameSize
         changingCoordinates = previous != next
-        current = nil
+        // 同じ範囲と解像度でフィルタだけを切り替えるときに座標を消すと、ドラッグが中断される。
+        if changingCoordinates || current?.frameSize != frameSize || current?.sourceSize != next.size {
+            current = nil
+        }
     }
 
     mutating func finishCropUpdate() { releaseOnMatch = true }

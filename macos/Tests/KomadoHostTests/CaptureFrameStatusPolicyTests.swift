@@ -110,6 +110,29 @@ final class CaptureFrameStatusPolicyTests: XCTestCase {
         XCTAssertFalse(layout.changed)
     }
 
+    func testChangingOnlyTheCaptureFilterKeepsDragCoordinates() throws {
+        let bounds = CGRect(x: 141, y: 65, width: 656, height: 422)
+        let frame = CGRect(origin: .zero, size: bounds.size)
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: frame.size, contentRect: frame, pixelsPerSourcePoint: 1))
+        var layout = CaptureLayout()
+        XCTAssertTrue(layout.update(mapping))
+        layout.beginCropUpdate(from: bounds, to: bounds, frameSize: frame.size)
+        XCTAssertEqual(layout.current, mapping)
+        layout.finishCropUpdate()
+        XCTAssertTrue(layout.update(mapping))
+        XCTAssertNil(layout.pointerLayout)
+
+        var resized = layout
+        resized.beginCropUpdate(from: bounds, to: bounds, frameSize: CGSize(width: 328, height: 211))
+        XCTAssertNil(resized.current)
+        var moved = layout
+        moved.beginCropUpdate(from: bounds, to: bounds.offsetBy(dx: 1, dy: 0), frameSize: frame.size)
+        XCTAssertNil(moved.current)
+        let expanded = bounds.insetBy(dx: -1, dy: 0)
+        layout.beginCropUpdate(from: expanded, to: expanded, frameSize: frame.size)
+        XCTAssertNil(layout.current)
+    }
+
     func testSlightCandidateOverflowUpdatesCoordinatesEvenAtTheSameResolution() throws {
         let frame = CGSize(width: 912, height: 434)
         let parent = CGRect(x: 100, y: 80, width: 1010, height: 480)
