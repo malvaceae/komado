@@ -11,15 +11,18 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import me.mallows.komado.protocol.WindowInfo as SharedWindow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -63,6 +66,33 @@ class CompactSelectionTest {
             assertEquals(listOf(RecoveryAction.VIEW_ONLY, RecoveryAction.RETRY_CONTROL,
                 RecoveryAction.NETWORK_SETTINGS, RecoveryAction.RECONNECT), actions)
         }
+    }
+
+    @Test fun longPressWithLargeTextRespectsLoadingAndViewOnlyMode() {
+        val window = SharedWindow(1, 320, 240, "Editor", "Document", true, 123)
+        val loading = mutableStateOf(true)
+        val selected = mutableListOf<SharedWindow>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                KomadoTheme {
+                    WindowSelectionScreen("Mac", listOf(window), null, emptyMap(), loading = loading.value, canControl = false,
+                        notice = null, onViewWindow = null, onRetry = null, query = "Doc", onQueryChange = {},
+                        onBack = {}, onLaunch = {}, onDesktop = {}, onDisplay = {}, onWindow = { error("Unexpected tap") },
+                        onApplication = { selected.add(it) }, onWindowAction = { _, _ -> error("Unexpected window action") })
+                }
+            }
+        }
+        val row = compose.onNodeWithText(window.title)
+        val allWindows = compose.onNodeWithText(context.getString(R.string.show_application_windows))
+        row.performScrollTo().performTouchInput { longClick() }
+        allWindows.assertDoesNotExist()
+        compose.runOnIdle { loading.value = false }
+        row.performTouchInput { longClick() }
+        allWindows.assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.window_minimize)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.window_close)).assertDoesNotExist()
+        allWindows.performClick()
+        compose.runOnIdle { assertEquals(listOf(window), selected) }
     }
 
     @Test fun bothListsKeepTheirActionsWithALargeFontAndLittleHeight() {

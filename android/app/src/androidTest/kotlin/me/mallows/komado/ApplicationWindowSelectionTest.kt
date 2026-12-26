@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -456,7 +458,8 @@ class ApplicationWindowSelectionTest {
                 minimize.assertIsDisplayed().performClick()
                 assertTrue(restarted.await(10, TimeUnit.SECONDS))
                 compose.onNodeWithContentDescription(context.getString(R.string.window_action_title, window.application, renamed.title))
-                    .performClick()
+                    .assertIsDisplayed()
+                compose.onNodeWithText(renamed.title).performTouchInput { longClick() }
                 compose.onNodeWithText(context.getString(R.string.window_restore)).assertIsDisplayed()
                 compose.onAllNodesWithText(context.getString(R.string.window_minimize)).assertCountEquals(0)
                 compose.onNodeWithText(context.getString(R.string.window_close)).performClick()

@@ -3,6 +3,7 @@ package me.mallows.komado
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -160,13 +161,21 @@ internal fun WindowSelectionScreen(
                     val icon = icons[window.applicationId]
                     val detail = numbers[window.id]?.let { stringResource(R.string.window_detail, it, window.width, window.height) }
                     val label = if (detail == null) window.title else stringResource(R.string.window_with_detail, window.title, detail)
+                    var menuOpen by remember(window.id, window.applicationId, loading) { mutableStateOf(false) }
+                    val tile = Modifier.fillMaxWidth().combinedClickable(
+                        enabled = !loading,
+                        onClick = { onWindow(window) },
+                        onLongClickLabel = stringResource(R.string.window_action_title, window.application, label),
+                        onLongClick = { menuOpen = true },
+                    )
                     val actions: @Composable () -> Unit = {
                         WindowActions(window, label, enabled = !loading, canControl = canControl,
+                            expanded = menuOpen, onExpandedChange = { menuOpen = it },
                             onApplication = { onApplication(window) }, onAction = { onWindowAction(window, it) }, compact = !largeText)
                     }
                     if (!largeText) Box(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().clickable(enabled = !loading) { onWindow(window) }
-                            .heightIn(min = if (compact) 92.dp else 138.dp).padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 10.dp),
+                        Column(tile.heightIn(min = if (compact) 92.dp else 138.dp)
+                            .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             ApplicationIcon(icon, Modifier.size(if (compactResults) 24.dp else if (compact) 40.dp else 50.dp))
                             Text(window.application, Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center,
@@ -185,7 +194,7 @@ internal fun WindowSelectionScreen(
                         },
                         leadingContent = { ApplicationIcon(icon, Modifier.size(iconSize)) },
                         trailingContent = actions,
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = !loading) { onWindow(window) },
+                        modifier = tile,
                     )
                 }
             }
@@ -235,18 +244,18 @@ internal fun duplicateWindowNumbers(windows: List<WindowInfo>): Map<Long, Int> =
 
 @Composable
 private fun WindowActions(window: WindowInfo, label: String, enabled: Boolean, canControl: Boolean,
+                          expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
                           onApplication: () -> Unit, onAction: (WindowAction) -> Unit, compact: Boolean = false) {
-    var expanded by remember(window.id, window.applicationId) { mutableStateOf(false) }
     var confirmingClose by remember(window.id, window.applicationId) { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }, enabled = enabled, modifier = if (compact) Modifier.size(32.dp) else Modifier) {
+        IconButton(onClick = { onExpandedChange(true) }, enabled = enabled, modifier = if (compact) Modifier.size(32.dp) else Modifier) {
             Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.window_action_title, window.application, label))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.show_application_windows)) },
                 onClick = {
-                    expanded = false
+                    onExpandedChange(false)
                     onApplication()
                 })
             if (!canControl) return@DropdownMenu
@@ -254,11 +263,11 @@ private fun WindowActions(window: WindowInfo, label: String, enabled: Boolean, c
             val visibility = if (window.onScreen) R.string.window_minimize to WindowAction.MINIMIZE
             else R.string.window_restore to WindowAction.RESTORE
             DropdownMenuItem(text = { Text(stringResource(visibility.first)) }, onClick = {
-                expanded = false
+                onExpandedChange(false)
                 onAction(visibility.second)
             })
             DropdownMenuItem(text = { Text(stringResource(R.string.window_close)) }, onClick = {
-                expanded = false
+                onExpandedChange(false)
                 confirmingClose = true
             })
         }
