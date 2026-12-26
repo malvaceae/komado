@@ -54,6 +54,7 @@ class PairingScannerComposeTest {
                 streaming
             }
             val instruction = compose.onNodeWithText(context.getString(R.string.scan_pairing_instruction)).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.scan_from_photo)).assertIsDisplayed()
             val cancel = compose.onNodeWithText(context.getString(R.string.cancel)).assertIsDisplayed()
             if (landscape) {
                 val layouts = mutableListOf<TextLayoutResult>()

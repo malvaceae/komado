@@ -1,7 +1,10 @@
 package me.mallows.komado
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +12,7 @@ import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -57,18 +61,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Lifecycle
+import me.mallows.komado.protocol.PairingInvitation
 import me.mallows.komado.protocol.PairingInvitationCodec
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 class PairingScannerActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
-    private val delivered = AtomicBoolean(false)
+    private var delivered = false
     private val main = Handler(Looper.getMainLooper())
     private lateinit var preview: PreviewView
     private var status by mutableIntStateOf(R.string.camera_opening)
+    private val hasCamera by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    private val usingPhoto get() = status == R.string.photo_reading || status == R.string.photo_unreadable ||
+        status == R.string.photo_picker_unavailable
+    private var photoUri: Uri? = null
     private var canRequestCamera by mutableStateOf(false)
     private var provider: ProcessCameraProvider? = null
     private var cameraStarting = false
@@ -80,6 +89,9 @@ class PairingScannerActivity : ComponentActivity() {
     private var torchOn by mutableStateOf(false)
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showCameraPermissionRequired()
+    }
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) resumeScanner() else readPhoto(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,17 +109,68 @@ class PairingScannerActivity : ComponentActivity() {
                 }
             }
         }
+        if (savedInstanceState?.containsKey(PHOTO_URI) == true) {
+            status = R.string.photo_reading
+            savedInstanceState.getString(PHOTO_URI)?.let { readPhoto(it.toUri()) }
+        } else resumeScanner(requestPermission = savedInstanceState == null)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (status == R.string.photo_reading) outState.putString(PHOTO_URI, photoUri?.toString())
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun resumeScanner(requestPermission: Boolean = false) {
+        status = R.string.camera_opening
         when {
+            !hasCamera -> status = R.string.camera_unavailable
             checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> startCamera()
-            savedInstanceState == null -> cameraPermission.launch(Manifest.permission.CAMERA)
+            requestPermission -> cameraPermission.launch(Manifest.permission.CAMERA)
             else -> showCameraPermissionRequired()
         }
+    }
+
+    private fun choosePhoto() {
+        if (delivered || status == R.string.photo_reading) return
+        releaseCamera()
+        status = R.string.photo_reading
+        try {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: ActivityNotFoundException) {
+            status = R.string.photo_picker_unavailable
+        }
+    }
+
+    private fun readPhoto(uri: Uri) {
+        photoUri = uri
+        status = R.string.photo_reading
+        worker.execute {
+            val invitation = try {
+                if (uri.scheme != ContentResolver.SCHEME_CONTENT) null
+                else PairingQrDecoder.decodePhoto { contentResolver.openInputStream(uri) }?.let {
+                    PairingInvitationCodec.decode(it.toByteArray(Charsets.UTF_8))
+                }
+            } catch (_: Exception) { null }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                photoUri = null
+                if (invitation == null) status = R.string.photo_unreadable else deliver(invitation)
+            }
+        }
+    }
+
+    private fun deliver(invitation: PairingInvitation) {
+        if (delivered || isFinishing || isDestroyed) return
+        delivered = true
+        ScannedPairing.put(invitation)
+        setResult(RESULT_OK)
+        finish()
     }
 
     @Composable
     private fun ScannerScreen() {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-            val showsCamera = status != R.string.camera_permission_denied && status != R.string.camera_unavailable
+            val showsCamera = !usingPhoto && status != R.string.camera_permission_denied && status != R.string.camera_unavailable
             if (showsCamera && maxWidth > maxHeight) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     CameraPreview(Modifier.weight(1f).fillMaxHeight())
@@ -118,7 +181,7 @@ class PairingScannerActivity : ComponentActivity() {
                                 showTitle = status != R.string.scan_pairing_instruction,
                             )
                         }
-                        CancelButton()
+                        ScannerActions()
                     }
                 }
             } else {
@@ -131,7 +194,7 @@ class PairingScannerActivity : ComponentActivity() {
                             ScannerInstructions()
                         }
                     }
-                    CancelButton()
+                    ScannerActions()
                 }
             }
         }
@@ -157,8 +220,13 @@ class PairingScannerActivity : ComponentActivity() {
             }, modifier = actionModifier) {
                 Text(stringResource(if (canRequestCamera) R.string.request_camera else R.string.open_app_settings))
             }
-            R.string.camera_unavailable -> Button(onClick = ::startCamera, modifier = actionModifier) {
+            R.string.camera_unavailable -> if (hasCamera) Button(onClick = ::startCamera, modifier = actionModifier) {
                 Text(stringResource(R.string.retry_camera))
+            }
+            R.string.photo_unreadable, R.string.photo_picker_unavailable -> if (hasCamera) {
+                Button(onClick = { resumeScanner(requestPermission = true) }, modifier = actionModifier) {
+                    Text(stringResource(R.string.scan_with_camera))
+                }
             }
         }
     }
@@ -181,7 +249,12 @@ class PairingScannerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun CancelButton() {
+    private fun ScannerActions() {
+        if (status != R.string.photo_reading) {
+            OutlinedButton(onClick = ::choosePhoto, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Text(stringResource(R.string.scan_from_photo))
+            }
+        }
         OutlinedButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Text(stringResource(R.string.cancel))
         }
@@ -189,7 +262,7 @@ class PairingScannerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+        if (!usingPhoto && hasCamera && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
     }
 
     private fun showCameraPermissionRequired() {
@@ -198,13 +271,13 @@ class PairingScannerActivity : ComponentActivity() {
     }
 
     private fun startCamera() {
-        if (cameraStarting || provider != null || delivered.get()) return
+        if (cameraStarting || provider != null || delivered) return
         cameraStarting = true
         status = R.string.camera_opening
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             cameraStarting = false
-            if (isFinishing || isDestroyed) return@addListener
+            if (isFinishing || isDestroyed || usingPhoto) return@addListener
             try {
                 val current = future.get()
                 val selector = when {
@@ -216,21 +289,16 @@ class PairingScannerActivity : ComponentActivity() {
                 val frames = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 frames.setAnalyzer(worker) { image ->
                     try {
-                        if (!delivered.get() && image.planes.isNotEmpty()) {
+                        if (image.planes.isNotEmpty()) {
                             val plane = image.planes[0]
                             val crop = image.cropRect
                             val invitation = PairingQrDecoder.decode(crop.width(), crop.height(), plane.rowStride,
                                 plane.pixelStride, plane.buffer, crop.left, crop.top)?.let {
                                 PairingInvitationCodec.decode(it.toByteArray(Charsets.UTF_8))
                             }
-                            if (invitation != null && delivered.compareAndSet(false, true)) {
-                                main.post {
-                                    if (!isFinishing && !isDestroyed) {
-                                        ScannedPairing.put(invitation)
-                                        setResult(RESULT_OK)
-                                        finish()
-                                    }
-                                }
+                            if (invitation != null) main.post {
+                                // 写真に切り替える前のフレームが遅れて届いても登録しない。
+                                if (analysis === frames) deliver(invitation)
                             }
                         }
                     } catch (_: PairingInvitationCodec.MessageException) {
@@ -306,7 +374,11 @@ class PairingScannerActivity : ComponentActivity() {
     override fun onDestroy() {
         releaseCamera()
         worker.shutdown()
-        if (!delivered.get()) ScannedPairing.clear()
+        if (!delivered) ScannedPairing.clear()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val PHOTO_URI = "photoUri"
     }
 }
