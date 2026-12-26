@@ -410,6 +410,23 @@ final class SimulatorFlowTests: XCTestCase {
         attach(app, name: "restored")
     }
 
+    func testReturnDuringShareStartup() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
+        app.staticTexts["nakai"].tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
+        openFirstTarget(in: app)
+        XCTAssertTrue(app.buttons["その他"].waitForExistence(timeout: 10), app.debugDescription)
+        app.navigationBars.buttons["戻る"].tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
+        openFirstTarget(in: app)
+        waitForSession(app)
+        app.navigationBars.buttons["戻る"].tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     func testReconnectAfterHostRestart() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
         try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_RECONNECT"] == "1")

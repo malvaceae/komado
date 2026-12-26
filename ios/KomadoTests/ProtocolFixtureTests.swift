@@ -48,6 +48,28 @@ final class ProtocolFixtureTests: XCTestCase {
         XCTAssertFalse(candidatesFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
     }
 
+    func testMediaCanStopBeforeSendingAnswer() throws {
+        var state = HostConnection.MediaState.expectingOffer
+        XCTAssertEqual(try state.receiveOffer(.offer("sdp")), "sdp")
+        XCTAssertThrowsError(try state.stopRequest(refresh: true))
+        XCTAssertEqual(state, .offerReceived)
+        XCTAssertEqual(try state.stopRequest(refresh: false), .stopMedia)
+        XCTAssertEqual(state, .stopping)
+        XCTAssertThrowsError(try state.stopRequest(refresh: false))
+    }
+
+    func testCancellingOfferWaitsForStopAfterLateReply() throws {
+        for reply in [SignalMessage.offer("sdp"), .targetUnavailable, .catalogUnavailable, .captureFailed] {
+            var state = HostConnection.MediaState.cancellingOffer
+            XCTAssertNil(try state.receiveOffer(reply))
+            XCTAssertEqual(state, .cancellingOffer)
+            XCTAssertThrowsError(try state.receiveOffer(.mediaStopped)) { error in
+                guard case HostConnectionError.offerCancelled = error else { return XCTFail("停止の応答を処理できませんでした。") }
+            }
+            XCTAssertEqual(state, .idle)
+        }
+    }
+
     func testDiagnosticsOmitDetailsOfNestedErrors() {
         let error = NSError(domain: "example.invalid", code: 42,
                             userInfo: [NSLocalizedDescriptionKey: "非公開の詳細"])

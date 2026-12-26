@@ -36,7 +36,43 @@ enum HostConnectionError: Error {
 }
 
 actor HostConnection {
-    private enum MediaState { case idle, expectingOffer, cancellingOffer, offerReceived, answerSent, stopping, refreshing }
+    enum MediaState {
+        case idle, expectingOffer, cancellingOffer, offerReceived, answerSent, stopping, refreshing
+
+        mutating func receiveOffer(_ message: SignalMessage) throws -> String? {
+            switch message {
+            case let .offer(sdp):
+                if self == .cancellingOffer { return nil }
+                self = .offerReceived
+                return sdp
+            case .windowTitle, .captureChanged:
+                return nil
+            case .targetUnavailable, .catalogUnavailable, .captureFailed:
+                // 取り消しと行き違った通知の後にも、Macは停止の応答を送る。
+                if self == .cancellingOffer { return nil }
+                self = .idle
+                throw HostConnectionError.catalogUnavailable
+            case .mediaStopped where self == .cancellingOffer:
+                self = .idle
+                throw HostConnectionError.offerCancelled
+            default:
+                throw HostConnectionError.unexpectedMessage
+            }
+        }
+
+        mutating func stopRequest(refresh: Bool) throws -> SignalMessage {
+            switch (self, refresh) {
+            case (.offerReceived, false), (.answerSent, false):
+                self = .stopping
+                return .stopMedia
+            case (.answerSent, true):
+                self = .refreshing
+                return .refreshWindow
+            default:
+                throw HostConnectionError.unexpectedMessage
+            }
+        }
+    }
 
     private let connection: NWConnection
     private var decoder = SignalFrame.Decoder()
@@ -308,30 +344,15 @@ actor HostConnection {
         }
         while true {
             let message = try await receiveMedia(timeout: .seconds(30))
-            switch message {
-            case let .offer(sdp):
-                if mediaState == .cancellingOffer { continue }
-                mediaState = .offerReceived
-                return sdp
-            case .windowTitle, .captureChanged:
-                continue
-            case .targetUnavailable, .captureFailed:
-                mediaState = .idle
-                throw HostConnectionError.catalogUnavailable
-            case .mediaStopped:
-                guard mediaState == .cancellingOffer else { throw HostConnectionError.unexpectedMessage }
-                mediaState = .idle
-                throw HostConnectionError.offerCancelled
-            default:
-                throw HostConnectionError.unexpectedMessage
-            }
+            if let sdp = try mediaState.receiveOffer(message) { return sdp }
         }
     }
 
     func cancelPendingOffer() async throws {
         guard mediaState == .expectingOffer else { return }
-        try await send(.stopMedia)
+        // 送信の完了を待つ間に受信側が応答を処理することがある。
         mediaState = .cancellingOffer
+        try await send(.stopMedia)
     }
 
     func sendAnswer(_ sdp: String) async throws {
@@ -374,9 +395,8 @@ actor HostConnection {
 
     func requestMediaStop(refresh: Bool = false) async throws {
         try await withOperation {
-            guard mediaState == .answerSent else { throw HostConnectionError.unexpectedMessage }
-            try await send(refresh ? .refreshWindow : .stopMedia)
-            mediaState = refresh ? .refreshing : .stopping
+            let request = try mediaState.stopRequest(refresh: refresh)
+            try await send(request)
         }
     }
 

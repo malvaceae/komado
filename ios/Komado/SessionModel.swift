@@ -951,6 +951,8 @@ final class SessionModel: ObservableObject {
         guard mediaRequested, generation == answerGeneration, let connection else { return }
         do {
             try await connection.sendAnswer(sdp)
+            // 送信中に一覧へ戻った場合は、停止処理が応答を読み取る。
+            guard mediaRequested, generation == answerGeneration, connection === self.connection else { return }
             startSharingWatch()
         } catch {
             signalingFailed(error, from: connection, fallback: "画面共有を開始できませんでした。接続を確認してから、もう一度お試しください。")
