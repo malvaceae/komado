@@ -95,7 +95,7 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
-    func testDisplayHoldAndRightClick() throws {
+    func testDisplayRemainsConnected() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
         let app = XCUIApplication()
         app.launch()
@@ -103,15 +103,11 @@ final class SimulatorFlowTests: XCTestCase {
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
         openFirstTarget(in: app)
-        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
-        attach(app, name: "display-before-right-click")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.42)).press(forDuration: 0.8)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
-        attach(app, name: "display-after-right-click")
-        RunLoop.current.run(until: Date().addingTimeInterval(12))
+        // 画面全体では別のアプリやシステムのダイアログに入力が届くため、操作は検証用の書類で行う。
+        waitForSession(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(15))
+        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.isEnabled, app.debugDescription)
         attach(app, name: "display-hold")
-        app.buttons["Esc"].tap()
         app.navigationBars.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
@@ -123,34 +119,31 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
-        openFirstTarget(in: app)
-        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
-        attach(app, name: "display-before-right-click")
-        let textPoint = CGVector(dx: 0.20, dy: 0.48)
-        app.coordinate(withNormalizedOffset: textPoint).press(forDuration: 0.8)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        attach(app, name: "display-after-long-press")
-        app.buttons["Esc"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        app.switches["トラックパッド"].tap()
-        twoFingerTap(in: app, at: textPoint)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        attach(app, name: "display-after-two-finger-tap")
-        app.buttons["Esc"].tap()
-        app.switches["トラックパッド"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        app.navigationBars.buttons["戻る"].tap()
-        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
-        if app.alerts.firstMatch.exists {
-            app.alerts.buttons["閉じる"].tap()
-        }
         openScrollDocument(in: app)
-        XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        waitForSession(app)
+        let escape = app.buttons["Esc"]
+        XCTAssertTrue(waitUntil(timeout: 30) { escape.exists && escape.isEnabled }, app.debugDescription)
+        let video = videoArea(in: app)
+        let textPoint = CGVector(dx: 0.30, dy: 0.48)
+        attach(app, name: "textedit-before-right-click")
+        try checkVideoChange("長押し", on: video) {
+            video.coordinate(withNormalizedOffset: textPoint).press(forDuration: 0.8)
+        }
+        attach(app, name: "textedit-after-long-press")
+        try checkVideoChange("長押しで開いたメニューを閉じる操作", on: video) { escape.tap() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        app.switches["トラックパッド"].tap()
+        try checkVideoChange("2本指のタップ", on: video) {
+            twoFingerTap(in: video, at: textPoint)
+        }
+        attach(app, name: "textedit-after-two-finger-tap")
+        try checkVideoChange("2本指のタップで開いたメニューを閉じる操作", on: video) { escape.tap() }
+        app.switches["トラックパッド"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         attach(app, name: "textedit-before-scroll")
-        twoFingerPan(in: app, from: CGVector(dx: 0.50, dy: 0.52), to: CGVector(dx: 0.50, dy: 0.34))
-        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        try checkVideoChange("2本指のスクロール", on: video) {
+            twoFingerPan(in: video, from: CGVector(dx: 0.40, dy: 0.55), to: CGVector(dx: 0.40, dy: 0.40))
+        }
         attach(app, name: "textedit-after-scroll")
         app.navigationBars.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
@@ -205,19 +198,17 @@ final class SimulatorFlowTests: XCTestCase {
         let escape = app.buttons["Esc"]
         XCTAssertTrue(waitUntil(timeout: 30) { escape.exists && escape.isEnabled }, app.debugDescription)
         attach(app, name: "before-mouse-right-click")
-        // iPadでは左にMacの一覧が並ぶため、映像の領域を基準にする。
-        let video = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Macの画面。'")).firstMatch
-        XCTAssertTrue(video.exists, app.debugDescription)
+        let video = videoArea(in: app)
         let text = video.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.45))
-        try checkMouseAction("右クリック", on: video) { text.rightClick() }
+        try checkVideoChange("右クリック", on: video) { text.rightClick() }
         attach(app, name: "after-mouse-right-click")
         escape.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         attach(app, name: "before-mouse-wheel")
-        try checkMouseAction("ホイールの回転", on: video) { text.scroll(byDeltaX: 0, deltaY: 120) }
+        try checkVideoChange("ホイールの回転", on: video) { text.scroll(byDeltaX: 0, deltaY: 120) }
         attach(app, name: "after-mouse-wheel")
         let start = video.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.41))
-        try checkMouseAction("ドラッグ", on: video) {
+        try checkVideoChange("ドラッグ", on: video) {
             start.click(forDuration: 0.15, thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.52)))
         }
         attach(app, name: "after-mouse-drag")
@@ -719,7 +710,15 @@ final class SimulatorFlowTests: XCTestCase {
         add(shot)
     }
 
-    private func checkMouseAction(_ name: String, on video: XCUIElement, _ action: () -> Void) throws {
+    // iPadでは左にMacの一覧が並ぶため、映像の領域を基準にする。
+    private func videoArea(in app: XCUIApplication) -> XCUIElement {
+        let predicate = NSPredicate(format: "label BEGINSWITH 'Macの画面。' OR label BEGINSWITH 'トラックパッド。'")
+        let video = app.otherElements.matching(predicate).firstMatch
+        XCTAssertTrue(video.exists, app.debugDescription)
+        return video
+    }
+
+    private func checkVideoChange(_ name: String, on video: XCUIElement, _ action: () -> Void) throws {
         func luminance() -> [UInt8]? {
             guard let image = video.screenshot().image.cgImage else { return nil }
             let size = 128
@@ -744,17 +743,17 @@ final class SimulatorFlowTests: XCTestCase {
         }, "\(name)の後もMacの映像が変わりませんでした。")
     }
 
-    private func twoFingerTap(in app: XCUIApplication, at offset: CGVector) {
-        let point = app.coordinate(withNormalizedOffset: offset).screenPoint
+    private func twoFingerTap(in video: XCUIElement, at offset: CGVector) {
+        let point = video.coordinate(withNormalizedOffset: offset).screenPoint
         let spread: CGFloat = 24
         let first = touchTap(at: CGPoint(x: point.x - spread, y: point.y))
         let second = touchTap(at: CGPoint(x: point.x + spread, y: point.y))
         synthesize(name: "two-finger-tap", paths: [first, second])
     }
 
-    private func twoFingerPan(in app: XCUIApplication, from: CGVector, to: CGVector) {
-        let start = app.coordinate(withNormalizedOffset: from).screenPoint
-        let end = app.coordinate(withNormalizedOffset: to).screenPoint
+    private func twoFingerPan(in video: XCUIElement, from: CGVector, to: CGVector) {
+        let start = video.coordinate(withNormalizedOffset: from).screenPoint
+        let end = video.coordinate(withNormalizedOffset: to).screenPoint
         let spread: CGFloat = 36
         let first = touchPath(from: CGPoint(x: start.x - spread, y: start.y), to: CGPoint(x: end.x - spread, y: end.y))
         let second = touchPath(from: CGPoint(x: start.x + spread, y: start.y), to: CGPoint(x: end.x + spread, y: end.y))
