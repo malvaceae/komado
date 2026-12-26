@@ -5,6 +5,19 @@ import XCTest
 @testable import Komado
 
 final class PointerSurfaceTests: XCTestCase {
+    @MainActor func testSecondaryAndMiddleClicksOnlyAcceptPointerInput() throws {
+        let view = PointerSurfaceView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let taps = try XCTUnwrap(view.gestureRecognizers).compactMap { $0 as? UITapGestureRecognizer }
+        for button in [UIEvent.ButtonMask.secondary, .button(3)] {
+            let click = try XCTUnwrap(taps.first { $0.buttonMaskRequired == button })
+            XCTAssertEqual(click.allowedTouchTypes, [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)])
+        }
+        let tap = try XCTUnwrap(taps.first { $0.numberOfTouchesRequired == 1 && $0.buttonMaskRequired == .primary })
+        for type in [UITouch.TouchType.direct, .pencil, .indirectPointer] {
+            XCTAssertTrue(tap.allowedTouchTypes.contains(NSNumber(value: type.rawValue)))
+        }
+    }
+
     private final class MousePan: UIPanGestureRecognizer {
         var phase: UIGestureRecognizer.State = .began
         var buttons: UIEvent.ButtonMask = .primary

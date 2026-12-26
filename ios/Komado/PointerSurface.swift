@@ -85,15 +85,19 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
         press.allowableMovement = Self.touchSlop
         press.allowedTouchTypes = direct
         tap.require(toFail: press)
+        // ボタンの指定だけでは指の操作を除外できず、タップや長押しで余分なクリックが送られる。
+        let pointer = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         let secondary = UITapGestureRecognizer(target: self, action: #selector(secondaryTapped(_:)))
         secondary.buttonMaskRequired = .secondary
+        secondary.allowedTouchTypes = pointer
         let middle = UITapGestureRecognizer(target: self, action: #selector(middleTapped(_:)))
         middle.buttonMaskRequired = .button(3)
+        middle.allowedTouchTypes = pointer
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
         pan.allowedTouchTypes = direct
         let mouseDrag = UIPanGestureRecognizer(target: self, action: #selector(mouseDragged(_:)))
-        mouseDrag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        mouseDrag.allowedTouchTypes = pointer
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
         scroll.minimumNumberOfTouches = 2
         scroll.maximumNumberOfTouches = 2
@@ -103,7 +107,7 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
         wheel.maximumNumberOfTouches = 0
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
-        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        hover.allowedTouchTypes = pointer
         self.pinch = pinch
         twoFingerScroll = scroll
         [tap, twoFinger, press, secondary, middle, pan, mouseDrag, scroll, wheel, pinch, hover].forEach {
