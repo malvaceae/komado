@@ -2,8 +2,9 @@ import ObjectiveC
 import UIKit
 import XCTest
 
+@MainActor
 final class SimulatorFlowTests: XCTestCase {
-    override func setUp() {
+    override func setUp() async throws {
         continueAfterFailure = false
         // 前のテストが横向きのまま終わっても、各テストを縦向きから始める。
         XCUIDevice.shared.orientation = .portrait
@@ -72,8 +73,7 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
-        app.buttons["アプリを起動"].tap()
-        XCTAssertTrue(app.navigationBars["起動するアプリを選択"].waitForExistence(timeout: 15), app.debugDescription)
+        openLaunchPicker(in: app)
         XCTAssertTrue(app.buttons["キャンセル"].waitForExistence(timeout: 5), app.debugDescription)
         typeInLaunchSearch(app, "計算機")
         let calculator = app.buttons["計算機"]
@@ -116,6 +116,7 @@ final class SimulatorFlowTests: XCTestCase {
         attach(app, name: "display-after-right-click")
         RunLoop.current.run(until: Date().addingTimeInterval(12))
         attach(app, name: "display-hold")
+        app.buttons["Esc"].tap()
         app.navigationBars.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
@@ -135,25 +136,21 @@ final class SimulatorFlowTests: XCTestCase {
         app.coordinate(withNormalizedOffset: textPoint).press(forDuration: 0.8)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         attach(app, name: "display-after-long-press")
-        if app.buttons["esc"].waitForExistence(timeout: 2) {
-            app.buttons["esc"].tap()
-        }
+        app.buttons["Esc"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        app.switches["トラックパッド"].tap()
         twoFingerTap(in: app, at: textPoint)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         attach(app, name: "display-after-two-finger-tap")
-        if app.buttons["esc"].waitForExistence(timeout: 2) {
-            app.buttons["esc"].tap()
-        }
+        app.buttons["Esc"].tap()
+        app.switches["トラックパッド"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         app.navigationBars.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
         if app.alerts.firstMatch.exists {
             app.alerts.buttons["閉じる"].tap()
         }
-        let textEdit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'komado-scroll'")).firstMatch
-        XCTAssertTrue(textEdit.waitForExistence(timeout: 10), app.debugDescription)
-        textEdit.tap()
+        openScrollDocument(in: app)
         XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         attach(app, name: "textedit-before-scroll")
@@ -209,9 +206,7 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
-        let textEdit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'komado-scroll'")).firstMatch
-        XCTAssertTrue(textEdit.waitForExistence(timeout: 10), app.debugDescription)
-        textEdit.tap()
+        openScrollDocument(in: app)
         XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         attach(app, name: "before-mouse-right-click")
@@ -219,9 +214,7 @@ final class SimulatorFlowTests: XCTestCase {
         text.rightClick()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         attach(app, name: "after-mouse-right-click")
-        if app.buttons["esc"].waitForExistence(timeout: 2) {
-            app.buttons["esc"].tap()
-        }
+        app.buttons["Esc"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         attach(app, name: "before-mouse-wheel")
         text.scroll(byDeltaX: 0, deltaY: -120)
@@ -240,7 +233,7 @@ final class SimulatorFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
         XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
         app.staticTexts["nakai"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
@@ -323,8 +316,7 @@ final class SimulatorFlowTests: XCTestCase {
             dismissDialog(in: app)
         }
         app.swipeDown()
-        app.buttons["アプリを起動"].tap()
-        XCTAssertTrue(app.navigationBars["起動するアプリを選択"].waitForExistence(timeout: 15), app.debugDescription)
+        openLaunchPicker(in: app)
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         attach(app, name: "launch")
         app.buttons["キャンセル"].tap()
@@ -375,6 +367,23 @@ final class SimulatorFlowTests: XCTestCase {
         FileManager.default.createFile(atPath: "/tmp/komado-gallery-ready", contents: nil)
         XCTAssertTrue(app.staticTexts["Macで共有が停止されました。"].waitForExistence(timeout: 120), app.debugDescription)
         attach(app, name: "ended")
+    }
+
+    func testShareAllApplicationWindows() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
+        app.staticTexts["nakai"].tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
+        windowRow(in: app, application: "テキストエディット").press(forDuration: 1)
+        let showAll = app.buttons["すべてのウインドウを表示"]
+        XCTAssertTrue(showAll.waitForExistence(timeout: 5), app.debugDescription)
+        showAll.tap()
+        waitForSession(app)
+        attach(app, name: "application-session")
+        app.navigationBars.buttons["戻る"].tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
     func testWindowMinimizeAndRestore() throws {
@@ -541,7 +550,6 @@ final class SimulatorFlowTests: XCTestCase {
                       app.debugDescription)
     }
 
-    // Macでアプリが起動していなければ、アプリの起動画面から起動してウインドウの行を返す。
     private func textEditWindows(in app: XCUIApplication) -> Set<String> {
         let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'テキストエディット' AND NOT (label ENDSWITH 'を操作')"))
         return Set(rows.allElementsBoundByIndex.map { $0.label })
@@ -577,22 +585,37 @@ final class SimulatorFlowTests: XCTestCase {
         return condition()
     }
 
+    private func openLaunchPicker(in app: XCUIApplication) {
+        let launch = app.buttons["アプリを起動"]
+        XCTAssertTrue(waitUntil(timeout: 25) { launch.exists && launch.isEnabled }, app.debugDescription)
+        launch.tap()
+        XCTAssertTrue(app.navigationBars["起動するアプリを選択"].waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    private func openScrollDocument(in app: XCUIApplication) {
+        let predicate = NSPredicate(format: "label BEGINSWITH 'テキストエディット' AND label CONTAINS 'komado-scroll' AND NOT label ENDSWITH 'を操作'")
+        let document = app.buttons.matching(predicate).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 25) { document.exists && document.isEnabled }, app.debugDescription)
+        document.tap()
+    }
+
+    // 一覧は表示中の行だけを持つため、画面外の行も探してから必要なら起動する。
     private func windowRow(in app: XCUIApplication, application: String) -> XCUIElement {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT label ENDSWITH 'を操作'", application)).firstMatch
-        if row.waitForExistence(timeout: 5) { return row }
-        // 一覧は表示中の行だけを持つため、画面外の行はスクロールして探す。
-        for _ in 0..<6 where !row.exists {
-            app.swipeUp()
+        if !row.waitForExistence(timeout: 5) {
+            for _ in 0..<6 where !row.exists {
+                app.swipeUp()
+            }
         }
-        if row.exists { return row }
-        app.buttons["アプリを起動"].tap()
-        XCTAssertTrue(app.navigationBars["起動するアプリを選択"].waitForExistence(timeout: 15), app.debugDescription)
-        typeInLaunchSearch(app, application)
-        let launchable = app.buttons[application]
-        XCTAssertTrue(launchable.waitForExistence(timeout: 10), app.debugDescription)
-        launchable.tap()
-        XCTAssertTrue(app.navigationBars["起動するアプリを選択"].waitForNonExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+        if !row.exists {
+            openLaunchPicker(in: app)
+            typeInLaunchSearch(app, application)
+            let launchable = app.buttons[application]
+            XCTAssertTrue(launchable.waitForExistence(timeout: 10), app.debugDescription)
+            launchable.tap()
+            XCTAssertTrue(app.buttons["キャンセル"].waitForNonExistence(timeout: 20), app.debugDescription)
+        }
+        XCTAssertTrue(waitUntil(timeout: 20) { row.exists && row.isEnabled && row.isHittable }, app.debugDescription)
         return row
     }
 
@@ -630,11 +653,14 @@ final class SimulatorFlowTests: XCTestCase {
     private func openFirstTarget(in app: XCUIApplication) {
         let display = app.buttons.matching(NSPredicate(format: "label CONTAINS '×' OR label CONTAINS '画面'")).firstMatch
         if display.waitForExistence(timeout: 5) {
+            // 一覧の取得中は押せないため、押せるようになってからタップする。
+            XCTAssertTrue(waitUntil(timeout: 25) { display.exists && display.isEnabled }, app.debugDescription)
             display.tap()
             return
         }
         let window = app.cells.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(waitUntil(timeout: 20) { window.isEnabled }, app.debugDescription)
         window.tap()
     }
 
