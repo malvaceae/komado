@@ -26,6 +26,15 @@ final class ProtocolFixtureTests: XCTestCase {
         XCTAssertEqual(Hex.data(Hex.string(data)), data)
     }
 
+    func testBonjourMatchesMacAdvertisementIgnoringCase() {
+        let fingerprint = String(repeating: "ABCD0123", count: 8)
+        let name = "Komado-" + String(repeating: "abcd0123", count: 5)
+        XCTAssertTrue(HostBrowser.matches(name, fingerprint: fingerprint))
+        XCTAssertTrue(HostBrowser.matches(name.uppercased(), fingerprint: fingerprint.lowercased()))
+        XCTAssertFalse(HostBrowser.matches(name.dropLast() + "4", fingerprint: fingerprint))
+        XCTAssertFalse(HostBrowser.matches(name + " (2)", fingerprint: fingerprint))
+    }
+
     func testPhotoQRDecoderReadsPairingInvitation() throws {
         let invitation = try PairingInvitation(name: "Mac", host: "127.0.0.1", port: 48365,
                                                fingerprint: String(repeating: "A", count: 64),
