@@ -187,6 +187,64 @@ class AndroidMediaSessionTest {
         }
     }
 
+    @Test fun receivesCaptureReadyWhileMainThreadIsBusyOpeningChannel() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val egl = EglBase.create()
+        val factory = MediaFactory.create(instrumentation.targetContext)
+        val gathered = CountDownLatch(1)
+        val sender = factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), SenderObserver(gathered))!!
+        val channel = sender.createDataChannel("control", DataChannel.Init())!!
+        val answer = CompletableFuture<String>()
+        val sent = CountDownLatch(1)
+        val sentBeforeResume = CompletableFuture<Boolean>()
+        val revisions = LinkedBlockingQueue<Long>()
+        var receiver: AndroidMediaSession? = null
+        try {
+            val offer = CompletableFuture<SessionDescription>()
+            sender.createOffer(DescriptionObserver(created = offer), MediaConstraints())
+            val local = CompletableFuture<Unit>()
+            sender.setLocalDescription(DescriptionObserver(set = local), offer.get(10, TimeUnit.SECONDS))
+            local.get(10, TimeUnit.SECONDS)
+            assertTrue(gathered.await(10, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                receiver = AndroidMediaSession(instrumentation.targetContext, object : AndroidMediaSession.Listener {
+                    override fun onAnswer(sdp: String) {
+                        answer.complete(sdp)
+                        // 受信側が画面の処理に戻る前に、Macから最初の通知が届く順序を再現する。
+                        sentBeforeResume.complete(sent.await(3, TimeUnit.SECONDS))
+                    }
+                    override fun onCaptureReady(revision: Long) { revisions.add(revision) }
+                    override fun onPointerLayoutChanged() { revisions.add(requireNotNull(receiver?.pointerLayout).revision) }
+                    override fun onVideo(track: VideoTrack?) = Unit
+                    override fun onFailure() { revisions.add(-1L) }
+                }, egl.eglBaseContext)
+                receiver.acceptOffer(sender.localDescription.description)
+            }
+            val remote = CompletableFuture<Unit>()
+            sender.setRemoteDescription(DescriptionObserver(set = remote),
+                SessionDescription(SessionDescription.Type.ANSWER, answer.get(10, TimeUnit.SECONDS)))
+            remote.get(10, TimeUnit.SECONDS)
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            while (channel.state() != DataChannel.State.OPEN && SystemClock.elapsedRealtime() < deadline) Thread.sleep(5)
+            assertEquals(DataChannel.State.OPEN, channel.state())
+            for (message in listOf("""["1","capture.ready","1"]""", """["1","pointer.layout","2","320","240"]""")) {
+                assertTrue(channel.send(DataChannel.Buffer(ByteBuffer.wrap(message.toByteArray()), false)))
+            }
+            sent.countDown()
+            assertTrue(sentBeforeResume.get(5, TimeUnit.SECONDS))
+            assertEquals(1L, revisions.poll(5, TimeUnit.SECONDS))
+            assertEquals(2L, revisions.poll(5, TimeUnit.SECONDS))
+        } finally {
+            sent.countDown()
+            instrumentation.runOnMainSync { receiver?.close() }
+            channel.dispose()
+            sender.close()
+            sender.dispose()
+            factory.dispose()
+            egl.release()
+        }
+    }
+
     @Test fun exchangesDescriptionsAndReceivesGeneratedVideo() {
         exchangeDescriptionsAndGeneratedVideo(duplicateCapture = true)
     }
