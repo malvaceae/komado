@@ -521,22 +521,14 @@ actor HostConnection {
         try throwIfUnavailable()
         if !inbox.isEmpty { return inbox.removeFirst() }
         guard let timeout else { return try await waitForMessage() }
-        return try await withThrowingTaskGroup(of: SignalMessage.self) { group in
-            group.addTask { try await self.waitForMessage() }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                throw HostConnectionError.closed
-            }
-            do {
-                let message = try await group.next()!
-                group.cancelAll()
-                return message
-            } catch {
-                group.cancelAll()
-                close()
-                throw error
-            }
+        // 呼び出し元の取り消しで接続を閉じると以後の操作がすべて失敗するため、時間切れだけを独立したタスクで見る。
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            await self?.close()
         }
+        defer { timer.cancel() }
+        return try await waitForMessage()
     }
 
     private func waitForMessage() async throws -> SignalMessage {

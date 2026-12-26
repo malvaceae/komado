@@ -83,6 +83,7 @@ struct CatalogView: View {
                     if let notice = session.notice { Text(notice) }
                     if let window = session.failedWindow, !window.onScreen {
                         Button("映像だけを開く") { session.retryViewOnly() }
+                            .disabled(session.loading)
                     }
                     if session.catalogUnavailable {
                         Text("Macから一覧を取得できませんでした。")
@@ -96,6 +97,7 @@ struct CatalogView: View {
                     if session.displays.isEmpty {
                         Button("画面全体") { session.open(.desktop) }
                             .tint(.primary)
+                            .disabled(session.loading)
                     } else {
                         ForEach(session.displays, id: \.id) { display in
                             Button {
@@ -111,6 +113,7 @@ struct CatalogView: View {
                                 }
                             }
                             .tint(.primary)
+                            .disabled(session.loading)
                         }
                     }
                 }
@@ -195,7 +198,7 @@ struct CatalogView: View {
 
     @ViewBuilder
     private func windowActions(_ window: WindowInfo) -> some View {
-        Button("このアプリのウインドウをすべて表示") {
+        Button("すべてのウインドウを表示") {
             session.open(.application(ApplicationInfo(id: window.applicationID, name: window.application)))
         }
         if session.controlMode {
