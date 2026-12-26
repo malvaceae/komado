@@ -36,7 +36,7 @@ struct SessionView: View {
     @State private var videoSize = CGSize.zero
     @State private var viewSize = CGSize.zero
     @State private var fitSize = CGSize.zero
-    @State private var keyboardVisible = false
+    @State private var keyboardPresented = false
     @State private var keyBarWidth: CGFloat = 0
     @State private var lastTap: CGPoint?
     @FocusState private var hardwareFocused: Bool
@@ -120,10 +120,10 @@ struct SessionView: View {
             if !available { zoomControls = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
+            keyboardPresented = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            keyboardVisible = false
+            keyboardPresented = false
             updateViewSize(viewSize)
         }
         .onChange(of: session.inputReady) { _, ready in
@@ -485,6 +485,9 @@ struct SessionView: View {
     private var zoomAvailable: Bool { currentVideoSize.width > 0 && currentVideoSize.height > 0 }
 
     private var trackpadAvailable: Bool { session.inputReady && zoomAvailable }
+
+    // iPadでは外部キーボード用の入力欄にフォーカスしただけでも表示通知が届く。
+    private var keyboardVisible: Bool { showKeyboard && keyboardPresented }
 
     private var navigationBarHidden: Bool { fullscreen || landscape || keyboardVisible }
 
