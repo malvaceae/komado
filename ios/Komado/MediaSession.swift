@@ -46,6 +46,7 @@ final class MediaSession: NSObject, ObservableObject {
     private var connected = false
     private var captureEnded = false
     private var answerState = MediaAnswerState.preparing
+    private var playbackTask: Task<Void, Never>?
     private var iceGrace: Task<Void, Never>?
     private var startTimeout: Task<Void, Never>?
     private var textTimeout: Task<Void, Never>?
@@ -71,7 +72,7 @@ final class MediaSession: NSObject, ObservableObject {
     }
 
     func reset() {
-        cancelTimers()
+        cancelPendingTasks()
         channel?.close()
         peer?.close()
         channel = nil
@@ -104,10 +105,11 @@ final class MediaSession: NSObject, ObservableObject {
         return factory.peerConnection(with: configuration, constraints: constraints, delegate: nil)
     }
 
-    // 音声出力の切り替えに時間がかかるため、共有開始時にメインスレッドの外で準備する。
     private nonisolated static func preparePlayback() async {
+        guard !Task.isCancelled else { return }
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .moviePlayback)
+        guard !Task.isCancelled else { return }
         try? audio.setActive(true)
     }
 
@@ -122,9 +124,10 @@ final class MediaSession: NSObject, ObservableObject {
             guard !Task.isCancelled else { return }
             self?.fail()
         }
+        // 音声出力の切り替えに時間がかかっても、映像の接続応答を待たせない。
+        playbackTask = Task { await Self.preparePlayback() }
         let offer = LKRTCSessionDescription(type: .offer, sdp: sdp)
         Task { [weak self] in
-            await Self.preparePlayback()
             guard let self, !self.closed, self.peer === peer else { return }
             do {
                 try await peer.setRemoteDescription(offer)
@@ -226,7 +229,7 @@ final class MediaSession: NSObject, ObservableObject {
 
     func close() {
         closed = true
-        cancelTimers()
+        cancelPendingTasks()
         channel?.close()
         peer?.close()
         videoTrack = nil
@@ -396,7 +399,9 @@ final class MediaSession: NSObject, ObservableObject {
         clipboardTimeout = nil
     }
 
-    private func cancelTimers() {
+    private func cancelPendingTasks() {
+        playbackTask?.cancel()
+        playbackTask = nil
         iceGrace?.cancel()
         iceGrace = nil
         startTimeout?.cancel()
