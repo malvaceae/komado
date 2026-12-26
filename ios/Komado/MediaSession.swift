@@ -118,24 +118,19 @@ final class MediaSession: NSObject, ObservableObject {
             self?.fail()
         }
         let offer = LKRTCSessionDescription(type: .offer, sdp: sdp)
-        peer.setRemoteDescription(offer) { [weak self] error in
-            Task { @MainActor in
+        Task { [weak self] in
+            do {
+                try await peer.setRemoteDescription(offer)
                 guard let self, !self.closed, self.peer === peer else { return }
-                guard error == nil else { self.fail(); return }
-                peer.answer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { [weak self] answer, error in
-                    nonisolated(unsafe) let answer = answer
-                    Task { @MainActor in
-                        guard let self, !self.closed, self.peer === peer else { return }
-                        guard let answer, error == nil else { self.fail(); return }
-                        peer.setLocalDescription(answer) { [weak self] error in
-                            Task { @MainActor in
-                                guard let self, !self.closed, self.peer === peer else { return }
-                                guard error == nil else { self.fail(); return }
-                                self.sendAnswerIfReady(localDescriptionSet: true)
-                            }
-                        }
-                    }
-                }
+                let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+                let answer = try await peer.answer(for: constraints)
+                guard !self.closed, self.peer === peer else { return }
+                try await peer.setLocalDescription(answer)
+                guard !self.closed, self.peer === peer else { return }
+                self.sendAnswerIfReady(localDescriptionSet: true)
+            } catch {
+                guard let self, self.peer === peer else { return }
+                self.fail()
             }
         }
     }
@@ -264,7 +259,6 @@ final class MediaSession: NSObject, ObservableObject {
 
     private func fail(transport: Bool = false) {
         guard !closed else { return }
-        Diagnostics.failure(transport ? "映像の通信が失敗" : "映像の共有が失敗")
         if !pendingText.isEmpty { onTextUnconfirmed?() }
         close()
         onFailure?(transport)
@@ -410,11 +404,15 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd stream: LKRTCMediaStream) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove stream: LKRTCMediaStream) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove rtpReceiver: LKRTCRtpReceiver) {
-        Task { @MainActor in self.fail() }
+        Task { @MainActor in
+            guard self.peer === peerConnection else { return }
+            self.fail()
+        }
     }
     nonisolated func peerConnectionShouldNegotiate(_ peerConnection: LKRTCPeerConnection) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceConnectionState) {
         Task { @MainActor in
+            guard !self.closed, self.peer === peerConnection else { return }
             switch newState {
             case .connected, .completed:
                 self.connected = true
@@ -447,6 +445,7 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove candidates: [LKRTCIceCandidate]) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {
         Task { @MainActor in
+            guard !self.closed, self.peer === peerConnection else { return }
             if self.channel != nil && self.channel !== dataChannel || dataChannel.label != "control" {
                 dataChannel.close()
                 self.fail()
@@ -458,6 +457,7 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
     }
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd rtpReceiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
         Task { @MainActor in
+            guard !self.closed, self.peer === peerConnection else { return }
             if let track = rtpReceiver.track as? LKRTCVideoTrack { self.videoTrack = track }
             if let track = rtpReceiver.track as? LKRTCAudioTrack {
                 track.isEnabled = true
@@ -482,6 +482,7 @@ extension MediaSession: LKRTCDataChannelDelegate {
         let binary = buffer.isBinary
         let data = buffer.data
         Task { @MainActor in
+            guard !self.closed, self.channel === dataChannel else { return }
             guard !binary, (1...ClipboardCodec.maximumMessageBytes).contains(data.count) else {
                 self.fail()
                 return
@@ -491,8 +492,8 @@ extension MediaSession: LKRTCDataChannelDelegate {
     }
     nonisolated func dataChannel(_ dataChannel: LKRTCDataChannel, didChangeBufferedAmount amount: UInt64) {
         Task { @MainActor in
-            guard let channel = self.channel else { return }
-            if !self.flushMove(channel) { self.fail(transport: self.isTransportClosing) }
+            guard !self.closed, self.channel === dataChannel else { return }
+            if !self.flushMove(dataChannel) { self.fail(transport: self.isTransportClosing) }
         }
     }
 }

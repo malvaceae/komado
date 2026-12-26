@@ -109,7 +109,6 @@ final class SessionModel: ObservableObject {
     private var mediaEverRequested = false
     private var started = false
     private var answerGeneration = 0
-    private var captureStartTimedOut = false
     private var textLost = false
     private var recoveryTarget: Resumable?
     private var reconnectTarget: Resumable?
@@ -192,8 +191,8 @@ final class SessionModel: ObservableObject {
             self?.startFirstFrameDeadline()
         }
         media.onCaptureStartTimeout = { [weak self] in
-            guard let self else { return }
-            self.captureStartTimedOut = true
+            guard let self, self.mediaRequested else { return }
+            Diagnostics.failure("共有の開始を確認できない")
             self.returnToCatalog(notice: "共有の開始を確認できませんでした。アプリを選び直してください。", force: true)
         }
         media.onSetupFailed = { [weak self] in
@@ -558,22 +557,20 @@ final class SessionModel: ObservableObject {
     }
 
     private func handleMediaFailure(transport: Bool) {
-        if captureStartTimedOut {
-            captureStartTimedOut = false
-            return
-        }
-        guard activeTarget != nil, connection != nil, ended == nil else { return }
+        guard mediaRequested, activeTarget != nil, connection != nil, ended == nil else { return }
         if transport {
             // WebRTCが先に切断を検知しても、TLSで送られた終了理由を受け取れるようにする。
             let generation = answerGeneration
             transportTask?.cancel()
             transportTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, let self, generation == self.answerGeneration, self.activeTarget != nil,
+                guard !Task.isCancelled, let self, generation == self.answerGeneration, self.mediaRequested,
                       self.ended == nil else { return }
+                Diagnostics.failure("映像の通信が失敗")
                 self.connectionLost()
             }
         } else {
+            Diagnostics.failure("映像の共有が失敗")
             stopAfterMediaFailure()
         }
     }
@@ -869,7 +866,6 @@ final class SessionModel: ObservableObject {
 
     private func startMedia(_ target: ShareTarget, refreshing: Bool = false) async {
         guard mediaRequested, let connection else { return }
-        captureStartTimedOut = false
         clipboardStarted = false
         answerGeneration += 1
         var requested = target
