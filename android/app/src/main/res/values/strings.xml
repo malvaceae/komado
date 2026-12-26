@@ -11,6 +11,8 @@
     <string name="home_actions">その他の操作</string>
     <string name="host_actions">%1$sのその他の操作</string>
     <string name="host_details">詳細</string>
+    <string name="registered_endpoint">登録時の接続先：%1$s</string>
+    <string name="last_connected_endpoint">最終接続先：%1$s</string>
     <string name="last_connected">最終接続：%1$s</string>
     <string name="host_with_registration">%1$s (%2$s・%3$s)</string>
     <string name="registration_details">%1$s・%2$s</string>

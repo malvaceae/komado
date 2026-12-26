@@ -170,7 +170,10 @@ class MainActivityComposeTest {
             compose.onNodeWithText(activity.getString(R.string.host_details)).performClick()
             compose.rotateTo(scenario, Configuration.ORIENTATION_LANDSCAPE)
             details.assertIsDisplayed()
-            compose.onNodeWithText("[fd00::1]:48365").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.registered_endpoint, "mac.local:48365"))
+                .performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.last_connected_endpoint, "[fd00::1]:48365"))
+                .performScrollTo().assertIsDisplayed()
             val formatted = DateUtils.formatDateTime(activity, at,
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME)
             compose.onNodeWithText(activity.getString(R.string.last_connected, formatted)).performScrollTo().assertIsDisplayed()

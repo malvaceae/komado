@@ -377,7 +377,12 @@ class MainActivity : ComponentActivity() {
                 text = {
                     val host = current.host
                     Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(host.displayAddress, style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.registered_endpoint, host.endpoint.displayAddress),
+                            style = MaterialTheme.typography.bodyMedium)
+                        host.lastConnectedEndpoint?.takeUnless { it == host.endpoint }?.let { endpoint ->
+                            Text(stringResource(R.string.last_connected_endpoint, endpoint.displayAddress),
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
                         Text(stringResource(R.string.device_code, host.registrationCode), style = MaterialTheme.typography.bodyMedium)
                         host.lastConnectedAt?.let { at ->
                             val dateTime = DateUtils.formatDateTime(this@MainActivity, at,
