@@ -254,8 +254,8 @@ final class MediaSession: NSObject, ObservableObject {
         startTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard !Task.isCancelled else { return }
+            // 一覧へ戻る処理がMacに共有の停止を伝えてから、制御チャンネルを閉じる。
             self?.onCaptureStartTimeout?()
-            self?.fail()
         }
         onAnswer?(fitted)
     }
@@ -451,7 +451,9 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didGenerate candidate: LKRTCIceCandidate) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove candidates: [LKRTCIceCandidate]) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {
-        Task { @MainActor in
+        // Macは開通直後に共有開始を通知する。受信処理の登録はメインスレッドを待たずに済ませ、
+        // チャンネルの設定とその後の通知は同じキューで順番に処理する。
+        DispatchQueue.main.async {
             guard !self.closed, self.peer === peerConnection else { return }
             if self.channel != nil && self.channel !== dataChannel || dataChannel.label != "control" {
                 dataChannel.close()
@@ -459,8 +461,8 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
                 return
             }
             self.channel = dataChannel
-            dataChannel.delegate = self
         }
+        dataChannel.delegate = self
     }
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didAdd rtpReceiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
         Task { @MainActor in
@@ -480,7 +482,7 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
 
 extension MediaSession: LKRTCDataChannelDelegate {
     nonisolated func dataChannelDidChangeState(_ dataChannel: LKRTCDataChannel) {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             guard self.channel === dataChannel else { return }
             if dataChannel.readyState == .closed || dataChannel.readyState == .closing { self.fail(transport: true) }
         }
@@ -488,7 +490,7 @@ extension MediaSession: LKRTCDataChannelDelegate {
     nonisolated func dataChannel(_ dataChannel: LKRTCDataChannel, didReceiveMessageWith buffer: LKRTCDataBuffer) {
         let binary = buffer.isBinary
         let data = buffer.data
-        Task { @MainActor in
+        DispatchQueue.main.async {
             guard !self.closed, self.channel === dataChannel else { return }
             guard !binary, (1...ClipboardCodec.maximumMessageBytes).contains(data.count) else {
                 self.fail()
@@ -498,7 +500,7 @@ extension MediaSession: LKRTCDataChannelDelegate {
         }
     }
     nonisolated func dataChannel(_ dataChannel: LKRTCDataChannel, didChangeBufferedAmount amount: UInt64) {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             guard !self.closed, self.channel === dataChannel else { return }
             if !self.flushMove(dataChannel) { self.fail(transport: self.isTransportClosing) }
         }
