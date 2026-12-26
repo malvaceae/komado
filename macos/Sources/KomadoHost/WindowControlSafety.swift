@@ -145,6 +145,10 @@ struct WindowControlSafety {
                     bounds = bounds.union(sheet)
                 }
                 if mapping.sourceSizeMatches(bounds.size) { return CGRect(origin: bounds.origin, size: size) }
+                if let indicator = FocusedWindow.selectionIndicator(of: owner, target: current, windows: windows) {
+                    bounds = bounds.union(indicator.bounds)
+                    if mapping.sourceSizeMatches(bounds.size) { return CGRect(origin: bounds.origin, size: size) }
+                }
             }
             // メニューの影まで収録されるため、親ウインドウの左上が映像の原点とは限らない。
             guard let menus = ControlWindowSnapshot.onScreen(whereLayer: { $0 == CGWindowLevelForKey(.popUpMenuWindow) }) else { return nil }

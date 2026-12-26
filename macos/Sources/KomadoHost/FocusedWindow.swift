@@ -237,6 +237,7 @@ enum FocusedWindow {
         let window: ControlWindowSnapshot
         let bounds: CGRect
         let captureBounds: CGRect
+        var acceptsInput = true
     }
 
     static func attachedPanel(for window: AXUIElement, target: ControlWindowSnapshot) -> Panel? {
@@ -257,9 +258,10 @@ enum FocusedWindow {
             return Panel(window: panel, bounds: frame, captureBounds: target.bounds.union(frame))
         }
         guard let panels = ControlWindowSnapshot.onScreen(whereLayer: { $0 > CGWindowLevelForKey(.normalWindow) })?
-                .filter({ $0.processID == pid && $0.id != target.id }),
-              !panels.isEmpty, let field = focusedTextInput(in: window),
-              let input = bounds(of: field), let windows = accessibleWindows(of: application) else { return nil }
+                .filter({ $0.processID == pid && $0.id != target.id }) else { return nil }
+        if panels.isEmpty { return selectionIndicator(of: window, target: target) }
+        guard let field = focusedTextInput(in: window), let input = bounds(of: field),
+              let windows = accessibleWindows(of: application) else { return nil }
         var indicator: Panel?
         for candidate in windows where candidate != window {
             guard let frame = bounds(of: candidate), let panel = panels.first(where: { $0.bounds == frame }),
@@ -276,7 +278,7 @@ enum FocusedWindow {
             default: continue
             }
         }
-        return indicator
+        return indicator ?? selectionIndicator(of: window, target: target)
     }
 
     private static func expandedPopUpWindow(for menu: AXUIElement,
@@ -299,6 +301,48 @@ enum FocusedWindow {
         guard let owner = windowAncestor(of: current), let pid = processID(of: current),
               processID(of: owner) == pid else { return nil }
         return owner
+    }
+
+    // 選択をやり直すときに行頭のボタンが消えても、映像の幅を変えてドラッグを中断しない。
+    static func selectionIndicator(of window: AXUIElement, target: ControlWindowSnapshot,
+                                   windows: [ControlWindowSnapshot]? = nil) -> Panel? {
+        let pid = target.processID
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        guard element(kAXFocusedWindowAttribute, of: application) == window,
+              let field = focusedTextInput(in: window), let input = bounds(of: field),
+              let start = selectionStart(in: field),
+              let windows = windows ?? ControlWindowSnapshot.onScreen(whereLayer: { $0 == CGWindowLevelForKey(.normalWindow) })
+              else { return nil }
+        let candidates = windows.filter {
+            $0.processID == pid && $0.id != target.id && $0.bounds.intersects(target.bounds) &&
+                !target.bounds.contains($0.bounds)
+        }
+        guard !candidates.isEmpty, let overlays = accessibleWindows(of: application) else { return nil }
+        let matches = candidates.filter { candidate in
+            let frame = candidate.bounds
+            return frame.intersects(input) && (frame.minX < input.minX || frame.maxX > input.maxX) &&
+                frame.minY <= start.midY && start.midY < frame.maxY &&
+                overlays.contains { bounds(of: $0) == frame && WindowOverlay.identify($0) == .selectionIndicator }
+        }
+        guard matches.count == 1, let panel = matches.first else { return nil }
+        return Panel(window: panel, bounds: panel.bounds, captureBounds: target.bounds, acceptsInput: false)
+    }
+
+    private static func selectionStart(in field: AXUIElement) -> CGRect? {
+        var value: CFTypeRef?
+        var range = CFRange()
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+              let selected = value, CFGetTypeID(selected) == AXValueGetTypeID(),
+              AXValueGetValue(selected as! AXValue, .cfRange, &range), range.location >= 0, range.length > 0 else { return nil }
+        range.length = 1
+        var rect = CGRect.zero
+        guard let first = AXValueCreate(.cfRange, &range),
+              AXUIElementCopyParameterizedAttributeValue(field, kAXBoundsForRangeParameterizedAttribute as CFString,
+                                                         first, &value) == .success,
+              let bounds = value, CFGetTypeID(bounds) == AXValueGetTypeID(),
+              AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.height > 0 else { return nil }
+        return rect
     }
 
     static func attachedSheetBounds(of window: AXUIElement, processID pid: Int32) -> [CGRect] {

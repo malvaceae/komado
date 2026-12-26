@@ -39,7 +39,7 @@ public func accessibleWindows(of application: AXUIElement) -> [AXUIElement]? {
 }
 
 public enum WindowOverlay: Sendable {
-    case popup, modalDialog, inputCandidates, inputIndicator
+    case popup, modalDialog, inputCandidates, inputIndicator, selectionIndicator
 
     public static func identify(_ window: AXUIElement) -> Self? {
         guard let values = attributes([kAXSubroleAttribute, kAXMainAttribute, kAXModalAttribute, kAXCloseButtonAttribute],
@@ -65,6 +65,7 @@ public enum WindowOverlay: Sendable {
               let children = contents[1] as? [AXUIElement] else { return nil }
         let roles = children.map { attributes([kAXRoleAttribute], of: $0)?.first as? String }
         if roles.contains(kAXListRole as String) { return .inputCandidates }
+        if roles == [kAXButtonRole as String, kAXImageRole as String] { return .selectionIndicator }
         return roles == [kAXButtonRole as String] ? .inputIndicator : nil
     }
 }

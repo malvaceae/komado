@@ -14,9 +14,15 @@ enum ControlSurface {
         switch self {
         case let .window(window, current, windows, panel):
             let hit = ControlWindowSnapshot.at(point)
-            if window.permits(point: point, hit: hit, windows: windows) { return .allowed }
-            if let hit, let panel, hit == panel.window, panel.bounds.contains(point), let element = window.accessibilityElement,
-               FocusedWindow.attachedPanel(for: element, target: current) == panel { return .allowed }
+            // 枠の外側でもサイズ変更のために親ウインドウが返る。子ウインドウの判定には回さない。
+            if hit == current {
+                return window.permits(point: point, hit: hit, windows: windows) ? .allowed : .denied
+            }
+            if let hit, let panel, hit == panel.window, panel.bounds.contains(point) {
+                guard panel.acceptsInput else { return .denied }
+                if let element = window.accessibilityElement,
+                   FocusedWindow.attachedPanel(for: element, target: current) == panel { return .allowed }
+            }
             if mapping.sourceSize != nil, hit?.processID == current.processID,
                let owner = FocusedWindow.overlayOwner(at: point, processID: current.processID),
                window.matchesFocusedWindow(focusedProcessID: current.processID, focusedBounds: owner.bounds,
@@ -66,7 +72,7 @@ enum ControlSurface {
         case let .window(window, current, windows, panel):
             if !window.matchesFocusedWindow(focusedProcessID: focus.processID, focusedBounds: focus.bounds,
                                             focusedElement: focus.element, windows: windows) {
-                if let panel, panel.window.processID == focus.processID, panel.bounds == focus.bounds,
+                if let panel, panel.acceptsInput, panel.window.processID == focus.processID, panel.bounds == focus.bounds,
                    let element = window.accessibilityElement,
                    FocusedWindow.attachedPanel(for: element, target: current) == panel {
                     return KeyboardTarget(element: focus.element, resolvedSheet: false, sheetOwner: nil)

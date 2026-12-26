@@ -31,6 +31,94 @@ private final class MenuFrameProbe: NSObject, LKRTCVideoRenderer, @unchecked Sen
 }
 final class ApplicationInteractionTests: DesktopTestCase {
     @MainActor
+    func testSelectionIndicatorExpandsCaptureOnlyWhileTextIsSelected() async throws {
+        guard AXIsProcessTrusted() else { throw XCTSkip("アクセシビリティの許可が必要です。") }
+        let input = try DesktopInput()
+        let prior = NSWorkspace.shared.frontmostApplication
+        _ = NSApplication.shared
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        helper.arguments = ["-e", """
+            import AppKit
+            let app = NSApplication.shared
+            app.setActivationPolicy(.regular)
+            let parent = NSWindow(contentRect: NSRect(x: 220, y: 200, width: 500, height: 300),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let text = NSTextView(frame: parent.contentView!.bounds)
+            if #available(macOS 15, *) { text.writingToolsBehavior = .none }
+            text.string = "選択範囲"
+            parent.animationBehavior = .none
+            parent.contentView = text
+            parent.makeKeyAndOrderFront(nil)
+            parent.makeFirstResponder(text)
+            text.setSelectedRange(NSRange(location: 0, length: 2))
+            let first = text.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+            let panel = NSPanel(contentRect: NSRect(x: parent.frame.minX - 31, y: first.midY - 24, width: 53, height: 48),
+                                styleMask: .borderless, backing: .buffered, defer: false)
+            panel.animationBehavior = .none
+            panel.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXDialog"))
+            for role in [NSAccessibility.Role.button, .image] {
+                let child = NSView(frame: panel.contentView!.bounds)
+                child.setAccessibilityElement(true)
+                child.setAccessibilityRole(role)
+                panel.contentView!.addSubview(child)
+            }
+            parent.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
+            app.activate(ignoringOtherApps: true)
+            app.run()
+            """]
+        try helper.run()
+        let pid = helper.processIdentifier
+        defer {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { _ = prior?.activate() }
+            if helper.isRunning { helper.terminate(); helper.waitUntilExit() }
+        }
+        var windows: [ControlWindowSnapshot] = []
+        for _ in 0..<120 {
+            try input.check()
+            windows = ControlWindowSnapshot.onScreen()?.filter { $0.processID == pid } ?? []
+            if windows.contains(where: { $0.bounds.width == 53 }),
+               let focus = FocusedWindow.snapshot(), focus.processID == pid,
+               let parent = windows.first(where: { $0.bounds == focus.bounds && $0.bounds.width == 500 }),
+               ControlWindowSnapshot.at(CGPoint(x: parent.bounds.midX, y: parent.bounds.midY)) == parent { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let parent = try XCTUnwrap(windows.first { $0.bounds.width == 500 })
+        let panel = try XCTUnwrap(windows.first { $0.bounds.width == 53 })
+        try input.check()
+        let focus = try XCTUnwrap(FocusedWindow.snapshot())
+        let owner = try XCTUnwrap(focus.processID == pid && focus.bounds == parent.bounds ? focus.element : nil)
+        let safety = WindowControlSafety(target: parent, accessibilityElement: owner)
+        let indicator = try XCTUnwrap(FocusedWindow.attachedPanel(for: owner, target: parent))
+        XCTAssertEqual(indicator.window, panel)
+        XCTAssertEqual(indicator.captureBounds, parent.bounds)
+        let area = parent.bounds.union(panel.bounds)
+        let mapping = try XCTUnwrap(CaptureFrameMapping(frameSize: area.size, contentRect: CGRect(origin: .zero, size: area.size),
+                                                        pixelsPerSourcePoint: 1))
+        XCTAssertEqual(safety.captureBounds(for: parent, mapping: mapping, windows: windows), area)
+        XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent]))
+        let other = ControlWindowSnapshot(id: panel.id, processID: Int32.max, bounds: panel.bounds)
+        XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: [parent, other]))
+        let surface = ControlSurface.window(safety, parent, windows, panel: indicator)
+        let center = CGPoint(x: area.midX, y: area.midY)
+        XCTAssertEqual(ControlWindowSnapshot.at(center), parent)
+        XCTAssertEqual(surface.access(at: center, for: .click(.left), mapping: mapping), .allowed)
+        let outside = CGPoint(x: area.minX + 1, y: panel.bounds.midY)
+        XCTAssertNotEqual(surface.access(at: outside, for: .click(.left), mapping: mapping), .allowed)
+        let edge = CGPoint(x: parent.bounds.minX - 1, y: parent.bounds.midY)
+        XCTAssertNotEqual(surface.access(at: edge, for: .click(.left), mapping: mapping), .allowed)
+        let button = CGPoint(x: panel.bounds.midX, y: panel.bounds.midY)
+        XCTAssertNotEqual(surface.access(at: button, for: .click(.left), mapping: mapping), .allowed)
+        let field = try XCTUnwrap(FocusedWindow.focusedField(in: owner))
+        var empty = CFRange()
+        let value = try XCTUnwrap(AXValueCreate(.cfRange, &empty))
+        XCTAssertEqual(AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value), .success)
+        XCTAssertNil(FocusedWindow.attachedPanel(for: owner, target: parent))
+        XCTAssertNil(safety.captureBounds(for: parent, mapping: mapping, windows: windows))
+    }
+
+    @MainActor
     func testInputCandidatesFollowTheSharedWindowAndKeepItsCoordinates() async throws {
         guard #available(macOS 14.2, *), CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
             throw XCTSkip("Requires screen capture and accessibility")
