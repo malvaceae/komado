@@ -53,9 +53,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.webrtc.DataChannel
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.SessionDescription
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -195,21 +201,41 @@ class TargetSelectionTest {
     @Test fun systemBackReturnsToAppsBeforeInputIsReady() = returnToAppsBeforeCaptureIsReady(PickerEntry.SYSTEM_BACK)
     @Test fun captureTimeoutReturnsToAppsOnTheSameConnection() = returnToAppsBeforeCaptureIsReady(PickerEntry.CAPTURE_TIMEOUT)
 
-    @Test fun systemBackWhileWaitingForAnOfferReturnsToApps() = cancelWhileOpening(beforeOffer = true)
-    @Test fun toolbarBackBeforeTheFirstFrameReturnsToApps() = cancelWhileOpening(beforeOffer = false)
-    @Test fun secondBackClosesTheConnectionBeforeTheOffer() = cancelWhileOpening(beforeOffer = true, leaveAfterBack = true)
-    @Test fun secondBackClosesTheConnectionBeforeTheStopResponse() = cancelWhileOpening(beforeOffer = false, leaveAfterBack = true)
+    private enum class CancelPoint { BEFORE_OFFER, BEFORE_SETUP, BEFORE_ANSWER, BEFORE_FRAME }
 
-    private fun cancelWhileOpening(beforeOffer: Boolean, leaveAfterBack: Boolean = false) {
+    @Test fun systemBackWhileWaitingForAnOfferReturnsToApps() = cancelWhileOpening(CancelPoint.BEFORE_OFFER)
+    @Test fun systemBackAfterOfferBeforeMediaSetupReturnsToApps() = cancelWhileOpening(CancelPoint.BEFORE_SETUP)
+    @Test fun systemBackWhilePreparingAnswerReturnsToApps() = cancelWhileOpening(CancelPoint.BEFORE_ANSWER)
+    @Test fun toolbarBackBeforeTheFirstFrameReturnsToApps() = cancelWhileOpening(CancelPoint.BEFORE_FRAME)
+    @Test fun secondBackClosesTheConnectionBeforeTheOffer() = cancelWhileOpening(CancelPoint.BEFORE_OFFER, leaveAfterBack = true)
+    @Test fun secondBackClosesTheConnectionBeforeTheStopResponse() = cancelWhileOpening(CancelPoint.BEFORE_FRAME, leaveAfterBack = true)
+
+    private fun videoOffer(): SignalMessage.Offer {
+        val factory = MediaFactory.create(context)
+        val sender = requireNotNull(factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), SenderObserver(CountDownLatch(1))))
+        try {
+            checkNotNull(sender.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO))
+            val offer = CompletableFuture<SessionDescription>()
+            sender.createOffer(DescriptionObserver(created = offer), MediaConstraints())
+            return SignalMessage.Offer(offer.get(10, TimeUnit.SECONDS).description)
+        } finally {
+            sender.close()
+            sender.dispose()
+            factory.dispose()
+        }
+    }
+
+    private fun cancelWhileOpening(point: CancelPoint, leaveAfterBack: Boolean = false) {
         val device = UUID.randomUUID()
         val alias = "me.mallows.komado.pair.${UUID.randomUUID()}"
         val key = DeviceSigningKey(alias)
         val store = HostStore(context)
         val executor = Executors.newSingleThreadExecutor()
         val requested = CountDownLatch(1)
+        val releaseOffer = CountDownLatch(1)
         val releaseStop = CountDownLatch(1)
         val answered = CountDownLatch(1)
-        val stopping = CountDownLatch(1)
+        val stopping = CompletableFuture<SignalMessage>()
         TestTlsServer().use { server ->
             val host = Host(UUID.randomUUID().toString(), "Test Mac", "127.0.0.1", server.listener.localPort,
                 Pairing(device.toString(), server.fingerprint.joinToString("") { "%02X".format(it) }, alias))
@@ -228,21 +254,24 @@ class TargetSelectionTest {
                         }
                         servePickerUntilSelected()
                         assertEquals(SignalMessage.StartControl, receiveSignal(socket))
+                        val offer = if (point == CancelPoint.BEFORE_SETUP || point == CancelPoint.BEFORE_ANSWER) videoOffer() else null
                         requested.countDown()
-                        if (beforeOffer) {
-                            assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                            stopping.countDown()
+                        if (point != CancelPoint.BEFORE_FRAME) {
+                            if (offer != null) {
+                                assertTrue(releaseOffer.await(10, TimeUnit.SECONDS))
+                                sendSignal(socket, offer)
+                            }
+                            stopping.complete(receiveSignal(socket))
                             if (leaveAfterBack) assertEquals(-1, socket.inputStream.read())
                             else {
                                 assertTrue(releaseStop.await(10, TimeUnit.SECONDS))
-                                sendSignal(socket, SignalMessage.Offer("v=0\r\ns=late offer\r\n"))
+                                if (offer == null) sendSignal(socket, SignalMessage.Offer("v=0\r\ns=late offer\r\n"))
                                 sendSignal(socket, SignalMessage.MediaStopped)
                             }
                         } else {
                             streamTestVideo(socket, codec = "VP8", sendFrames = { false }) {
                                 answered.countDown()
-                                assertEquals(SignalMessage.StopMedia, receiveSignal(socket))
-                                stopping.countDown()
+                                stopping.complete(receiveSignal(socket))
                                 if (leaveAfterBack) assertEquals(-1, socket.inputStream.read())
                                 else sendSignal(socket, SignalMessage.MediaStopped)
                             }
@@ -264,16 +293,26 @@ class TargetSelectionTest {
                     compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(context.getString(R.string.whole_screen)).performClick()
                     assertTrue(requested.await(10, TimeUnit.SECONDS))
-                    if (beforeOffer) {
+                    if (point != CancelPoint.BEFORE_FRAME) {
                         compose.onNode(hasText(context.getString(R.string.screen_waiting))).assertIsDisplayed()
-                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                        assertTrue(stopping.await(10, TimeUnit.SECONDS))
+                        if (point != CancelPoint.BEFORE_OFFER) {
+                            scenario.onActivity { activity ->
+                                // 受信処理が映像の準備をメインスレッドに依頼するまで待ち、その前後に「戻る」を挟む。
+                                val worker = VideoActivity::class.java.getDeclaredField("executor").apply { isAccessible = true }
+                                    .get(activity) as ExecutorService
+                                releaseOffer.countDown()
+                                worker.submit {}.get(3, TimeUnit.SECONDS)
+                                if (point == CancelPoint.BEFORE_SETUP) activity.onBackPressedDispatcher.onBackPressed()
+                                else activity.window.decorView.post { activity.onBackPressedDispatcher.onBackPressed() }
+                            }
+                        } else InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                        assertTrue("Expected stop before answer", stopping.get(10, TimeUnit.SECONDS) == SignalMessage.StopMedia)
                         compose.onNode(hasText(context.getString(R.string.returning_to_apps))).assertIsDisplayed()
                         if (!leaveAfterBack) releaseStop.countDown()
                     } else {
                         assertTrue(answered.await(18, TimeUnit.SECONDS))
                         compose.onNode(hasContentDescription(context.getString(R.string.back))).performClick()
-                        assertTrue(stopping.await(10, TimeUnit.SECONDS))
+                        assertEquals(SignalMessage.StopMedia, stopping.get(10, TimeUnit.SECONDS))
                     }
                     if (leaveAfterBack) {
                         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -291,6 +330,7 @@ class TargetSelectionTest {
                     task.get(15, TimeUnit.SECONDS)
                 }
             } finally {
+                releaseOffer.countDown()
                 releaseStop.countDown()
                 executor.shutdownNow()
                 store.snapshot().hosts.firstOrNull { it.id == host.id }?.let(store::remove)

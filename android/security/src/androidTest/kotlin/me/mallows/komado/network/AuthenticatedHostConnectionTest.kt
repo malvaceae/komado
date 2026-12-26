@@ -500,6 +500,43 @@ class AuthenticatedHostConnectionTest {
         }
     }
 
+    @Test fun canStopAfterReceivingOfferBeforeSendingAnswer() {
+        withServer { server, fingerprint ->
+            val executor = Executors.newSingleThreadExecutor()
+            val task = executor.submit {
+                (server.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 10_000
+                    socket.startHandshake()
+                    acceptPairing(socket)
+                    assertEquals(SignalMessage.StartMedia, receive(socket))
+                    send(socket, SignalMessage.Offer("v=0\r\ns=offer\r\n"))
+                    assertEquals(SignalMessage.StopMedia, receive(socket))
+                    send(socket, SignalMessage.MediaStopped)
+                    assertEquals(SignalMessage.ListWindows(0), receive(socket))
+                    send(socket, SignalMessage.Windows(0, emptyList()))
+                }
+            }
+            try {
+                AuthenticatedHostConnection.pair("127.0.0.1", server.localPort, fingerprint,
+                    "Android test", ByteArray(32), key) {}.use { connection ->
+                    connection.requestMedia()
+                    assertEquals("v=0\r\ns=offer\r\n", connection.receiveOffer())
+                    assertThrows(IOException::class.java) { connection.requestMediaStop(refreshWindow = true) }
+                    connection.requestMediaStop()
+                    assertThrows(IOException::class.java) { connection.sendAnswer("v=0\r\ns=late\r\n") }
+                    assertThrows(IOException::class.java) { connection.listWindows() }
+                    assertTrue(connection.awaitClosure({ error("Unexpected resize") }, { error("Unexpected notice") }))
+                    assertTrue(connection.listWindows().isEmpty())
+                }
+                task.get(10, TimeUnit.SECONDS)
+            } finally {
+                server.close()
+                executor.shutdownNow()
+                executor.awaitTermination(10, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     @Test fun mediaStopRestoresTimeoutForNextRequest() {
         withServer { server, fingerprint ->
             val executor = Executors.newSingleThreadExecutor()

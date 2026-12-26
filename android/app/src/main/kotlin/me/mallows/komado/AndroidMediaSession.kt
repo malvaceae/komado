@@ -78,6 +78,7 @@ internal class AndroidMediaSession(
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
     private var state = State.IDLE
+    val preparingAnswer get() = state == State.NEGOTIATING
     private var localSet = false
     private var connected = false
     private var interrupted = false

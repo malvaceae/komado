@@ -447,7 +447,8 @@ class AuthenticatedHostConnection private constructor(
     }
 
     fun requestMediaStop(refreshWindow: Boolean = false) = synchronized(mediaLock) {
-        if (closed || mediaState != MediaState.ANSWER_SENT) throw IOException("Unexpected signaling state")
+        val cancelling = !refreshWindow && mediaState == MediaState.OFFER_RECEIVED
+        if (closed || (!cancelling && mediaState != MediaState.ANSWER_SENT)) throw IOException("Unexpected signaling state")
         requestMediaStop(if (refreshWindow) MediaState.REFRESH_REQUESTED else MediaState.STOP_REQUESTED)
     }
 

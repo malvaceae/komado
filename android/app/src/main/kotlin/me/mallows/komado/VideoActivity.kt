@@ -675,6 +675,10 @@ class VideoActivity : ComponentActivity() {
                 targetState = request.copy(returnToApps = true)
                 remote.status = R.string.returning_to_apps
                 val current = synchronized(lock) { connection } ?: return
+                if (media?.preparingAnswer == true) {
+                    cancelReceivedOffer(current)
+                    return
+                }
                 switchExecutor.execute {
                     try { current.cancelPendingOffer { isCurrent(current) && returningToApps } }
                     catch (error: Exception) { signalingFailed(current, error) }
@@ -682,6 +686,21 @@ class VideoActivity : ComponentActivity() {
             }
             TargetPhase.WAITING_FOR_FRAME, TargetPhase.SHARING -> beginTargetSwitch(Picker.Windows())
             else -> finish()
+        }
+    }
+
+    private fun cancelReceivedOffer(established: AuthenticatedHostConnection) {
+        // 応答を送る前は共有終了を待つ処理がまだないので、ここで停止の応答まで受け取る。
+        media?.close()
+        media = null
+        executor.execute {
+            if (!isCurrent(established)) return@execute
+            try {
+                established.requestMediaStop()
+                if (established.awaitClosure(onCaptureChanged = {}, onCaptureUnavailable = {})) {
+                    prepareTarget(established, Picker.Windows())
+                } else connectionLost(established)
+            } catch (error: Exception) { signalingFailed(established, error) }
         }
     }
 
@@ -811,6 +830,10 @@ class VideoActivity : ComponentActivity() {
             }
             runOnUiThread {
                 if (!isCurrent(established)) return@runOnUiThread
+                if (returningToApps) {
+                    cancelReceivedOffer(established)
+                    return@runOnUiThread
+                }
                 try {
                     var owner: AndroidMediaSession? = null
                     val session = AndroidMediaSession(applicationContext, object : AndroidMediaSession.Listener {
