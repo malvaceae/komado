@@ -1,0 +1,63 @@
+import KomadoProtocol
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Komado
+
+final class PointerSurfaceTests: XCTestCase {
+    private final class MousePan: UIPanGestureRecognizer {
+        var phase: UIGestureRecognizer.State = .began
+        var buttons: UIEvent.ButtonMask = .primary
+        var point = CGPoint(x: 30, y: 40)
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override var buttonMask: UIEvent.ButtonMask { buttons }
+        override func location(in view: UIView?) -> CGPoint { point }
+        override func translation(in view: UIView?) -> CGPoint { CGPoint(x: point.x - 20, y: point.y - 30) }
+    }
+
+    @MainActor func testMouseDragEndsAtLastPointWhenViewChanges() {
+        var events: [(PointerInput.Phase, CGPoint)] = []
+        let size = CGSize(width: 100, height: 100)
+        let surface = PointerSurface(
+            control: true, trackpad: false, scale: 1, offset: .zero, video: size,
+            cursor: .constant(.zero), cursorSpeed: 100, scrollSpeed: 100, modifiers: 0,
+            onTap: { _, _, _ in }, onRightClick: { _, _ in }, onMiddleClick: { _, _ in },
+            onMove: { _ in }, onDrag: { phase, point, _ in events.append((phase, point)) },
+            onScroll: { _, _, _ in }, onPan: { _ in }, onScale: { _, _, _ in }
+        )
+        let view = PointerSurfaceView(frame: CGRect(origin: .zero, size: size))
+        let coordinator = surface.makeCoordinator()
+        defer { withExtendedLifetime(coordinator) {} }
+        view.coordinator = coordinator
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        let mouse = MousePan()
+        view.mouseDragged(mouse)
+        mouse.phase = .changed
+        mouse.point = CGPoint(x: 60, y: 80)
+        view.mouseDragged(mouse)
+        view.bounds.size = CGSize(width: 200, height: 100)
+        view.layoutIfNeeded()
+        mouse.phase = .cancelled
+        view.mouseDragged(mouse)
+        XCTAssertEqual(events.map(\.0), [.begin, .move, .move, .end])
+        XCTAssertEqual(events.first?.1, CGPoint(x: 0.2, y: 0.3))
+        XCTAssertEqual(events.last?.1, CGPoint(x: 0.6, y: 0.8))
+
+        view.bounds.size = size
+        view.layoutIfNeeded()
+        events.removeAll()
+        mouse.phase = .began
+        mouse.buttons = .secondary
+        view.mouseDragged(mouse)
+        mouse.phase = .changed
+        mouse.point = CGPoint(x: 100, y: 50)
+        view.mouseDragged(mouse)
+        mouse.phase = .ended
+        view.mouseDragged(mouse)
+        XCTAssertTrue(events.isEmpty)
+    }
+}

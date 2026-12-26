@@ -128,7 +128,7 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
     // 表示の大きさや操作の方法が変わったら、途中の操作を終えて最初からやり直す。
     func cancelGestures(_ parent: PointerSurface) {
         if dragging {
-            let point = parent.trackpad ? parent.cursor : (lastDragPoint ?? longPressPoint)
+            let point = lastDragPoint ?? (parent.trackpad ? parent.cursor : longPressPoint)
             parent.onDrag(.end, point, currentModifiers(parent))
         }
         dragging = false
@@ -229,18 +229,21 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    @objc private func mouseDragged(_ gesture: UIPanGestureRecognizer) {
+    @objc func mouseDragged(_ gesture: UIPanGestureRecognizer) {
         guard let parent = coordinator?.parent, parent.control else { return }
         let location = gesture.location(in: self)
         switch gesture.state {
         case .began:
             lastTap = nil
-            mouseDown = location
+            // パンを認識するまでの移動量を引いて、ボタンを押した位置からドラッグする。
+            let translation = gesture.translation(in: self)
+            mouseDown = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             mouseDragging = false
             // 右ボタンなどのドラッグは左ボタンのドラッグとして送らない。
             mouseIgnored = gesture.buttonMask != .primary
+            fallthrough
         case .changed:
-            guard !mouseIgnored, hypot(location.x - mouseDown.x, location.y - mouseDown.y) > 8 || mouseDragging else { return }
+            guard !mouseIgnored, hypot(location.x - mouseDown.x, location.y - mouseDown.y) > Self.touchSlop || mouseDragging else { return }
             if !mouseDragging {
                 guard let start = mapped(mouseDown, parent) else {
                     mouseIgnored = true
@@ -248,17 +251,20 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
                 }
                 mouseDragging = true
                 dragging = true
+                lastDragPoint = start
                 parent.onDrag(.begin, start, currentModifiers(parent))
             }
             if let point = clamped(location, parent) {
                 if parent.trackpad { parent.cursor = point }
+                lastDragPoint = point
                 parent.onDrag(.move, point, currentModifiers(parent))
             }
         case .ended, .cancelled, .failed:
-            if mouseDragging {
-                let point = clamped(location, parent) ?? mapped(mouseDown, parent) ?? CGPoint(x: 0.5, y: 0.5)
+            if mouseDragging, let lastDragPoint {
+                let point = gesture.state == .ended ? clamped(location, parent) ?? lastDragPoint : lastDragPoint
                 if parent.trackpad { parent.cursor = point }
                 parent.onDrag(.end, point, currentModifiers(parent))
+                self.lastDragPoint = nil
             }
             mouseDragging = false
             mouseIgnored = false
