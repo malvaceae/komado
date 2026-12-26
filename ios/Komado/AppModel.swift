@@ -187,14 +187,14 @@ final class AppModel: ObservableObject {
             guard let host = staged.host else { return .failed }
             return complete(host, accepted: false)
         } catch let HostConnectionError.pairingConnectionUnavailable(error) {
-            Diagnostics.failure("登録先のMacに接続できない")
+            Diagnostics.failure("登録先のMacに接続できない", error)
             return connectionUnavailable(error)
         } catch let HostConnectionError.protocolMismatch(macNeedsUpdate) {
             Diagnostics.failure("通信仕様の版が異なる")
             if staged.host != nil { return .unconfirmed }
             return macNeedsUpdate ? .macUpdateRequired : .deviceUpdateRequired
         } catch {
-            Diagnostics.failure("登録できない")
+            Diagnostics.failure("登録できない", error)
             return staged.host != nil ? .unconfirmed : .failed
         }
     }
@@ -211,7 +211,7 @@ final class AppModel: ObservableObject {
         } catch let HostConnectionError.protocolMismatch(macNeedsUpdate) {
             return macNeedsUpdate ? .macUpdateRequired : .deviceUpdateRequired
         } catch {
-            Diagnostics.failure("登録を確認できない")
+            Diagnostics.failure("登録を確認できない", error)
             return HostConnectionError.isConnectionFailure(error) ? connectionUnavailable(error) : .verificationFailed
         }
         let result = complete(host, accepted: accepted)

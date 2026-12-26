@@ -54,7 +54,7 @@ final class HostConnector: @unchecked Sendable {
                 store.recordConnection(host, endpoint: endpoint)
                 return connection
             } catch {
-                Diagnostics.failure(discovered ? "探索したアドレスに接続できない" : "登録したアドレスに接続できない")
+                Diagnostics.failure(discovered ? "探索したアドレスに接続できない" : "登録したアドレスに接続できない", error)
                 guard Self.canTryAnotherAddress(error) else { throw error }
                 // 登録した証明書と違うのは別の機器なので、Macのリセットではなく接続できなかったものとして扱う。
                 let effective: Error = if discovered, case HostConnectionError.certificateRejected = error {

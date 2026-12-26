@@ -387,7 +387,7 @@ final class SessionModel: ObservableObject {
     }
 
     private func connectionAttemptFailed(_ error: Error, reconnecting: Bool, target: Resumable?) {
-        Diagnostics.failure("Macに接続できない")
+        Diagnostics.failure("Macに接続できない", error)
         switch error {
         case HostConnectionError.sessionEnded, HostConnectionError.permissionRequired, HostConnectionError.sessionInactive,
              HostConnectionError.protocolMismatch:
@@ -538,7 +538,7 @@ final class SessionModel: ObservableObject {
         guard !(error is CancellationError), failed == nil || failed === connection, ended == nil else { return }
         if case HostConnectionError.watchStopped = error { return }
         if case HostConnectionError.offerCancelled = error { return }
-        Diagnostics.failure("共有中の通信が失敗")
+        Diagnostics.failure("共有中の通信が失敗", error)
         if HostConnectionError.isConnectionFailure(error) {
             connectionLost()
         } else {

@@ -48,6 +48,14 @@ final class ProtocolFixtureTests: XCTestCase {
         XCTAssertFalse(candidatesFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
     }
 
+    func testDiagnosticsOmitDetailsOfNestedErrors() {
+        let error = NSError(domain: "example.invalid", code: 42,
+                            userInfo: [NSLocalizedDescriptionKey: "非公開の詳細"])
+        let description = Diagnostics.describe(HostConnectionError.pairingConnectionUnavailable(error))
+        XCTAssertEqual(description, "HostConnectionError.pairingConnectionUnavailable < NSError(42)")
+        XCTAssertEqual(Diagnostics.describe(HostConnectionError.unexpectedMessage), "HostConnectionError.unexpectedMessage")
+    }
+
     func testPhotoQRDecoderReadsPairingInvitation() throws {
         let invitation = try PairingInvitation(name: "Mac", host: "127.0.0.1", port: 48365,
                                                fingerprint: String(repeating: "A", count: 64),
