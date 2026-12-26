@@ -3,6 +3,19 @@ import Foundation
 import KomadoProtocol
 @preconcurrency import LiveKitWebRTC
 
+// ローカル記述の設定とICE候補収集の完了は、どちらの通知が先に届くこともある。
+enum MediaAnswerState {
+    case preparing, waitingForCandidates, sent
+
+    mutating func shouldSend(localDescriptionSet: Bool, gatheringComplete: Bool) -> Bool {
+        guard self != .sent else { return false }
+        if localDescriptionSet { self = .waitingForCandidates }
+        guard self == .waitingForCandidates, gatheringComplete else { return false }
+        self = .sent
+        return true
+    }
+}
+
 @MainActor
 final class MediaSession: NSObject, ObservableObject {
     @Published private(set) var videoTrack: LKRTCVideoTrack?
@@ -32,6 +45,7 @@ final class MediaSession: NSObject, ObservableObject {
     private var closed = false
     private var connected = false
     private var captureEnded = false
+    private var answerState = MediaAnswerState.preparing
     private var iceGrace: Task<Void, Never>?
     private var startTimeout: Task<Void, Never>?
     private var textTimeout: Task<Void, Never>?
@@ -70,6 +84,7 @@ final class MediaSession: NSObject, ObservableObject {
         interrupted = false
         connected = false
         captureEnded = false
+        answerState = .preparing
         status = "画面を接続中…"
         sequence = 0
         closed = false
@@ -105,18 +120,18 @@ final class MediaSession: NSObject, ObservableObject {
         let offer = LKRTCSessionDescription(type: .offer, sdp: sdp)
         peer.setRemoteDescription(offer) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.closed, self.peer === peer else { return }
                 guard error == nil else { self.fail(); return }
                 peer.answer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { [weak self] answer, error in
                     nonisolated(unsafe) let answer = answer
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, !self.closed, self.peer === peer else { return }
                         guard let answer, error == nil else { self.fail(); return }
                         peer.setLocalDescription(answer) { [weak self] error in
                             Task { @MainActor in
-                                guard let self else { return }
+                                guard let self, !self.closed, self.peer === peer else { return }
                                 guard error == nil else { self.fail(); return }
-                                self.sendAnswerIfReady()
+                                self.sendAnswerIfReady(localDescriptionSet: true)
                             }
                         }
                     }
@@ -225,9 +240,14 @@ final class MediaSession: NSObject, ObservableObject {
         }
     }
 
-    private func sendAnswerIfReady() {
-        guard !closed, let peer, peer.iceGatheringState == .complete, let sdp = peer.localDescription?.sdp,
-              let fitted = SessionDescriptionLimit.fit(sdp) else { return }
+    private func sendAnswerIfReady(localDescriptionSet: Bool = false) {
+        guard !closed, let peer,
+              answerState.shouldSend(localDescriptionSet: localDescriptionSet,
+                                     gatheringComplete: peer.iceGatheringState == .complete) else { return }
+        guard let sdp = peer.localDescription?.sdp, let fitted = SessionDescriptionLimit.fit(sdp) else {
+            fail()
+            return
+        }
         startTimeout?.cancel()
         startTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
@@ -418,7 +438,10 @@ extension MediaSession: LKRTCPeerConnectionDelegate {
         }
     }
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCIceGatheringState) {
-        Task { @MainActor in self.sendAnswerIfReady() }
+        Task { @MainActor in
+            guard self.peer === peerConnection else { return }
+            self.sendAnswerIfReady()
+        }
     }
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didGenerate candidate: LKRTCIceCandidate) {}
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didRemove candidates: [LKRTCIceCandidate]) {}

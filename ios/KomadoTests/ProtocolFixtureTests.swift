@@ -35,6 +35,19 @@ final class ProtocolFixtureTests: XCTestCase {
         XCTAssertFalse(HostBrowser.matches(name + " (2)", fingerprint: fingerprint))
     }
 
+    func testMediaAnswerSentOnlyOnceAfterBothCompletions() {
+        var descriptionFirst = MediaAnswerState.preparing
+        XCTAssertFalse(descriptionFirst.shouldSend(localDescriptionSet: true, gatheringComplete: false))
+        XCTAssertTrue(descriptionFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
+        XCTAssertFalse(descriptionFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
+
+        var candidatesFirst = MediaAnswerState.preparing
+        XCTAssertFalse(candidatesFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
+        XCTAssertTrue(candidatesFirst.shouldSend(localDescriptionSet: true, gatheringComplete: true))
+        XCTAssertFalse(candidatesFirst.shouldSend(localDescriptionSet: true, gatheringComplete: true))
+        XCTAssertFalse(candidatesFirst.shouldSend(localDescriptionSet: false, gatheringComplete: true))
+    }
+
     func testPhotoQRDecoderReadsPairingInvitation() throws {
         let invitation = try PairingInvitation(name: "Mac", host: "127.0.0.1", port: 48365,
                                                fingerprint: String(repeating: "A", count: 64),
