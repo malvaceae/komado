@@ -8,6 +8,14 @@ final class SimulatorFlowTests: XCTestCase {
         continueAfterFailure = false
         // 前のテストが横向きのまま終わっても、各テストを縦向きから始める。
         XCUIDevice.shared.orientation = .portrait
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        // Duoは縦に持っていても、開くとウインドウが横長になる。
+        if let hinge = XCUIDevice.shared.hinge {
+            let original = hinge.angle
+            addTeardownBlock { await MainActor.run { XCUIDevice.shared.hinge?.angle = original } }
+            hinge.angle = 0
+        }
+        #endif
     }
 
     func testCameraUnavailableOffersPhotoPairing() {
@@ -25,22 +33,7 @@ final class SimulatorFlowTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
         let app = XCUIApplication()
         app.launch()
-        if app.staticTexts["nakai"].waitForExistence(timeout: 2) {
-            app.staticTexts["nakai"].tap()
-        } else {
-            openPhotoPairing(in: app)
-            app.buttons["写真から読み取る"].firstMatch.tap()
-            waitForPhotoGrid(in: app)
-            let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-            XCTAssertTrue(photo.waitForExistence(timeout: 8), app.debugDescription)
-            photo.tap()
-            let result = app.alerts.firstMatch
-            XCTAssertTrue(result.waitForExistence(timeout: 40), "登録結果が表示されませんでした。")
-            XCTAssertEqual(result.label, "登録しました。")
-            result.buttons["OK"].tap()
-            XCTAssertTrue(app.staticTexts["nakai"].waitForExistence(timeout: 8), app.debugDescription)
-            app.staticTexts["nakai"].tap()
-        }
+        selectTestMac(in: app)
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25)
                       || app.staticTexts["アプリ"].waitForExistence(timeout: 5), app.debugDescription)
         attach(app, name: "catalog")
@@ -56,7 +49,7 @@ final class SimulatorFlowTests: XCTestCase {
         attach(app, name: "statistics")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '接続失敗'")).firstMatch.exists, app.debugDescription)
         app.buttons["閉じる"].firstMatch.tap()
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20)
                       || app.staticTexts["アプリ"].waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -91,7 +84,7 @@ final class SimulatorFlowTests: XCTestCase {
         app.coordinate(withNormalizedOffset: calculatorTapOffset()).tap()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         attach(app, name: "calculator-after-tap")
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -108,7 +101,7 @@ final class SimulatorFlowTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(15))
         XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.isEnabled, app.debugDescription)
         attach(app, name: "display-hold")
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -145,7 +138,7 @@ final class SimulatorFlowTests: XCTestCase {
             twoFingerPan(in: video, from: CGVector(dx: 0.40, dy: 0.55), to: CGVector(dx: 0.40, dy: 0.40))
         }
         attach(app, name: "textedit-after-scroll")
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -181,7 +174,7 @@ final class SimulatorFlowTests: XCTestCase {
             attach(app, name: "trackpad-move")
             app.switches["トラックパッド"].tap()
         }
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -213,7 +206,7 @@ final class SimulatorFlowTests: XCTestCase {
         }
         attach(app, name: "after-mouse-drag")
         XCTAssertTrue(app.buttons.matching(identifier: "その他").firstMatch.exists, app.debugDescription)
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -232,7 +225,7 @@ final class SimulatorFlowTests: XCTestCase {
         // 「その他」は最初の映像が届いてから使えるようになる。
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: more)
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 20), .completed, app.debugDescription)
-        XCTAssertTrue(app.navigationBars.buttons["戻る"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["戻る"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["直接タッチモード"].exists, app.debugDescription)
         XCTAssertEqual(app.buttons.matching(identifier: "その他").count, 1, app.debugDescription)
         attach(app, name: "portrait")
@@ -249,6 +242,8 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["戻る"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.navigationBars.buttons["戻る"].exists, app.debugDescription)
         XCTAssertTrue(app.switches["トラックパッド"].exists, app.debugDescription)
+        let video = videoArea(in: app)
+        let initialHeight = video.frame.height
         attach(app, name: "landscape")
         // 映像が表示されても、共有開始の通知を受け取るまでは入力できない。
         let keyboard = app.switches["キーボード"]
@@ -259,6 +254,7 @@ final class SimulatorFlowTests: XCTestCase {
         attach(app, name: "landscape-keyboard")
         keyboard.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { keyboard.exists && keyboard.value as? String == "0" }, app.debugDescription)
+        XCTAssertTrue(waitUntil(timeout: 5) { video.exists && video.frame.height >= initialHeight }, app.debugDescription)
 
         let sidebar = app.navigationBars["Macを選択"]
         let sidebarWasVisible = sidebar.exists && sidebar.isHittable
@@ -273,10 +269,95 @@ final class SimulatorFlowTests: XCTestCase {
             XCTAssertTrue(waitUntil(timeout: 5) { sidebar.exists && sidebar.isHittable }, app.debugDescription)
         }
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(app.navigationBars.buttons["戻る"].waitForExistence(timeout: 5), app.debugDescription)
-        app.navigationBars.buttons["戻る"].tap()
+        XCTAssertTrue(app.buttons["戻る"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    func testPairingSheetSurvivesFolding() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("iPhone Duoで確認します。") }
+        let app = XCUIApplication()
+        app.launch()
+        openPhotoPairing(in: app)
+        let photo = app.buttons["写真から読み取る"].firstMatch
+        let closedWidth = app.windows.firstMatch.frame.width
+        hinge.angle = .pi
+        XCTAssertTrue(waitUntil(timeout: 10) { app.windows.firstMatch.frame.width > closedWidth && photo.isHittable }, app.debugDescription)
+        hinge.angle = 0
+        XCTAssertTrue(waitUntil(timeout: 10) { app.windows.firstMatch.frame.width == closedWidth && photo.isHittable }, app.debugDescription)
+        app.buttons["キャンセル"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Macを追加"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testFullscreenAcrossFolds() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KOMADO_SIM_E2E"] == "1")
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("iPhone Duoで確認します。") }
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        let app = XCUIApplication()
+        app.launch()
+        selectTestMac(in: app)
+        let mac = app.staticTexts["nakai"].firstMatch
+        openFirstTarget(in: app)
+        waitForSession(app)
+        app.buttons["その他"].firstMatch.tap()
+        let full = app.buttons["全画面表示"]
+        XCTAssertTrue(full.waitForExistence(timeout: 5), app.debugDescription)
+        full.tap()
+        let exit = app.buttons["全画面を終了"]
+        XCTAssertTrue(exit.waitForExistence(timeout: 5), app.debugDescription)
+        let video = videoArea(in: app)
+        let pad = app.otherElements["トラックパッド"].firstMatch
+        let outer = app.windows.firstMatch.frame.width
+        hinge.angle = .pi
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            video.exists && video.frame.width > outer && (!mac.exists || !mac.isHittable) && exit.isHittable
+        }, app.debugDescription)
+        attach(app, name: "内側の全画面")
+        XCTAssertEqual(video.frame.width, app.windows.firstMatch.frame.width, accuracy: 1)
+
+        hinge.angle = .pi / 2
+        XCTAssertTrue(waitUntil(timeout: 10) { pad.exists && pad.isHittable && exit.isHittable }, app.debugDescription)
+        XCTAssertFalse(video.frame.intersects(pad.frame))
+        XCTAssertFalse(exit.frame.intersects(pad.frame))
+        let vertical = video.frame.maxY <= pad.frame.minY
+        attach(app, name: "折り曲げた全画面")
+        app.buttons["折り目をまたいで表示"].tap()
+        let separate = app.buttons["映像と操作面を分ける"]
+        XCTAssertTrue(separate.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitUntil(timeout: 5) { !pad.exists && exit.isHittable }, app.debugDescription)
+        XCTAssertEqual(video.frame.width, app.windows.firstMatch.frame.width, accuracy: 1)
+        XCTAssertEqual(video.frame.height, app.windows.firstMatch.frame.height, accuracy: 1)
+        attach(app, name: "折り目をまたいだ全画面")
+        separate.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { pad.exists && pad.isHittable }, app.debugDescription)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            guard pad.exists, video.exists, exit.isHittable else { return false }
+            return vertical ? video.frame.maxX <= pad.frame.minX : video.frame.maxY <= pad.frame.minY
+        }, app.debugDescription)
+        attach(app, name: "折り曲げた全画面の回転後")
+        let keyboard = app.switches["キーボード"]
+        XCTAssertTrue(keyboard.isHittable)
+        keyboard.tap()
+        XCTAssertTrue(app.buttons["Esc"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(exit.isHittable)
+        attach(app, name: "折り曲げた全画面のキーボード")
+        keyboard.tap()
+        XCUIDevice.shared.orientation = .portrait
+        hinge.angle = 0
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            app.windows.firstMatch.frame.width == outer && video.exists && !pad.exists && exit.isHittable
+        }, app.debugDescription)
+        attach(app, name: "外側の全画面")
+        XCTAssertEqual(video.frame.width, app.windows.firstMatch.frame.width, accuracy: 1)
+        exit.tap()
+        let back = app.buttons["戻る"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
+    }
+    #endif
 
     // Androidと見比べるため、主な画面を順に開いて撮る。最後はMacで切断されるのを待つ。
     func testScreenGallery() throws {
@@ -380,7 +461,7 @@ final class SimulatorFlowTests: XCTestCase {
         showAll.tap()
         waitForSession(app)
         attach(app, name: "application-session")
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -417,11 +498,11 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 25), app.debugDescription)
         openFirstTarget(in: app)
         XCTAssertTrue(app.buttons["その他"].waitForExistence(timeout: 10), app.debugDescription)
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
         openFirstTarget(in: app)
         waitForSession(app)
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -503,7 +584,7 @@ final class SimulatorFlowTests: XCTestCase {
         existing.tap()
         waitForSession(app)
         sendShortcut(in: app, "n")
-        app.navigationBars.buttons["戻る"].tap()
+        app.buttons["戻る"].tap()
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
         var created: String?
         let deadline = Date().addingTimeInterval(15)
@@ -536,7 +617,7 @@ final class SimulatorFlowTests: XCTestCase {
         sendShortcut(in: app, XCUIKeyboardKey.delete.rawValue)
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         attach(app, name: "after-close")
-        if app.navigationBars.buttons["戻る"].exists { app.navigationBars.buttons["戻る"].tap() }
+        if !app.staticTexts["画面"].exists, app.buttons["戻る"].exists { app.buttons["戻る"].tap() }
         for label in ["アプリ一覧に戻る", "Macの一覧に戻る"] where !app.staticTexts["画面"].exists && app.buttons[label].exists {
             app.buttons[label].tap()
         }
@@ -544,6 +625,24 @@ final class SimulatorFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["画面"].waitForExistence(timeout: 20), app.debugDescription)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons[title])
         XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 15), .completed, app.debugDescription)
+    }
+
+    private func selectTestMac(in app: XCUIApplication) {
+        let mac = app.staticTexts["nakai"].firstMatch
+        if !mac.waitForExistence(timeout: 2) {
+            openPhotoPairing(in: app)
+            app.buttons["写真から読み取る"].firstMatch.tap()
+            waitForPhotoGrid(in: app)
+            let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+            XCTAssertTrue(photo.waitForExistence(timeout: 8), app.debugDescription)
+            photo.tap()
+            let result = app.alerts.firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 40), "登録結果が表示されませんでした。")
+            XCTAssertEqual(result.label, "登録しました。")
+            result.buttons["OK"].tap()
+            XCTAssertTrue(mac.waitForExistence(timeout: 8), app.debugDescription)
+        }
+        mac.tap()
     }
 
     private func openPhotoPairing(in app: XCUIApplication) {

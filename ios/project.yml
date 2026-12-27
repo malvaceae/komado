@@ -30,6 +30,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: me.mallows.komado
         PRODUCT_NAME: Komado
         INFOPLIST_FILE: Komado/Info.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.0*]: "$(inherited) IOS_27_0_SDK"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false

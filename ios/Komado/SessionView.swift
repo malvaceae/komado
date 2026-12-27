@@ -3,10 +3,10 @@ import KomadoProtocol
 @preconcurrency import LiveKitWebRTC
 
 struct SessionFullscreenKey: PreferenceKey {
-    static let defaultValue = false
+    static let defaultValue: Bool? = nil
 
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
+    static func reduce(value: inout Bool?, nextValue: () -> Bool?) {
+        value = nextValue() ?? value
     }
 }
 
@@ -22,6 +22,7 @@ struct SessionView: View {
     @State private var helpPresented = false
     @State private var trackpadSettingsPresented = false
     @State private var fullscreen = false
+    @State private var spanFold = false
     @State private var controlsBias = CGPoint(x: 1, y: -1)
     @State private var controlsDragStart: CGPoint?
     @State private var controlsSize = CGSize.zero
@@ -29,12 +30,14 @@ struct SessionView: View {
     @State private var containerSize = CGSize.zero
     @State private var cursorDraft: Double = 100
     @State private var scrollDraft: Double = 100
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var cursor = CGPoint(x: 0.5, y: 0.5)
     @State private var videoSize = CGSize.zero
     @State private var viewSize = CGSize.zero
+    @State private var separateControls = false
     @State private var fitSize = CGSize.zero
     @State private var keyboardPresented = false
     @State private var keyBarWidth: CGFloat = 0
@@ -42,13 +45,37 @@ struct SessionView: View {
     @FocusState private var hardwareFocused: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                videoArea
-                bottomBar
+        GeometryReader { proxy in
+            let layout = SessionLayout(size: proxy.size, fold: proxy.foldFrame)
+            let canSpan = layout.controls != nil && !keyboardVisible
+            let spanning = fullscreen && spanFold && canSpan
+            let display = spanning ? CGRect(origin: .zero, size: proxy.size) : layout.display
+            let split = layout.controls != nil && !spanning
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    videoArea(separateControls: split)
+                        .clipped()
+                        .ignoresSafeArea(.container, edges: fullscreen && !keyboardVisible ? .all : [])
+                    if !split { bottomBar }
+                }
+                if !split, landscape, !fullscreen, !keyboardVisible { sideRail }
             }
-            if landscape, !fullscreen, !keyboardVisible {
-                sideRail
+            .frame(width: display.width, height: display.height)
+            .position(x: display.midX, y: display.midY)
+            .onChange(of: split, initial: true) { _, enabled in separateControls = enabled }
+
+            if !spanning, let controls = layout.controls {
+                foldedControls(size: controls.size)
+                    .environment(\.colorScheme, fullscreen ? .dark : colorScheme)
+                    .frame(width: controls.width, height: controls.height)
+                    .position(x: controls.midX, y: controls.midY)
+            }
+
+            if fullscreen {
+                // 映像を折り目の両側に広げても、操作バーは折り目に重ならない範囲で動かす。
+                fullscreenControls(canSpan: canSpan)
+                    .frame(width: layout.display.width, height: layout.display.height)
+                    .position(x: layout.display.midX, y: layout.display.midY)
             }
         }
         .background(fullscreen ? Color.black : Color(uiColor: .systemBackground))
@@ -143,13 +170,9 @@ struct SessionView: View {
                 ?? CGPoint(x: 0.5, y: 0.5)
             session.move(at: cursor)
         }
-        .overlay {
-            // iOSのキーボードには閉じるキーがない配列があるため、キーボードの表示中も全画面の操作バーを残す。
-            if fullscreen { fullscreenControls }
-        }
     }
 
-    private var videoArea: some View {
+    private func videoArea(separateControls: Bool) -> some View {
         GeometryReader { geometry in
             ZStack {
                 Color.black
@@ -161,7 +184,8 @@ struct SessionView: View {
                         .scaleEffect(displayScale)
                         .offset(offset)
                         .overlay {
-                            if session.trackpad, let point = VideoPointerMapping.project(cursor, view: geometry.size, video: currentVideoSize, scale: displayScale, offset: offset) {
+                            if session.control, session.trackpad || separateControls,
+                               let point = VideoPointerMapping.project(cursor, view: geometry.size, video: currentVideoSize, scale: displayScale, offset: offset) {
                                 ZStack {
                                     Circle().stroke(.black, lineWidth: 4)
                                     Circle().stroke(.white, lineWidth: 2)
@@ -170,50 +194,8 @@ struct SessionView: View {
                                 .position(point)
                             }
                         }
-                    PointerSurface(
-                        control: session.control,
-                        trackpad: session.trackpad,
-                        scale: displayScale,
-                        offset: offset,
-                        video: currentVideoSize,
-                        cursor: $cursor,
-                        cursorSpeed: session.cursorSpeed,
-                        scrollSpeed: session.scrollSpeed,
-                        modifiers: modifiers | hardwareModifiers,
-                        onTap: { point, count, mods in
-                            lastTap = point
-                            if count == 2 { session.doubleClick(at: point, modifiers: mods) }
-                            else { session.click(at: point, modifiers: mods) }
-                        },
-                        onRightClick: { session.click(at: $0, button: .right, modifiers: $1) },
-                        onMiddleClick: { session.click(at: $0, button: .middle, modifiers: $1) },
-                        onMove: { session.move(at: $0) },
-                        onDrag: { phase, point, mods in session.drag(phase, at: point, modifiers: mods) },
-                        onScroll: { point, dx, dy in session.scroll(horizontal: dx, vertical: dy, at: point) },
-                        onPan: { translation in
-                            if session.trackpad, session.control, displayScale > 1 {
-                                offset = VideoPointerMapping.keepVisible(cursor, offset: offset, view: geometry.size,
-                                                                         video: currentVideoSize, scale: displayScale, margin: 10)
-                            } else {
-                                lastTap = nil
-                                offset = VideoPointerMapping.clamp(
-                                    CGSize(width: offset.width + translation.width, height: offset.height + translation.height),
-                                    view: geometry.size, video: currentVideoSize, scale: displayScale)
-                            }
-                        },
-                        onScale: { value, focus, pan in
-                            lastTap = nil
-                            let next = min(max(value / fitRatio, 1), 4)
-                            let ratio = next / max(scale, 0.001)
-                            let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                            offset = CGSize(width: focus.x - center.x - (focus.x - center.x - offset.width) * ratio,
-                                            height: focus.y - center.y - (focus.y - center.y - offset.height) * ratio)
-                            scale = next
-                            offset = CGSize(width: offset.width + pan.width, height: offset.height + pan.height)
-                            clampOffset()
-                        }
-                    )
-                    .accessibilityLabel(videoDescription)
+                    pointerSurface(trackpad: session.trackpad && !separateControls, viewport: geometry.size)
+                        .accessibilityLabel(videoDescription)
                 }
                 if !session.firstFrame {
                     VStack(spacing: 12) {
@@ -263,6 +245,111 @@ struct SessionView: View {
             }
             .onAppear { updateViewSize(geometry.size) }
             .onChange(of: geometry.size) { _, size in updateViewSize(size) }
+        }
+    }
+
+    private func pointerSurface(trackpad: Bool, viewport: CGSize) -> some View {
+        func followTouch(_ point: CGPoint) {
+            if separateControls && !trackpad { cursor = point }
+        }
+
+        return PointerSurface(
+            control: session.control,
+            trackpad: trackpad,
+            trackpadViewport: trackpad ? viewport : nil,
+            scale: displayScale,
+            offset: offset,
+            video: currentVideoSize,
+            cursor: $cursor,
+            cursorSpeed: session.cursorSpeed,
+            scrollSpeed: session.scrollSpeed,
+            modifiers: modifiers | hardwareModifiers,
+            onTap: { point, count, mods in
+                lastTap = point
+                followTouch(point)
+                if count == 2 { session.doubleClick(at: point, modifiers: mods) }
+                else { session.click(at: point, modifiers: mods) }
+            },
+            onRightClick: { point, modifiers in
+                followTouch(point)
+                session.click(at: point, button: .right, modifiers: modifiers)
+            },
+            onMiddleClick: { point, modifiers in
+                followTouch(point)
+                session.click(at: point, button: .middle, modifiers: modifiers)
+            },
+            onMove: { point in
+                followTouch(point)
+                session.move(at: point)
+            },
+            onDrag: { phase, point, mods in
+                followTouch(point)
+                session.drag(phase, at: point, modifiers: mods)
+            },
+            onScroll: { point, dx, dy in session.scroll(horizontal: dx, vertical: dy, at: point) },
+            onPan: { translation in
+                if trackpad, session.control, displayScale > 1 {
+                    offset = VideoPointerMapping.keepVisible(cursor, offset: offset, view: viewport,
+                                                             video: currentVideoSize, scale: displayScale, margin: 10)
+                } else {
+                    lastTap = nil
+                    offset = VideoPointerMapping.clamp(
+                        CGSize(width: offset.width + translation.width, height: offset.height + translation.height),
+                        view: viewport, video: currentVideoSize, scale: displayScale)
+                }
+            },
+            onScale: { value, focus, pan in
+                lastTap = nil
+                let next = min(max(value / fitRatio, 1), 4)
+                let ratio = next / max(scale, 0.001)
+                let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+                offset = CGSize(width: focus.x - center.x - (focus.x - center.x - offset.width) * ratio,
+                                height: focus.y - center.y - (focus.y - center.y - offset.height) * ratio)
+                scale = next
+                offset = CGSize(width: offset.width + pan.width, height: offset.height + pan.height)
+                clampOffset()
+            }
+        )
+    }
+
+    private func foldedControls(size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+                Label(session.control ? "トラックパッド" : "表示のみ",
+                      systemImage: session.control ? "rectangle.and.hand.point.up.left" : "eye")
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                if session.firstFrame {
+                    pointerSurface(trackpad: true, viewport: viewSize)
+                        .accessibilityLabel(session.control ? "トラックパッド" : "表示位置の操作")
+                        .accessibilityHint(session.control
+                            ? "指を動かしてカーソルを移動し、タップでクリックします。"
+                            : "ピンチで拡大・縮小、ドラッグで表示位置を移動します。")
+                }
+            }
+            .padding(8)
+            if session.control, !fullscreen || keyboardVisible {
+                keyAccessory
+            }
+            if !fullscreen {
+                let style: ToolbarButtonStyle = size.width < 340 || size.height < 220 || dynamicTypeSize.isAccessibilitySize ? .icon : .labeled
+                HStack(spacing: 0) {
+                    if navigationBarHidden {
+                        toolbarButton("戻る", "chevron.backward", style: style) { goBack() }
+                    }
+                    toolbarButton("アプリ", "square.grid.2x2", enabled: session.firstFrame, style: style) { session.returnToCatalog() }
+                    if session.control {
+                        toolbarButton("キーボード", "keyboard", enabled: session.inputReady, checked: showKeyboard,
+                                      style: style) { toggleKeyboard() }
+                    }
+                    toolbarButton("その他", "ellipsis.circle", enabled: session.firstFrame, style: style) { more = true }
+                }
+                .background(.bar)
+            }
         }
     }
 
@@ -409,7 +496,7 @@ struct SessionView: View {
         .accessibilityAddTraits(checked == nil ? [] : checked == true ? [.isToggle, .isSelected] : .isToggle)
     }
 
-    private var fullscreenControls: some View {
+    private func fullscreenControls(canSpan: Bool) -> some View {
         GeometryReader { proxy in
             let available = CGSize(width: max(proxy.size.width - controlsSize.width, 0),
                                    height: max(proxy.size.height - controlsSize.height, 0))
@@ -418,6 +505,13 @@ struct SessionView: View {
                     Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(controlsBias.y < 0 ? "操作バーを下に移動" : "操作バーを上に移動")
+                if canSpan {
+                    Button { spanFold.toggle() } label: {
+                        Image(systemName: spanFold ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(spanFold ? "映像と操作面を分ける" : "折り目をまたいで表示")
+                }
                 if session.control {
                     Button { toggleKeyboard() } label: {
                         Image(systemName: "keyboard").frame(width: 44, height: 44)
@@ -426,13 +520,20 @@ struct SessionView: View {
                     .accessibilityLabel("キーボード")
                     .accessibilityAddTraits(showKeyboard ? [.isToggle, .isSelected] : .isToggle)
                 }
-                Button("全画面を終了") { fullscreen = false }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
+                Button {
+                    fullscreen = false
+                    spanFold = false
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text("全画面を終了").padding(.horizontal, 12).frame(minHeight: 44)
+                        Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 44, height: 44)
+                    }
+                }
+                .accessibilityLabel("全画面を終了")
             }
             .padding(.horizontal, 4)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { controlsSize = $0 }
             .position(x: controlsSize.width / 2 + (controlsBias.x + 1) / 2 * available.width,
                       y: controlsSize.height / 2 + (controlsBias.y + 1) / 2 * available.height)
@@ -561,7 +662,7 @@ struct SessionView: View {
                             scrollDraft = Double(session.scrollSpeed)
                             trackpadSettingsPresented = true
                         }
-                        .disabled(!session.trackpad || !trackpadAvailable)
+                        .disabled(!(session.trackpad || separateControls) || !trackpadAvailable)
                         Toggle(isOn: Binding(
                             get: { session.automaticClipboard },
                             set: { session.setAutomaticClipboard($0) }
@@ -684,10 +785,11 @@ struct SessionView: View {
     }
 
     private var controlHelp: [String] {
-        var items = [session.trackpad ? "指を動かしてカーソルを移動し、タップでクリック" : "タップでクリック"]
+        var items = [session.trackpad && !separateControls ? "指を動かしてカーソルを移動し、タップでクリック" : "タップでクリック"]
+        if separateControls { items.append("トラックパッドで指を動かしてカーソルを移動し、タップでクリック") }
         items.append("ダブルタップでダブルクリック")
         items.append("長押しで右クリック")
-        if session.trackpad { items.append("2本指のタップで右クリック") }
+        if session.trackpad || separateControls { items.append("トラックパッドを2本指でタップして右クリック") }
         items.append("長押し後の移動でドラッグ")
         items.append("2本指の移動でスクロール")
         items.append("マウスの移動でカーソルを移動")
@@ -697,7 +799,7 @@ struct SessionView: View {
 
     private var videoDescription: String {
         guard session.control else { return "Macの画面。ピンチで拡大・縮小、ドラッグまたは矢印キーで表示位置を移動します。" }
-        return ([session.trackpad ? "トラックパッド" : "Macの画面"] + controlHelp).joined(separator: "。") + "。"
+        return ([session.trackpad && !separateControls ? "トラックパッド" : "Macの画面"] + controlHelp).joined(separator: "。") + "。"
     }
 
     private var currentVideoSize: CGSize {
@@ -864,6 +966,9 @@ private struct KeyboardInputField: UIViewRepresentable {
         field.smartQuotesType = .no
         field.smartDashesType = .no
         field.smartInsertDeleteType = .no
+        // 独自のキー列と重複する入力補助バーは、iPadでキーボードを閉じても空のまま残る。
+        field.inputAssistantItem.leadingBarButtonGroups = []
+        field.inputAssistantItem.trailingBarButtonGroups = []
         field.isSecureTextEntry = password && modifiers == 0
         field.keyboardType = modifiers == 0 ? .default : .asciiCapable
         field.softwareKeyboard = softwareKeyboard

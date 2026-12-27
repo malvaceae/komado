@@ -31,6 +31,29 @@ final class PointerSurfaceTests: XCTestCase {
         override func translation(in view: UIView?) -> CGPoint { CGPoint(x: point.x - 20, y: point.y - 30) }
     }
 
+    @MainActor func testTrackpadMovementUsesDisplayedVideoSizeAcrossFold() throws {
+        let view = PointerSurfaceView(frame: CGRect(x: 0, y: 0, width: 300, height: 120))
+        let display = CGSize(width: 600, height: 300)
+        var cursor = CGPoint(x: 0.5, y: 0.5)
+        var moved: CGPoint?
+        let surface = PointerSurface(
+            control: true, trackpad: true, trackpadViewport: display,
+            scale: 1, offset: .zero, video: CGSize(width: 1200, height: 600),
+            cursor: Binding(get: { cursor }, set: { cursor = $0 }), cursorSpeed: 100, scrollSpeed: 100, modifiers: 0,
+            onTap: { _, _, _ in }, onRightClick: { _, _ in }, onMiddleClick: { _, _ in },
+            onMove: { moved = $0 }, onDrag: { _, _, _ in }, onScroll: { _, _, _ in },
+            onPan: { _ in }, onScale: { _, _, _ in }
+        )
+        let coordinator = surface.makeCoordinator()
+        defer { withExtendedLifetime(coordinator) {} }
+        view.coordinator = coordinator
+        let gesture = MousePan()
+        gesture.point = CGPoint(x: 80, y: 60)
+        view.panned(gesture)
+        XCTAssertEqual(try XCTUnwrap(moved), CGPoint(x: 0.6, y: 0.6))
+        XCTAssertEqual(cursor, moved)
+    }
+
     @MainActor func testMouseDragEndsAtLastPointWhenViewChanges() {
         var events: [(PointerInput.Phase, CGPoint)] = []
         let size = CGSize(width: 100, height: 100)
@@ -62,6 +85,14 @@ final class PointerSurfaceTests: XCTestCase {
 
         view.bounds.size = size
         view.layoutIfNeeded()
+        mouse.phase = .began
+        mouse.point = CGPoint(x: 35, y: 48)
+        view.mouseDragged(mouse)
+        PointerSurface.dismantleUIView(view, coordinator: coordinator)
+        XCTAssertEqual(Array(events.suffix(3)).map(\.0), [.begin, .move, .end])
+        XCTAssertEqual(events.last?.1, events.dropLast().last?.1)
+        view.coordinator = coordinator
+
         events.removeAll()
         mouse.phase = .began
         mouse.buttons = .secondary

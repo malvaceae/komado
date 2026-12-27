@@ -23,8 +23,18 @@ final class AppModel: ObservableObject {
     @Published private(set) var records = HostRecords.empty
     @Published private(set) var state: RegistrationState?
     @Published var scanning = false
-    @Published var selected: HostRecord?
+    @Published private(set) var session: SessionModel?
     @Published var keyCleanupFailed = false
+
+    // 開閉やウインドウの幅の変更で詳細画面が作り直されても、選択中のMacとの接続は保つ。
+    var selected: HostRecord? {
+        get { session?.host }
+        set {
+            guard newValue?.id != session?.host.id else { return }
+            session?.close()
+            session = newValue.map { SessionModel(host: $0) }
+        }
+    }
 
     let store = HostStore()
     private var request: Request?

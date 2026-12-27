@@ -5,6 +5,7 @@ import KomadoProtocol
 struct PointerSurface: UIViewRepresentable {
     var control: Bool
     var trackpad: Bool
+    var trackpadViewport: CGSize?
     var scale: CGFloat
     var offset: CGSize
     var video: CGSize
@@ -31,9 +32,15 @@ struct PointerSurface: UIViewRepresentable {
         let previous = context.coordinator.parent
         context.coordinator.parent = self
         uiView.coordinator = context.coordinator
-        if previous.trackpad != trackpad || previous.video != video || previous.control != control {
+        if previous.trackpad != trackpad || previous.video != video || previous.control != control
+            || previous.trackpadViewport != trackpadViewport {
             uiView.cancelGestures(previous)
         }
+    }
+
+    static func dismantleUIView(_ uiView: PointerSurfaceView, coordinator: Coordinator) {
+        uiView.cancelGestures(coordinator.parent)
+        uiView.coordinator = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -160,7 +167,8 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
         guard let point = parent.trackpad ? parent.cursor : mapped(location, parent) else { return }
         // トラックパッドモードではカーソルの位置を比べ、指を置く位置が離れていてもダブルクリックにする。
         let target = parent.trackpad
-            ? VideoPointerMapping.project(point, view: bounds.size, video: parent.video, scale: parent.scale, offset: parent.offset) ?? location
+            ? VideoPointerMapping.project(point, view: parent.trackpadViewport ?? bounds.size, video: parent.video,
+                                          scale: parent.scale, offset: parent.offset) ?? location
             : location
         let now = ProcessInfo.processInfo.systemUptime
         let double = lastTap.map {
@@ -278,7 +286,7 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    @objc private func panned(_ gesture: UIPanGestureRecognizer) {
+    @objc func panned(_ gesture: UIPanGestureRecognizer) {
         guard let parent = coordinator?.parent else { return }
         let location = gesture.location(in: self)
         if gesture.state == .began { lastTap = nil }
@@ -289,7 +297,8 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
                 lastTrackpad = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             }
             guard !dragging || gesture.state == .changed,
-                  let image = VideoPointerMapping.imageSize(view: bounds.size, video: parent.video, scale: parent.scale) else {
+                  let image = VideoPointerMapping.imageSize(view: parent.trackpadViewport ?? bounds.size,
+                                                           video: parent.video, scale: parent.scale) else {
                 lastTrackpad = location
                 return
             }
@@ -346,7 +355,12 @@ final class PointerSurfaceView: UIView, UIGestureRecognizerDelegate {
     // 2本の指の中点の移動で表示位置も動かす。
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
         guard let parent = coordinator?.parent else { return }
-        let focus = gesture.location(in: self)
+        var focus = gesture.location(in: self)
+        // 折り目を挟んだ操作面でのピンチは、映像側の同じ相対位置を中心にする。
+        if let viewport = parent.trackpadViewport, bounds.width > 0, bounds.height > 0 {
+            focus.x *= viewport.width / bounds.width
+            focus.y *= viewport.height / bounds.height
+        }
         if gesture.state == .began {
             pinchStart = parent.scale
             lastPinchFocus = focus

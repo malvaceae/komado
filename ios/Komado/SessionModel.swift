@@ -216,7 +216,7 @@ final class SessionModel: ObservableObject {
 
     // MARK: - 接続
 
-    func connectAndLoad() async {
+    func connectAndLoad() {
         guard !started else { return }
         started = true
         connect(resume: nil, reconnecting: false)
@@ -263,7 +263,7 @@ final class SessionModel: ObservableObject {
         reopen()
     }
 
-    func handleScene(_ phase: ScenePhase) async {
+    func handleScene(_ phase: ScenePhase) {
         switch phase {
         case .background:
             guard started, ended == nil, connection != nil || connectTask != nil || retryTask != nil else { return }

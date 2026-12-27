@@ -2,18 +2,13 @@ import SwiftUI
 import KomadoProtocol
 
 struct CatalogView: View {
-    let host: HostRecord
+    @ObservedObject var session: SessionModel
     @EnvironmentObject private var model: AppModel
-    @StateObject private var session: SessionModel
-    @Environment(\.scenePhase) private var scenePhase
     @State private var query = ""
     @State private var launchPresented = false
     @State private var closeWindow: WindowInfo?
 
-    init(host: HostRecord) {
-        self.host = host
-        _session = StateObject(wrappedValue: SessionModel(host: host))
-    }
+    private var host: HostRecord { session.host }
 
     var body: some View {
         Group {
@@ -27,11 +22,6 @@ struct CatalogView: View {
         }
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await session.connectAndLoad() }
-        .onChange(of: scenePhase) { _, phase in
-            Task { await session.handleScene(phase) }
-        }
-        .onDisappear { session.close() }
         .overlay(alignment: .bottom) {
             if let toast = session.toast, session.activeTarget == nil {
                 ToastView(text: toast) { session.toast = nil }

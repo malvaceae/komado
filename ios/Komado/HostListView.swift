@@ -5,7 +5,8 @@ struct HostListView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var fullscreen = false
+    @State private var sessionFullscreen: Bool?
+    @State private var folded = false
     @State private var details: HostRecord?
     @State private var removing: HostRecord?
     @State private var discarding: HostRecord?
@@ -15,29 +16,33 @@ struct HostListView: View {
         registrationDialogs(hostDialogs(navigation))
     }
 
-    private var navigation: some View {
-        Group {
-            if sizeClass == .regular {
-                NavigationSplitView(columnVisibility: fullscreen ? .constant(.detailOnly) : $columns) {
-                    sidebar
-                } detail: {
-                    if let selected = model.selected {
-                        NavigationStack { CatalogView(host: selected) }
-                            .id(selected.id)
-                    } else {
-                        ContentUnavailableView("Macを選択", systemImage: "desktopcomputer")
-                    }
-                }
-                .onPreferenceChange(SessionFullscreenKey.self) { fullscreen = $0 }
-            } else {
-                NavigationStack {
-                    sidebar
-                        .navigationDestination(item: $model.selected) { host in
-                            CatalogView(host: host)
-                        }
-                }
+    private var compactColumn: Binding<NavigationSplitViewColumn> {
+        Binding {
+            model.selected == nil ? .sidebar : .detail
+        } set: { column in
+            if column == .sidebar, sizeClass == .compact, model.session?.activeTarget == nil {
+                model.selected = nil
             }
         }
+    }
+
+    private var navigation: some View {
+        let hideSidebar = sessionFullscreen == true || (folded && sessionFullscreen != nil)
+        return NavigationSplitView(columnVisibility: hideSidebar ? .constant(.detailOnly) : $columns,
+                                   preferredCompactColumn: compactColumn) {
+            sidebar
+        } detail: {
+            if let session = model.session {
+                NavigationStack { CatalogView(session: session) }
+                    .id(session.host.id)
+            } else {
+                ContentUnavailableView("Macを選択", systemImage: "desktopcomputer")
+            }
+        }
+        .statusBarHidden(sessionFullscreen == true)
+        .persistentSystemOverlays(sessionFullscreen == true ? .hidden : .automatic)
+        .onPreferenceChange(SessionFullscreenKey.self) { sessionFullscreen = $0 }
+        .onGeometryChange(for: Bool.self) { $0.foldFrame != nil } action: { folded = $0 }
         .sheet(isPresented: Binding(get: { model.scanning }, set: { if !$0 { model.cancelScan() } })) {
             PairingScannerView { invitation in model.handleScan(invitation) }
         }
@@ -45,9 +50,10 @@ struct HostListView: View {
             HostDetailsView(host: host)
         }
         .onChange(of: model.selected) { _, selected in
-            if selected == nil { refreshList() }
+            if selected == nil { refreshList() } else { model.session?.connectAndLoad() }
         }
         .onChange(of: scenePhase) { _, phase in
+            model.session?.handleScene(phase)
             guard phase == .active else { return }
             refreshList()
             model.continueAfterSettings()
